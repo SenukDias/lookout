@@ -226,22 +226,36 @@ function M.new(ctx)
   function H.block(a)
     if ap() then return nil, AP_MODE end
     local b, why = sys.loadjson_checked(DATA .. "/blocked.json"); if not b then return nil, why end
+    local had = b[a.mac]
     b[a.mac] = true
     if not sys.writef(DATA .. "/blocked.json", json.stringify(b)) then return nil, "storage_write" end
-    touch()
-    local fw = probe("fw")
-    fw:block(a.mac, fw.flush and addrs(a.mac) or nil)
+    local ok, err = pcall(function()
+      local fw = probe("fw")
+      fw:block(a.mac, fw.flush and addrs(a.mac) or nil)
+    end)
+    if not ok then
+      b[a.mac] = had
+      sys.writef(DATA .. "/blocked.json", json.stringify(b))
+      error(err)
+    end
     -- kick it off Wi-Fi so flows already in the hardware fast path are dropped too
-    probe("wifi"):kick(a.mac)
+    pcall(function() probe("wifi"):kick(a.mac) end)
+    touch()
     return { ok = true, blocked = true }
   end
 
   function H.unblock(a)
     local b, why = sys.loadjson_checked(DATA .. "/blocked.json"); if not b then return nil, why end
+    local had = b[a.mac]
     b[a.mac] = nil
     if not sys.writef(DATA .. "/blocked.json", json.stringify(b)) then return nil, "storage_write" end
+    local ok, err = pcall(function() probe("fw"):unblock(a.mac) end)
+    if not ok then
+      b[a.mac] = had
+      sys.writef(DATA .. "/blocked.json", json.stringify(b))
+      error(err)
+    end
     touch()
-    probe("fw"):unblock(a.mac)
     return { ok = true, blocked = false }
   end
 

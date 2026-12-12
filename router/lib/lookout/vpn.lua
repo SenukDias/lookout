@@ -443,7 +443,13 @@ function M.new(o)
   function V:load()
     local okS, st = pcall(require("lookout.settings").load, o.base or cfg.base, { sys = sys })
     V.conns = okS and M.conns(st) or {}
-    V.devs = M.devices(sys.loadjson(DATA .. "/" .. M.FILE, {}))
+    local p = DATA .. "/" .. M.FILE
+    if sys.loadjson_checked then
+      local doc = sys.loadjson_checked(p)
+      if doc then V.devs = M.devices(doc); V.loaded = true end
+    else
+      V.devs = M.devices(sys.loadjson(p, {})); V.loaded = true
+    end
     local live = {}
     for _, c in ipairs(V.conns) do
       live[c.id] = true

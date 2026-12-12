@@ -82,8 +82,8 @@ function M.new(T, o)
   function S.exists_checked(p)
     local f, _, errno = io.open(map(p), "rb")
     if not f then return false, errno == 2 and "missing" or "unreadable" end
-    local b = f:read(1); f:close()
-    if b == nil then local st = fs.stat(map(p)); if st and st.type == "dir" then return false, "unreadable" end end
+    local b, err = f:read(1); f:close()
+    if b == nil and err then return false, "unreadable" end
     return true
   end
   function S.writef(p, d)

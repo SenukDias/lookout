@@ -293,6 +293,28 @@ T.test("api: distinguish missing history, unreadable history and failed room wri
   T.eq(ex2, false); T.eq(w2, "unreadable")
   local ex3 = sys.exists_checked(S.data .. "/names.json")
   T.eq(ex3, true)
+  -- writef_private also returns false when tmp path cannot be written
+  os.execute("mkdir -p " .. S.data .. "/secret.tmp")
+  T.eq(sys.writef_private(S.data .. "/secret", "x"), false)
+  -- setup_api.firstdata reports unreadable hist.json distinctly from waiting for first save
+  local SA = require "lookout.setup_api"
+  local fd1 = SA.firstdata({ run_dir = S.run, data_dir = S.data }, {}, nil, nil)
+  T.match(fd1.history.value, "Waiting for the first history save")
+  os.execute("mkdir -p " .. S.data .. "/hist.json")
+  local fd2 = SA.firstdata({ run_dir = S.run, data_dir = S.data }, {}, nil, nil)
+  T.eq(fd2.history.ok, false); T.match(fd2.history.value, "Cannot read")
+  -- block rolls back blocked.json if firewall probe throws
+  os.execute("rmdir " .. S.data .. "/blocked.json.tmp")
+  T.writef(S.data .. "/blocked.json", "{}")
+  local ACT = require "lookout.actions"
+  local h = ACT.new({ cfg = { data_dir = S.data, run_dir = S.run }, base = S.tmp, data = S.data, run = S.run,
+    probe = function(d)
+      if d == "fw" then return { block = function() error("nft failed") end } end
+      return { kick = function() end }
+    end })
+  local okb = pcall(h.block, { mac = "02:00:5e:00:00:01" })
+  T.eq(okb, false)
+  T.same(sys.loadjson(S.data .. "/blocked.json", nil), {}, "blocked.json rolled back after fw failure")
   os.execute("rm -rf " .. S.tmp)
 end)
 

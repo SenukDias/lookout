@@ -76,7 +76,7 @@ Trace the path from the internet through your router, radios, and switch ports t
 
 ![Daily usage and event logs](/screens/logs.png)
 
-If **Daily usage** or room coverage reports a read error even though files exist, check that the dashboard user (`lookout`) can traverse every parent folder of the history directory and read the saved files. On a USB drive formatted on another machine, the mount point (for example `/mnt/usb`) may be `0700`: running `chmod a+x /mnt/usb` lets the dashboard reach `/mnt/usb/lookout` without exposing other files on the drive. Lookout also checks this during setup and shows a storage health warning on the dashboard.
+If **Daily usage**, **Insights**, room coverage, or device settings (names, blocks, or per-device VPN) report a storage read or write error even though files exist, check that the drive is mounted with free space and that the dashboard user (`lookout`) can traverse every parent folder of the history directory and read the saved files. On a USB drive formatted on another machine, the mount point (for example `/mnt/usb`) may be `0700`: running `chmod a+x /mnt/usb` lets the dashboard reach `/mnt/usb/lookout` without exposing other files on the drive. Lookout also checks this during setup and shows a storage health warning on the dashboard. If a saved JSON file (`names.json`, `blocked.json`, `wifi.json`, or `vpn.json`) was damaged by a power cut, Lookout leaves it untouched instead of overwriting it — back up and repair or remove the damaged file over SSH to resume saving.
 
 ### Performance
 

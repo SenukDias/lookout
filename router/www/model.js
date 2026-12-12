@@ -136,7 +136,7 @@ function fastLinks(devices) {
 function goodSignals(devices) {
   let total = 0, good = 0;
   for (const d of devices) {
-    if (d.sig == null) continue;
+    if (!d.sig) continue;
     total++;
     if (d.sig > -70) good++;
   }
@@ -149,7 +149,8 @@ function wifiSummary(devices, box) {
   if (!total) return { kind: 'off', text: 'No signal readings yet.' };
   const weak = total - good;
   if (weak) return { kind: 'slow', text: `${weak} ${weak > 1 ? 'devices have' : 'device has'} a weak signal (−70 dBm or weaker)${devices.some(d => d.node) ? '' : `, far from the ${box}`}.` };
-  if (total < n) return { kind: 'ok', text: `${good} of ${total} devices with a reading have a good signal.` };
+  const miss = n - total;
+  if (miss) return { kind: 'ok', text: `Every device with a reading has a good signal. ${miss} ${miss > 1 ? 'have' : 'has'} no reading yet.` };
   return { kind: 'ok', text: 'Every device has a good signal.' };
 }
 const mac = m => typeof m === 'string' ? m.toLowerCase() : '';

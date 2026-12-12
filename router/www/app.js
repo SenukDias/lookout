@@ -1376,11 +1376,11 @@ function drawRadioAps() {
     + `<div class="apgrid">${l.map(n => { const rs = D.apRadios.filter(r => r.node === PM.nodeKey(n)).sort((a, b) => BANDS.indexOf(a.band) - BANDS.indexOf(b.band)), ds = D.devices.filter(d => d.node === PM.nodeKey(n)), f = PM.apFeed(n) || PM.apState(n);
       const held = ds.filter(d => d.held).length;
       return `<div class="apb" role="group" aria-label="${esc(n.name)}"><div class="aph"><span class="sq">${svgI('ap', 16)}</span><span class="apn"><b><a class="apl" href="#" data-apgo="${esc(n.id)}">${esc(n.name)}</a></b><small class="itx">${gl(f.k)}<span>${esc(f.t)}</span></small></span></div>`
-        + rs.map(r => { const oneBand = rs.filter(x => x.band === r.band).length === 1;
-          const on = ds.filter(d => d.radio === r.id || (oneBand && !d.radio && d.link === 'wifi' && d.band === r.band)).length, bp = r.busy_pct, bk = bp != null && bp >= 70 ? 'slow' : 'viz';   // (as on the Access points page: amber only when devices wait to talk)
+        + (() => { const known = new Set(rs.map(x => x.id)); return rs.map(r => { const oneBand = rs.filter(x => x.band === r.band).length === 1;
+          const on = ds.filter(d => d.radio === r.id || (oneBand && (!d.radio || !known.has(d.radio)) && d.link === 'wifi' && d.band === r.band)).length, bp = r.busy_pct, bk = bp != null && bp >= 70 ? 'slow' : 'viz';   // (as on the Access points page: amber only when devices wait to talk)
           return `<div class="apr"><div class="k"><span><b>${r.band} GHz</b> · channel ${esc(r.channel)}${r.width_mhz ? ` · ${esc(r.width_mhz)} MHz` : ''}</span><span class="note">${plural(on, 'device')}</span></div>`
             + (bp == null ? '' : `<div class="busy" tabindex="0" data-tip="${esc(`Channel busy ${bp}% of the time: this access point's own traffic, its neighbours' and interference. Above 70% devices wait to talk.`)}"><span class="bar" role="img" aria-label="Channel busy ${bp}%"><b style="width:${Math.max(1, bp)}%;background:var(--${bk})"></b></span><span class="bk">Channel busy ${bp}%</span></div>`)
-            + '</div>'; }).join('')
+            + '</div>'; }).join(''); })()
         + (held ? `<p class="note">${plural(held, 'device')} offline since it stopped answering</p>` : '') + '</div>'; }).join('')}</div>`);
 }
 // a group heading's counts on the Wi-Fi page: weak devices and today's moves, the same numbers as the access point's own page
@@ -1571,6 +1571,7 @@ const dnsProvider = () => { const cur = D && D.dns && D.dns.upstream && D.dns.up
 const dnsName = p => p === 'google' ? 'Google' : p === 'cloudflare' ? 'Cloudflare' : p === 'isp' ? `${ispShort()} (automatic)` : 'Custom';
 async function setDnsProvider(provider) {
   if (!['google', 'cloudflare', 'isp'].includes(provider)) return;
+  const focused = document.activeElement && document.activeElement.id === 'dnsProv';
   dnsPend.val = provider; dnsPend.at = Date.now(); dnsPend.busy = true;
   if ($('sKv')) $('sKv').__h = '';
   drawSettings(true); drawHero();
@@ -1581,6 +1582,7 @@ async function setDnsProvider(provider) {
   dnsPend.busy = false;
   if ($('sKv')) $('sKv').__h = '';
   drawSettings(true); drawHero();
+  if (focused && $('dnsProv')) $('dnsProv').focus({ preventScroll: true });
 }
 async function setSites(on) {
   sitesPend.on = on; sitesPend.at = Date.now(); drawSettings();

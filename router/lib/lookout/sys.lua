@@ -129,11 +129,8 @@ end
 function M.exists_checked(p)
   local f, _, errno = M.open(p, "r")
   if not f then return false, errno == 2 and "missing" or "unreadable" end
-  local b = f:read(1); f:close()
-  if b == nil then
-    local st = M.stat(p)
-    if st and st.type == "dir" then return false, "unreadable" end
-  end
+  local b, err = f:read(1); f:close()
+  if b == nil and err then return false, "unreadable" end
   return true
 end
 function M.readf(p) return (M.read_checked(p)) end
@@ -156,7 +153,10 @@ function M.writef_private(p, d)
   local t = p .. ".tmp"
   os_execute("umask 077 && rm -f '" .. t:gsub("'", "'\\''") .. "' && : > '" .. t:gsub("'", "'\\''") .. "'")
   local f = io_open(t, "w"); if not f then return false end
-  f:write(d); f:close(); os.rename(t, p); account(p, #d); return true
+  local wrote = f:write(d)
+  local closed = f:close()
+  if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
+  account(p, #d); return true
 end
 function M.appendf(p, d)
   p = rd(p)

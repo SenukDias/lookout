@@ -186,9 +186,18 @@ local SP, NP, WIFI, HN, FW = PR.system, PR.net, PR.wifi, PR.hosts, PR.fw
 local EVERY = not AP and NP.read_topology ~= nil
 local HOLD4 = 600   -- seconds a device keeps its IPv4 address as its key after the entry goes (IPv6 still seen)
 local lastdoc = now()
-L.names   = loadjson(DATA .. "/names.json", {})     -- mac -> custom name
-L.blocked = loadjson(DATA .. "/blocked.json", {})   -- mac -> true
-L.privacy = loadjson(DATA .. "/privacy.json", {})   -- mac -> true
+L.loaded = {}
+local function load_checked(p, key, cur)
+  local t, why = sys.loadjson_checked(p)
+  if t then L.loaded[key] = true; return t end
+  io.stderr:write("lookout: storage: could not read " .. p .. " (" .. tostring(why) .. ")\n")
+  if cur ~= nil then return cur end
+  L.loaded[key] = false
+  return {}
+end
+L.names   = load_checked(DATA .. "/names.json", "names")       -- mac -> custom name
+L.blocked = load_checked(DATA .. "/blocked.json", "blocked")   -- mac -> true
+L.privacy = load_checked(DATA .. "/privacy.json", "privacy")   -- mac -> true
 local P = H.load(DATA)                              -- data/hist.json
 L.P = P
 
@@ -257,7 +266,7 @@ end
 if not ONESHOT and not AP then
   local okv, errv = pcall(L.vpn_load, true)
   if not okv then io.stderr:write("lookout: vpn: " .. tostring(errv) .. "\n") end
-  if not (okv and L.vpn) then local l = {}; for mac in pairs(L.blocked) do l[#l + 1] = mac end; FW:sync(l) end
+  if not (okv and L.vpn) and L.loaded.blocked then local l = {}; for mac in pairs(L.blocked) do l[#l + 1] = mac end; FW:sync(l) end
 end
 -- its Health items (vpn_down, vpn_missing), only while the engine runs
 HEALTH.register("vpn", function() return L.vpn and require("lookout.vpn.handlers").health_items(L.vpn) or {} end)
@@ -380,9 +389,10 @@ local function guard(t)
   local ev = ST.check(t)
   if ev == "lost" then
     -- the precious files are in memory: give the RAM copy of the data dir what reload() reads
-    writef(DATA .. "/names.json", json.stringify(L.names)); writef(DATA .. "/blocked.json", json.stringify(L.blocked))
-    writef(DATA .. "/privacy.json", json.stringify(L.privacy))
-    if L.vpn then writef(DATA .. "/vpn.json", json.stringify({ v = 1, devices = L.vpn.devs })) end
+    if L.loaded.names then writef(DATA .. "/names.json", json.stringify(L.names)) end
+    if L.loaded.blocked then writef(DATA .. "/blocked.json", json.stringify(L.blocked)) end
+    if L.loaded.privacy then writef(DATA .. "/privacy.json", json.stringify(L.privacy)) end
+    if L.vpn and L.vpn.loaded then writef(DATA .. "/vpn.json", json.stringify({ v = 1, devices = L.vpn.devs })) end
     pcall(PE.save)   -- and the other lookouts the owner confirmed
     E.event("router", "storage", "History storage (" .. tostring(ST.state.path) .. ") is missing. New history is kept in memory until it is back.")
   elseif ev == "back" then
@@ -865,7 +875,8 @@ local function reload()
   if readf(RUN .. "/sync.reload") then sys.remove(RUN .. "/sync.reload"); local ok, err = pcall(Q.reload, L); if not ok then warn("sync: ", err) end end
   if readf(RUN .. "/reload") then
     sys.remove(RUN .. "/reload")
-    L.names = loadjson(DATA .. "/names.json", {}); L.blocked = loadjson(DATA .. "/blocked.json", {})
+    L.names = load_checked(DATA .. "/names.json", "names", L.names)
+    L.blocked = load_checked(DATA .. "/blocked.json", "blocked", L.blocked)
     pcall(PE.reload)   -- the other lookouts the owner confirmed: apply what op=peer_confirm asked for
     pcall(NODES.reload)   -- the access points the owner named (op=ap_add, ap_rename, ap_remove)
     pcall(AB.reload)      -- re-read DNS upstream provider right after op=dns_provider
