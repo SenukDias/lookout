@@ -585,6 +585,22 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
       { band: "2.4", tx_bps: 24e6 }, { band: "2.4", tx_bps: 11e6 }, { band: "5", tx_bps: 72e6 },
       { band: "6", tx_bps: 100e6 }, { band: "5", tx_bps: 0 }, { tx_bps: 20e6 }, { band: "2.4" }
     ]), { fast: 2, total: 4 });
+    check("signal score: excludes missing signals instead of counting null > -70 as good", M.goodSignals([
+      { sig: -55 }, { sig: -69 }, { sig: -70 }, { sig: -82 }, { sig: null }, {}
+    ]), { good: 2, total: 4 });
+    check("wifiSummary: empty, all-null, mixed, weak, all-good", [
+      M.wifiSummary([], "router"),
+      M.wifiSummary([{ sig: null }], "router"),
+      M.wifiSummary([{ sig: -58 }, { sig: null }], "router"),
+      M.wifiSummary([{ sig: -75 }, { sig: null }], "router"),
+      M.wifiSummary([{ sig: -58 }, { sig: -62 }], "router")
+    ], [
+      { kind: "none", text: "Scored once a device is on Wi-Fi." },
+      { kind: "off", text: "No signal readings yet." },
+      { kind: "ok", text: "1 of 1 devices with a reading have a good signal." },
+      { kind: "slow", text: "1 device has a weak signal (−70 dBm or weaker), far from the router." },
+      { kind: "ok", text: "Every device has a good signal." }
+    ]);
     check("model: channel clashes: the same channel, overlapping 5 GHz spans, 2.4 GHz channels closer than 5 apart", cl.pairs.map(p => [p.band, p.a.id, p.b.id, p.same]),
       [["5", "self", "a", false], ["2.4", "self", "b", false], ["2.4", "a", "b", false], ["5", "b", "c", true]]);
     check("model: each box flagged only on the band that clashes; one alone on its channel never", [cl.flag.c, cl.flag.d], [{ "5": true }, undefined]);

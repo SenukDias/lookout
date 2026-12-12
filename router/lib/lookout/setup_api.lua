@@ -104,7 +104,7 @@ function M.firstdata(cfg, inv, job, completed)
   local dns = st.dns or {}
   local function step(id) for _, s in ipairs((job or {}).steps or {}) do if s.id == id then return s end end end
   local ds = step("data_dir")
-  local hist = sys.exists(cfg.data_dir .. "/hist.json")
+  local hist, hwhy = sys.exists_checked(cfg.data_dir .. "/hist.json")
   local r = {
     elapsed_s = el,
     wan = ap and { ok = SETUP.NULL, value = "No internet link on an access point", hint = SETUP.NULL }
@@ -119,7 +119,9 @@ function M.firstdata(cfg, inv, job, completed)
           or ((type(dns.today) == "table" and (tonumber(dns.today.queries) or 0) > 0) and item(true, ("%d lookups so far today"):format(dns.today.queries))
           or item(false, "Waiting for the first DNS lookup", "No lookups yet. Is query logging on?")),
     storage = (ds and ds.status == "ok") and item(true, "Write test passed in " .. cfg.data_dir) or item(false, "Testing storage", "The write test has not finished."),
-    history = hist and item(true, "First history saved in " .. cfg.data_dir) or item(false, "Waiting for the first history save"),
+    history = hist and item(true, "First history saved in " .. cfg.data_dir)
+              or (hwhy == "unreadable" and item(false, "Cannot read " .. cfg.data_dir .. "/hist.json", "Check permissions on the history folder and its parent directories.")
+                  or item(false, "Waiting for the first history save")),
     installs = {},
   }
   for _, s in ipairs((job or {}).steps or {}) do

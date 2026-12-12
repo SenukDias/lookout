@@ -148,7 +148,12 @@ end
 
 -- Insights rollups (see "insights" in lookoutd.lua): the /tmp copy is the freshest
 local function ins(req)
-  local s = readf(RUN .. "/ins.json") or readf(DATA .. "/ins.json")
+  local s = readf(RUN .. "/ins.json")
+  if not s then
+    local why
+    s, why = sys.read_checked(DATA .. "/ins.json")
+    if why == "unreadable" then return res("503 Service Unavailable", { error = "storage_read" }) end
+  end
   if not s then return res("404 Not Found", { error = "no insights yet" }) end
   -- the map page asks with map=1: the collector measures server locations only while it's open
   if req.q("map") == "1" then

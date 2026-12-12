@@ -831,3 +831,12 @@ T.test("vpn flow: disable keeps config and devices, stops interface, and enable 
   j = job(sb, "vpn_job", { verb = "enable", id = "c2" }, "d6")
   T.eq(j.ok, true); T.eq(get(sb, "lookout.c2.enabled"), "")
 end))
+
+T.test("vpn flow: corrupt vpn.json returns storage_read and stays untouched", with({ vpn = "installed" }, function(sb)
+  sb:fake("wg.hs", "1765400000")
+  T.eq(job(sb, "vpn_apply", { name = "Home VPN", conf = conf(), consents = { "fw_zone" } }, "c1").ok, true)
+  sb.sys.writef("/srv/lookout/vpn.json", "broken")
+  local ok, why = act(sb, "vpn_device", { mac = A, via = "c1" })
+  T.eq(ok, nil); T.eq(why, "storage_read")
+  T.eq(sb.sys.readf("/srv/lookout/vpn.json"), "broken", "corrupt vpn.json not overwritten")
+end))

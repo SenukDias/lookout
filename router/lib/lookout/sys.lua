@@ -126,6 +126,16 @@ function M.read_checked(p)
   if not d then return nil, "unreadable" end
   return d
 end
+function M.exists_checked(p)
+  local f, _, errno = M.open(p, "r")
+  if not f then return false, errno == 2 and "missing" or "unreadable" end
+  local b = f:read(1); f:close()
+  if b == nil then
+    local st = M.stat(p)
+    if st and st.type == "dir" then return false, "unreadable" end
+  end
+  return true
+end
 function M.readf(p) return (M.read_checked(p)) end
 -- count a write made by a helper (tar, a download) against the day's budget
 function M.count_write(p, n) account(p, n or 0) end
@@ -207,6 +217,15 @@ end
 
 function M.loadjson(p, def)
   local d = M.readf(p); local ok, v = pcall(jsonc.parse, d or ""); if ok and type(v) == "table" then return v end; return def
+end
+function M.loadjson_checked(p)
+  local raw, why = M.read_checked(p)
+  if why == "missing" then return {} end
+  if not raw then return nil, "storage_read" end
+  if raw:match("^%s*$") then return {} end
+  local ok, v = pcall(jsonc.parse, raw)
+  if not ok or type(v) ~= "table" then return nil, "storage_read" end
+  return v
 end
 
 ------------------------------------------------------------------ processes

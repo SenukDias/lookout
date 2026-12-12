@@ -133,6 +133,25 @@ function fastLinks(devices) {
   }
   return { fast, total };
 }
+function goodSignals(devices) {
+  let total = 0, good = 0;
+  for (const d of devices) {
+    if (d.sig == null) continue;
+    total++;
+    if (d.sig > -70) good++;
+  }
+  return { good, total };
+}
+function wifiSummary(devices, box) {
+  const n = devices.length;
+  if (!n) return { kind: 'none', text: 'Scored once a device is on Wi-Fi.' };
+  const { good, total } = goodSignals(devices);
+  if (!total) return { kind: 'off', text: 'No signal readings yet.' };
+  const weak = total - good;
+  if (weak) return { kind: 'slow', text: `${weak} ${weak > 1 ? 'devices have' : 'device has'} a weak signal (−70 dBm or weaker)${devices.some(d => d.node) ? '' : `, far from the ${box}`}.` };
+  if (total < n) return { kind: 'ok', text: `${good} of ${total} devices with a reading have a good signal.` };
+  return { kind: 'ok', text: 'Every device has a good signal.' };
+}
 const mac = m => typeof m === 'string' ? m.toLowerCase() : '';
 /* The other lookouts on this network. Each one described itself to the router, which checked
    every field; they are checked again here, because the page puts them in links and text:
@@ -1104,5 +1123,5 @@ function update(raw, ui) {
     install: { can: !!(obj(d.install).can && newer), why: txt(obj(d.install).why, 20), job: ujob(obj(d.install).job) } };
 }
 
-(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, fastLinks, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR };
+(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR };
 })();
