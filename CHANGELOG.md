@@ -3,6 +3,12 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## 1.0.4
+
+- Using now: live per-app speeds, media-CDN gating, and conntrack skip fix
+- Optimize remote dashboard access over Cloudflare Tunnel
+- Harden storage writes, web read checks, polling focus, and Wi-Fi signal scoring
+
 ## Unreleased
 
 ### Changed
