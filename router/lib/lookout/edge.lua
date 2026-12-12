@@ -55,6 +55,8 @@ function M.request(getenv, read)
     method = env("REQUEST_METHOD") or "GET", route = route, name = name, query = query,
     ctype = (env("CONTENT_TYPE") or ""):lower(), xlookout = env("HTTP_X_LOOKOUT"),
     auth = env("HTTP_AUTHORIZATION"), remote_addr = env("REMOTE_ADDR"), host = env("HTTP_HOST"),
+    gzip = (env("HTTP_ACCEPT_ENCODING") or ""):lower():find("gzip", 1, true) ~= nil,
+    if_none_match = env("HTTP_IF_NONE_MATCH"),
     -- behind a tunnel: the proxy says so, or the page itself was https (uhttpd passes Origin, not X-Forwarded-*)
     secure = env("HTTP_X_FORWARDED_PROTO") == "https" or (env("HTTP_ORIGIN") or ""):match("^https://") ~= nil,
     length = tonumber(env("CONTENT_LENGTH") or "0") or 0,
@@ -94,18 +96,32 @@ end
 -- static files too): no framing, no type sniffing, no address leaking to other sites
 M.HEADERS = { ["X-Frame-Options"] = "DENY", ["X-Content-Type-Options"] = "nosniff", ["Referrer-Policy"] = "same-origin" }
 
-function M.parts(res)
-  local body = res.raw or (type(res.json) == "string" and res.json) or require("lookout.sys").json.stringify(res.json or {})
-  local h = { ["Content-Type"] = res.ctype or "application/json" }
+M.GZIP_MIN = 1024
+
+function M.parts(res, req)
+  local status = res.status or "200 OK"
+  local nobody = status:match("^204") or status:match("^304")
+  local body = nobody and "" or (res.raw or (type(res.json) == "string" and res.json) or require("lookout.sys").json.stringify(res.json or {}))
+  local h = {}
+  if not nobody then h["Content-Type"] = res.ctype or "application/json" end
   for k, v in pairs(M.HEADERS) do h[k] = v end
-  if not res.raw then h["Cache-Control"] = "no-store" end
+  if not res.raw or nobody then h["Cache-Control"] = "no-store" end
   for k, v in pairs(res.headers or {}) do h[k] = v end
-  return res.status or "200 OK", h, res.cookies or {}, body
+  if not nobody and req and req.gzip and not res.raw and not h["Content-Encoding"] and #body >= M.GZIP_MIN then
+    local gz = require("lookout.sys").gzip(body)
+    if gz then
+      body = gz
+      h["Content-Encoding"] = "gzip"
+      h["Vary"] = h["Vary"] and (h["Vary"] .. ", Accept-Encoding") or "Accept-Encoding"
+    end
+  end
+  return status, h, res.cookies or {}, body
 end
 
-function M.render(res)
-  local status, hs, cookies, body = M.parts(res)
-  local h = { "Status: " .. status, "Content-Type: " .. hs["Content-Type"] }
+function M.render(res, req)
+  local status, hs, cookies, body = M.parts(res, req)
+  local h = { "Status: " .. status }
+  if hs["Content-Type"] then h[#h + 1] = "Content-Type: " .. hs["Content-Type"] end
   for k, v in pairs(hs) do if k ~= "Content-Type" then h[#h + 1] = k .. ": " .. v end end
   for _, c in ipairs(cookies) do h[#h + 1] = "Set-Cookie: " .. c end
   return table.concat(h, "\r\n") .. "\r\n\r\n" .. body
@@ -116,7 +132,7 @@ function M.cgi(routes)
   local req = M.request(sys.getenv, function(n) return io.read(n) end)
   local ok, res = pcall(M.serve, req, routes)
   if not ok then io.stderr:write("lookout api: " .. tostring(res) .. "\n"); res = { status = "500 Internal Server Error", json = { error = "server" } } end
-  io.write(M.render(res))
+  io.write(M.render(res, req))
 end
 
 return M

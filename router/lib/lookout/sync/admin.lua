@@ -329,10 +329,11 @@ end
 -- api.lua running unprivileged: the collector's cached answer, when the read-back is allowed and
 -- the copy is under an hour old (nil otherwise: then the collector is asked; it can read the token)
 function M.peek(cfg, from)
-  if not source(cfg) then return nil end
+  local s, st, why = source(cfg)
+  if not s then return nil, st, why end
   local p = cfg.run_dir .. "/history-" .. (from and ("days-" .. from) or "hello") .. ".json"
-  local st = sys.stat(p)
-  if st and sys.time() - st.mtime < 3600 then return sys.loadjson(p, nil) end
+  local fst = sys.stat(p)
+  if fst and sys.time() - fst.mtime < 3600 then return sys.loadjson(p, nil) end
 end
 
 function M.hello(cfg)

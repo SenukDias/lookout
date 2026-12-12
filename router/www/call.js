@@ -45,15 +45,26 @@ class Failure extends Error {
     this.detail = typeof this.body.detail === 'string' ? this.body.detail : '';
   }
 }
-let authFn = null;
+let authFn = null, sessionFn = null;
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const cleanRev = v => typeof v === 'string' ? v.replace(/^\s*W\//, '').replace(/^\s*"|"\s*$/g, '').trim() : '';
 
 // one request: the reply's JSON, or a Failure. signIn: false for the sign-in itself.
 async function once(url, body, opt = {}) {
-  const init = { cache: 'no-store', credentials: 'same-origin', ...(opt.init || {}) };
+  const init = { cache: 'no-store', credentials: 'same-origin', redirect: 'manual', ...(opt.init || {}) };
   if (body) Object.assign(init, { method: 'POST', headers: { ...(init.headers || {}), 'Content-Type': 'application/json', 'X-Lookout': '1' }, body: JSON.stringify(body) });
   let r;
-  try { r = await G.fetch(url, init); } catch (e) { throw new Failure('network'); }
+  try { r = opt.prefetched ? await opt.prefetched : await G.fetch(url, init); } catch (e) { throw new Failure('network'); }
+  const hdr = k => r.headers && typeof r.headers.get === 'function' ? r.headers.get(k) : null;
+  const ct = (hdr('content-type') || '').toLowerCase();
+  if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) || (r.ok && ct.startsWith('text/html'))) {
+    if (opt.signIn !== false && sessionFn) sessionFn();
+    throw new Failure('session', 'session', r.status || 0);
+  }
+  const rev = cleanRev(hdr('etag'));
+  if (rev && opt.onRev) opt.onRev(rev);
+  if (opt.onMeta) opt.onMeta({ stale: hdr('x-lookout-stale') === '1', rev: rev || null, ev: hdr('x-lookout-ev') || null });
+  if (r.status === 204) return { status: 204, j: null };
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && opt.signIn !== false) { if (authFn) authFn(); throw new Failure('auth', 'auth', 401, j); }
   if (!r.ok) throw new Failure(r.status === 401 ? 'auth' : 'refused', (j && typeof j.error === 'string' && j.error) || String(r.status), r.status, j);
@@ -62,8 +73,11 @@ async function once(url, body, opt = {}) {
 
 async function call(endpoint, op, body, query, o = {}) {
   const url = EP[endpoint]; if (!url) throw new Failure('refused', 'endpoint');
-  const opt = endpoint === 'lt' ? { signIn: false, init: { headers: { accept: 'application/json' }, redirect: 'error' } } : {};
-  let r = await once(url(op, query), body, opt);
+  const q = o.rev ? { ...(query || {}), rev: o.rev } : query;
+  const opt = endpoint === 'lt' ? { signIn: false, init: { headers: { accept: 'application/json' }, redirect: 'error' } }
+    : { onRev: o.onRev, onMeta: o.onMeta, prefetched: o.prefetched };
+  let r = await once(url(op, q), body, opt);
+  if (r.status === 204) return null;
   for (let n = 0; endpoint === 'x' && r.status === 202 && typeof r.j.queued === 'string'; n++) {
     if (n >= C.QUEUED_TRIES * (o.long ? 6 : 1)) throw new Failure('timeout', 'queued');
     await wait(C.QUEUED_EVERY);
@@ -152,7 +166,8 @@ const SAY = {
   marks_in_use: "Another tool on this router already decides which connection each device uses, in a way lookout can't share. Device routing stays with that tool.",
   // the hosted history (Insights and the map, older than 35 days)
   cloud_signin: 'Sign in again to see older days.',
-  cloud_down: 'The cloud copy is not answering.'
+  cloud_down: 'The cloud copy is not answering.',
+  session: 'Your remote access session has expired. Reload the page to sign in again.'
 };
 function say(f, own) {
   if (!f) return '';
@@ -164,5 +179,5 @@ function say(f, own) {
   return (own && own[k]) || bx(SAY[k]) || f.detail || `That didn't work (${f.code}). Try again.`;
 }
 
-G.LOOKOUT_CALL = { call, follow, login, say, Failure, onAuth: fn => { authFn = fn; }, config: C };
+G.LOOKOUT_CALL = { call, follow, login, say, Failure, onAuth: fn => { authFn = fn; }, onSession: fn => { sessionFn = fn; }, config: C };
 })();

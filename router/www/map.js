@@ -227,7 +227,7 @@ L.menus.mdev = () => {
 /* ---------- data ---------- */
 async function load() {
   if (M.busy) return; M.busy = true;
-  await INS.load({ map: true }); M.data = INS.data; M.err = INS.err;
+  await INS.load({ map: true, maxAge: M.data ? 0 : 7000 }); M.data = INS.data; M.err = INS.err;
   // 12 months needs the cloud copy
   if (M.cloud == null) M.cloud = await INS.hello();
   if (M.when === 'year' && M.cloud) { try { M.hist = await INS.days(365); M.herr = ''; } catch (f) { M.herr = window.LOOKOUT_CALL.say(f); } }

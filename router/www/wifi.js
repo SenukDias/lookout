@@ -171,8 +171,8 @@ document.addEventListener('click', e => {
   const d = t.closest('[data-wdel]'); if (d) return delRoom(d.dataset.wdel);
 });
 const draw = () => { if (Date.now() - W.at > 2500) poll(); paint(false); };
-// keep the live number moving every 2 s while the page is open (app.js only redraws on its own refresh)
-setInterval(() => { if ($('v-wifi') && $('v-wifi').classList.contains('on') && !document.hidden) poll(); }, 2000);
+// keep the live number moving every 2 s while the page is open (only when on the home LAN; remote visitors have no local signal)
+setInterval(() => { if ($('v-wifi') && $('v-wifi').classList.contains('on') && !document.hidden && (!W.data || W.data.mac)) poll(); }, 2000);
 // data and load: the Radios page (app.js) shows the saved rooms too
 window.LK_WIFI = { draw, data: () => W.data, load: poll };
 })();

@@ -179,6 +179,15 @@ check for a hostname you type in.
 **Longer history.** With a tunnel and Access in place you can deploy the history Worker on the
 same hostname, so Insights and Map offer 3 and 12 months: [worker/README.md](../worker/README.md).
 
+**Keeping remote loads fast.** lookout compresses API responses with gzip on the router before they
+cross the tunnel, skips re-sending unchanged state (`204 No Content`), slows live polling on
+higher-latency links, and loads brand icons and optional pages in the background. On OpenWrt
+(`uhttpd`), static scripts and stylesheets carry a content hash (`?v=...`) but `uhttpd` sends no
+`Cache-Control` header; if you add a Cloudflare Cache Rule for your dashboard hostname, set
+**Bypass cache** for `/api/*` and HTML pages (`/`), and a long **Edge / Browser Cache TTL** (such
+as 1 year) for `.js` and `.css` URLs that carry a `v=` query string. Never cache `/` or `/api/*`,
+or upgrades and sign-in checks can serve stale responses.
+
 To undo: `/etc/init.d/cloudflared disable && /etc/init.d/cloudflared stop`, remove the package,
 then delete the tunnel and the Access application in the Zero Trust dashboard.
 

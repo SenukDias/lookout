@@ -42,10 +42,11 @@ async function load(force) {
 let timer = null;
 function tick() {
   clearTimeout(timer);
-  if (!open()) { timer = null; return; }
+  if (!open() || document.hidden) { timer = null; return; }
   const live = Object.keys(R.job).length > 0;
-  load(live).finally(() => { paint(); timer = setTimeout(tick, live ? 1500 : 4000); });
+  load(live).finally(() => { paint(); if (open() && !document.hidden) timer = setTimeout(tick, live ? 1500 : 4000); });
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && open()) tick(); else clearTimeout(timer); });
 async function start(k, name, body) {
   R.msg[k] = '';
   try {

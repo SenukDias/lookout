@@ -66,7 +66,11 @@ function router(routes) {
     let r = routes[i][1]; if (typeof r === "function") r = r(url, log.length);
     if (routes[i][2] === "once") routes.splice(i, 1);
     if (r === "drop") throw new TypeError("Failed to fetch");
-    return { status: r.status || 200, ok: (r.status || 200) < 300, json: async () => { if (r.body === undefined) throw new Error("no json"); return r.body; } };
+    const hdrs = new Map(Object.entries(r.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+    const st = r.status ?? (r.type === "opaqueredirect" ? 0 : 200);
+    return { status: st, type: r.type || "basic", ok: st >= 200 && st < 300,
+      headers: { get: k => hdrs.get(String(k).toLowerCase()) ?? null },
+      json: async () => { if (r.body === undefined) throw new Error("no json"); return r.body; } };
   };
   return { fetch, log };
 }
@@ -252,8 +256,28 @@ function wizard(routes, hash, saved, state = null) {
 function callPage(routes) {
   const R = router(routes), P = page(["call.js"], { fetch: R.fetch });
   Object.assign(P.LOOKOUT_CALL.config, { QUEUED_EVERY: 0, RETRY_EVERY: 0, REMOTE_EVERY: 0, SETUP_EVERY: 0 });
-  const C = P.LOOKOUT_CALL; let auth = 0; C.onAuth(() => auth++);
-  return { C, log: R.log, auth: () => auth };
+  const C = P.LOOKOUT_CALL; let auth = 0, session = 0; C.onAuth(() => auth++); C.onSession(() => session++);
+  return { C, log: R.log, auth: () => auth, session: () => session };
+}
+{ // conditional rev / ETag -> 204 No Content, and Cloudflare Access expired session detection
+  let rev = null, stale = false;
+  const { C, log } = callPage([
+    ["api/x?op=state", { body: { schema: 2 }, headers: { ETag: '"100-50"', "X-Lookout-Stale": "1" } }],
+    ["api/x?op=state&rev=100-50", { status: 204, headers: { ETag: '"100-50"' } }],
+  ]);
+  check("call: captures ETag and X-Lookout-Stale", await C.call("x", "state", null, null, { onRev: r => { rev = r; }, onMeta: m => { stale = m.stale; } }), { schema: 2 });
+  check("call: rev and stale extracted", [rev, stale], ["100-50", true]);
+  check("call: 204 No Content returns null", await C.call("x", "state", null, null, { rev, onRev: r => { rev = r; } }), null);
+  check("call: rev passed in query", log[1].url, "api/x?op=state&rev=100-50");
+
+  const { C: CS, session } = callPage([
+    ["api/x?op=state", { type: "opaqueredirect", status: 0 }],
+    ["api/x?op=ins", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" }, body: {} }],
+  ]);
+  check("call: opaque redirect triggers session failure", await failure(CS.call("x", "state")), { kind: "session", code: "session", status: 0 });
+  check("call: HTML login page triggers session failure", await failure(CS.call("x", "ins")), { kind: "session", code: "session", status: 200 });
+  check("call: onSession fired for both", session(), 2);
+  ok("call: session has reload sentence", /Reload/.test(CS.say(new CS.Failure("session"))));
 }
 {
   const { C, log } = callPage([["api/x?op=state", { body: { schema: 2 } }], ["api/x?op=day&date=2026-12-01", { body: { rx: 1 } }]]);

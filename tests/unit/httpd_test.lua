@@ -125,3 +125,19 @@ T.test("S4 httpd: op=hello gets the caller's address without TCPREMOTEIP; the op
     if c[2]:find("200") then T.match(buf, '"name":"attic"') end
   end
 end)
+
+T.test("httpd: HTTP/1.1 keep-alive serves multiple requests and gzips static assets", function()
+  local d = bundle()
+  local reqs = "GET /app.js HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\n\r\n"
+    .. "GET /api/x?op=doctor HTTP/1.1\r\nHost: x\r\nCookie: lookout_key=k3y\r\nConnection: close\r\n\r\n"
+  local out = serve(d, reqs)
+  local h1, rest = out:match("^(HTTP/1%.1 200 OK.-)\r\n\r\n(.*)$")
+  T.ok(h1, "first response is HTTP/1.1 200")
+  T.match(h1, "\r\nConnection: keep%-alive\r\n")
+  T.match(h1, "\r\nContent%-Encoding: gzip\r\n")
+  local cl1 = tonumber(h1:match("\r\nContent%-Length: (%d+)"))
+  T.ok(cl1 and cl1 > 1000 and cl1 < 120000, "gzipped app.js size: " .. tostring(cl1))
+  local r2 = rest:sub(cl1 + 1)
+  T.match(r2, "^HTTP/1%.1 404 Not Found", "second response on same keep-alive socket")
+  T.match(r2, "\r\nConnection: close\r\n")
+end)

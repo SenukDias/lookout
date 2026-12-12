@@ -514,3 +514,59 @@ T.test("state: coalesces viewer touches while state is fresh, wakes immediately 
   os.execute("rm -rf " .. S.tmp)
   if not ok then error(err, 0) end
 end)
+
+T.test("api: conditional rev returns 204 when unchanged, fast=1 skips stale wait, gzip compresses JSON", function()
+  local S = site()
+  local big = '{"schema":2,"ts":1700000000,"devices":[],"events":[' .. string.rep('{"a":"hello-world-lookout"},', 80) .. '{}]}'
+  T.writef(S.run .. "/state.json", big)
+  -- 1) gzip compression on CGI when Accept-Encoding includes gzip
+  local out = api({ QUERY_STRING = "op=state", HTTP_COOKIE = "lookout_key=k3y", HTTP_ACCEPT_ENCODING = "gzip, br" }, big)
+  T.match(out, "^Status: 200 OK")
+  T.match(out, "\r\nContent%-Encoding: gzip\r\n")
+  T.match(out, "\r\nVary: Accept%-Encoding\r\n")
+  local etag = out:match('\r\nETag: "([^"]+)"\r\n')
+  T.ok(etag, "ETag header present")
+  local gzbody = out:match("\r\n\r\n(.*)$")
+  T.ok(#gzbody < #big / 2, "gzipped body much smaller: " .. #gzbody .. " vs " .. #big)
+  local tmpf = S.tmp .. "/resp.gz"
+  T.writef(tmpf, gzbody)
+  local plain = T.sh("gzip -dc '" .. tmpf .. "'")
+  T.eq(plain, big, "gzipped body decompresses to exact JSON")
+  -- 2) conditional ?rev=<etag> returns 204 No Content with empty body
+  local call = inproc(S.base)
+  local st1, _, r1 = call({ QUERY_STRING = "op=state", HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(st1, "200 OK"); T.ok(r1.headers and r1.headers.ETag, "inproc ETag")
+  local rev = r1.headers.ETag:gsub('"', '')
+  local st2, _, r2 = call({ QUERY_STRING = "op=state&rev=" .. rev, HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(st2, "204 No Content"); T.eq(r2.raw, "", "204 has empty body"); T.eq(r2.headers.ETag, r1.headers.ETag)
+  -- 3) fast=1 returns stale state immediately without sleeping
+  local sys = require("lookout.sys")
+  local orig_time, orig_stat, orig_sleep = sys.time, sys.stat, sys.sleep
+  local slept = 0
+  sys.time = function() return 1700000100 end
+  sys.stat = function(p)
+    if p == S.run .. "/state.json" then return { mtime = 1700000000, size = #big } end
+    return orig_stat(p)
+  end
+  sys.sleep = function() slept = slept + 1 end
+  local ok, err = pcall(function()
+    local st3, _, r3 = call({ QUERY_STRING = "op=state&fast=1", HTTP_COOKIE = "lookout_key=k3y" })
+    T.eq(st3, "200 OK")
+    T.eq(r3.headers["X-Lookout-Stale"], "1")
+    T.eq(slept, 0, "fast=1 skipped stale sleep")
+  end)
+  sys.time, sys.stat, sys.sleep = orig_time, orig_stat, orig_sleep
+  -- 4) spooled op=history_hello returns 404 immediately when no libSQL destination is configured
+  local hcall = inproc(S.base, { spool = true, wait = 0 })
+  local hst, hbody = hcall({ QUERY_STRING = "op=history_hello", HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(hst, "404 Not Found", "instant 404 without spooling: " .. tostring(hbody and hbody.error))
+  -- 5) ?ev=<evrev> serves state-slim.json (events omitted) when events are unchanged
+  T.writef(S.run .. "/state-slim.json", '{"schema":2,"ts":1700000000,"devices":[]}')
+  T.writef(S.run .. "/state.ev", "81-1-2-warn-5")
+  local st4, j4, r4 = call({ QUERY_STRING = "op=state&ev=81-1-2-warn-5", HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(st4, "200 OK"); T.eq(r4.headers["X-Lookout-Ev"], "81-1-2-warn-5"); T.eq(j4.events, nil, "slim state omits unchanged events")
+  local st5, j5 = call({ QUERY_STRING = "op=state&ev=old-rev", HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(st5, "200 OK"); T.ok(type(j5.events) == "table", "mismatched ev returns full state with events")
+  os.execute("rm -rf " .. S.tmp)
+  if not ok then error(err, 0) end
+end)

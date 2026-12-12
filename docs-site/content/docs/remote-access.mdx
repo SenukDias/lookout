@@ -174,6 +174,23 @@ Open `https://dash.example.com/` in a private browser window. You must see a Clo
 </Step>
 </Steps>
 
+## Performance over Cloudflare Tunnel
+
+Lookout automatically optimizes remote dashboard traffic across the tunnel:
+
+- **Origin gzip compression** on API responses before they traverse your home upload link.
+- **Conditional polling** (`204 No Content`) when router state, Insights, Performance, or Channels snapshots have not changed.
+- **Adaptive refresh intervals** that slow polling automatically on higher-latency links and non-live pages, and detect expired Cloudflare Access sessions with a one-click reload prompt.
+- **Non-blocking first paint** with background loading for brand icons and update checks, plus parallel lazy loading for view scripts and stylesheets.
+- **Persistent HTTP/1.1 keep-alive** connections between `cloudflared` and the router web server (`uhttpd` and `httpd.lua`).
+
+### Recommended Cloudflare Cache Rules
+
+Because OpenWrt's `uhttpd` serves static files without a `Cache-Control` header, Cloudflare's default TTL can expire scripts and stylesheets early—or, if you enable a broad cache rule, cache HTML pages across upgrades. Every Lookout script and stylesheet URL carries a content hash (`?v=...`). For the fastest remote loads, configure two Cache Rules for your dashboard hostname:
+
+1. **Versioned static assets** — Match `(http.host eq "dash.example.com" and http.request.uri.query contains "v=")` → **Eligible for cache**, Edge TTL **1 year**, Browser TTL **1 year**.
+2. **HTML and API** — Match `(http.host eq "dash.example.com" and not http.request.uri.query contains "v=")` → **Bypass cache**.
+
 ## Vendor firmware without packages
 
 On standalone installs without a package manager (such as the Airtel AOT5222ZY), **Settings → Remote access** is read-only. You can run an official static `cloudflared` binary from `/etc/rc.local`; see the [Airtel AOT5222ZY guide](/docs/airtel-aot5222zy) for details.

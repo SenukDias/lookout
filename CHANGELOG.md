@@ -3,6 +3,35 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## Unreleased
+
+### Changed
+
+- Remote access over Cloudflare Tunnel:
+  - API responses larger than 1 KB are now gzip-compressed on the router before crossing the tunnel,
+    cutting typical `op=state` and `op=ins` uploads by roughly 5×.
+  - Conditional polling (`ETag` / `?rev=`) answers `204 No Content` when `state`, `ins`, `perf`,
+    `channels` or `doctor` snapshots have not changed, and repeat `op=state` polls omit unchanged
+    event history (`state-slim.json`, `?ev=`), shrinking steady-state polls to ~9 KB gzipped.
+  - Faster first paint: `index.html` starts `op=state&fast=1` in parallel with page scripts (serving
+    recent state immediately while waking the collector), removes the serial `/api/setup/status`
+    boot round-trip, defers brand icons and update checks, lazy-loads Performance and VPN styles,
+    and loads view scripts and map data in parallel.
+  - Adaptive polling slows live refreshes on higher-latency links and non-live pages, pauses
+    background remote-status and remote Wi-Fi coverage polls, and detects expired Cloudflare Access
+    sessions with a one-click reload prompt instead of showing "Reconnecting" indefinitely.
+  - Persistent HTTP/1.1 keep-alive for `httpd.lua` (with cached API module and gzipped static files)
+    and a 60 s keep-alive timeout on `uhttpd` (`-k 60`).
+  - Documented recommended Cloudflare Cache Rules (1-year cache on `?v=` assets, bypass on HTML and
+    `/api/*`).
+
+### Fixed
+
+- Insights and Map: `op=history_hello` returns 404 immediately when no database sync destination is
+  configured instead of spooling a background job, and the browser skips the router check altogether
+  when cloud sync is off.
+- Map: avoided an immediate duplicate `op=ins&map=1` fetch right after the page's parallel prefetch.
+
 ## 1.0.3
 
 - DNS: upstream provider selector, active-first Home ping, and LAN-safe AdGuard Home defaults
