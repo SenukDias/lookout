@@ -68,6 +68,20 @@ end
 local function validmac(m) return m and m:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") and m:lower() end
 local function you(req) return (req.remote_addr or ""):match("^%d+%.%d+%.%d+%.%d+$") end
 local function key_cookie(req, v, age) return EDGE.cookie("lookout_key", v, age, req.secure) end
+local function rev_of(st, extra) return st and (tostring(st.mtime) .. "-" .. tostring(st.size) .. (extra or "")) or nil end
+local function clean_rev(v)
+  if type(v) ~= "string" then return nil end
+  v = v:gsub("^%s*W/", ""):gsub('^%s*"(.-)"%s*$', "%1"):gsub("^%s*(.-)%s*$", "%1")
+  return v ~= "" and v or nil
+end
+local function rev_match(req, rev)
+  if not rev then return false end
+  local q = clean_rev(req.q("rev"))
+  if q and q == rev then return true end
+  local inm = clean_rev(req.if_none_match)
+  return inm ~= nil and inm == rev
+end
+local function unchanged(rev) return res("204 No Content", nil, { raw = "", headers = { ETag = '"' .. rev .. '"' } }) end
 
 ------------------------------------------------------------------ ops
 local function login(req)
@@ -109,25 +123,46 @@ local function state(req)
   local stale = not st or now_s - st.mtime > 4
   local vw = sys.stat(RUN .. "/viewer")
   if stale or not vw or now_s - vw.mtime >= 10 then sys.touch(RUN .. "/viewer") end
+  local fast = req.q("fast") == "1"
+  local served_stale = false
   if st and now_s - st.mtime > 4 then
-    for _ = 1, 25 do sys.sleep(0.1); local n = sys.stat(RUN .. "/state.json"); if n and n.mtime ~= st.mtime then break end end
+    if fast and now_s - st.mtime <= 600 then
+      served_stale = true
+    else
+      for _ = 1, 25 do sys.sleep(0.1); local n = sys.stat(RUN .. "/state.json"); if n and n.mtime ~= st.mtime then st = n; break end end
+    end
   end
-  local s = readf(RUN .. "/state.json")
-  if not s then return res("503 Service Unavailable", { error = "collector not running" }) end
-  -- tell the page which device is looking at it, so it can mark "You"
   local ip = you(req)
-  if req.q("v") == "1" then
+  local v1 = req.q("v") == "1"
+  local rev = rev_of(st, (ip and (":" .. ip) or "") .. (v1 and ":1" or ""))
+  if not served_stale and rev_match(req, rev) then return unchanged(rev) end
+  local evrev = not v1 and readf(RUN .. "/state.ev") or nil
+  if evrev then evrev = evrev:gsub("%s+$", ""); if evrev == "" then evrev = nil end end
+  local want_slim = not v1 and evrev ~= nil and req.q("ev") == evrev
+  local s
+  if want_slim then
+    local sst = sys.stat(RUN .. "/state-slim.json")
+    if sst and st and math.abs(sst.mtime - st.mtime) <= 1 then s = readf(RUN .. "/state-slim.json") end
+  end
+  if not s then s = readf(RUN .. "/state.json") end
+  if not s then return res("503 Service Unavailable", { error = "collector not running" }) end
+  local hdrs = {}
+  if rev then hdrs.ETag = '"' .. rev .. '"' end
+  if served_stale then hdrs["X-Lookout-Stale"] = "1" end
+  if evrev then hdrs["X-Lookout-Ev"] = evrev end
+  -- tell the page which device is looking at it, so it can mark "You"
+  if v1 then
     local ok, doc = pcall(jsonc.parse, s)
     if not ok or type(doc) ~= "table" then return res("503 Service Unavailable", { error = "state not readable" }) end
     if doc.schema ~= nil then s = jsonc.stringify(require("lookout.v1").from_v2(doc)) end   -- (a v1 file from an old collector passes through)
     if ip then s = s:gsub("^{", '{"you":"' .. ip .. '",', 1) end
-    return res("200 OK", s)
+    return res("200 OK", s, { headers = hdrs })
   end
   if ip then
-    local mac = mac_of(ip)
+    local mac = not ip:match("^127%.") and mac_of(ip) or nil
     s = s:gsub("^{", '{"you":' .. jsonc.stringify({ ip = ip, mac = mac and mac:lower() or nil }) .. ',', 1)
   end
-  return res("200 OK", s)
+  return res("200 OK", s, { headers = hdrs })
 end
 
 local function day(req)
@@ -140,30 +175,50 @@ local function day(req)
 end
 
 -- the collector's doctor report (plan 16.3): checks with status, reason and fix
-local function doctor()
+local function doctor(req)
+  local st = sys.stat(RUN .. "/doctor.json")
+  local rev = rev_of(st)
+  if rev_match(req, rev) then return unchanged(rev) end
   local s = readf(RUN .. "/doctor.json")
   if not s then return res("404 Not Found", { error = "no doctor report yet" }) end
-  return res("200 OK", s)
+  return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
 end
 
 -- Insights rollups (see "insights" in lookoutd.lua): the /tmp copy is the freshest
 local function ins(req)
-  local s = readf(RUN .. "/ins.json")
-  if not s then
-    local why
-    s, why = sys.read_checked(DATA .. "/ins.json")
+  local map = req.q("map") == "1"
+  local pqst
+  if map then
+    sys.touch(RUN .. "/mapview")
+    pqst = sys.stat(RUN .. "/probe.json")
+  end
+  local hcc = type(cfg.home_cc) == "string" and cfg.home_cc:match("^%u%u$") and cfg.home_cc or nil
+  local p = RUN .. "/ins.json"
+  local st = sys.stat(p)
+  local from_data = false
+  if not st then p = DATA .. "/ins.json"; st = sys.stat(p); from_data = true end
+  local rev = rev_of(st, (pqst and (":p" .. pqst.mtime .. "-" .. pqst.size) or "") .. (hcc and (":" .. hcc) or ""))
+  if rev_match(req, rev) then return unchanged(rev) end
+  local s, why
+  if from_data then
+    s, why = sys.read_checked(p)
     if why == "unreadable" then return res("503 Service Unavailable", { error = "storage_read" }) end
+  else
+    s = readf(p)
+    if not s then
+      s, why = sys.read_checked(DATA .. "/ins.json")
+      if why == "unreadable" then return res("503 Service Unavailable", { error = "storage_read" }) end
+    end
   end
   if not s then return res("404 Not Found", { error = "no insights yet" }) end
   -- the map page asks with map=1: the collector measures server locations only while it's open
-  if req.q("map") == "1" then
-    sys.touch(RUN .. "/mapview")
+  if map then
     local pq = readf(RUN .. "/probe.json")
     if pq and pq:match("^{[%w\":,]*}$") then s = s:gsub("^{", '{"pq":' .. pq .. ',', 1) end
   end
   -- the configured home country for the map (www/map.js); without one the map uses wan.home_cc
-  if type(cfg.home_cc) == "string" and cfg.home_cc:match("^%u%u$") then s = s:gsub("^{", '{"home_cc":"' .. cfg.home_cc .. '",', 1) end
-  return res("200 OK", s)
+  if hcc then s = s:gsub("^{", '{"home_cc":"' .. hcc .. '",', 1) end
+  return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
 end
 
 -- Wi-Fi coverage (www/wifi.js): the saved rooms plus the requesting device's link as the router
@@ -232,7 +287,11 @@ local function sync_view() return res("200 OK", ADM().view(cfg)) end
 local function history(req)
   local from = req.q("op") == "history" and (req.q("from") or "") or nil
   if from and not from:match("^%d%d%d%d%-%d%d%-%d%d$") then return res("400 Bad Request", { error = "from=YYYY-MM-DD" }) end
-  if SPOOLED then local v = ADM().peek(cfg, from); if v then return res("200 OK", v) end end
+  if SPOOLED then
+    local v, st, why = ADM().peek(cfg, from)
+    if v then return res("200 OK", v) end
+    if st and not from then return res(st, { error = why }) end
+  end
   return res(D.dispatch("sync_history", { from = from }))
 end
 local function reader(fn)
@@ -250,11 +309,13 @@ local function channels(req)
   sys.touch(RUN .. "/viewer"); sys.touch(RUN .. "/channels.want")
   local st = sys.stat(RUN .. "/channels.json")
   if not st or sys.time() - st.mtime > 90 then   -- none yet, or from an earlier visit: wait for a fresh one
-    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/channels.json"); if n and (not st or n.mtime ~= st.mtime) then break end end
+    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/channels.json"); if n and (not st or n.mtime ~= st.mtime) then st = n; break end end
   end
+  local rev = rev_of(st)
+  if rev_match(req, rev) then return unchanged(rev) end
   local s = readf(RUN .. "/channels.json")
   if not s then return res("200 OK", { v = 1, pending = true, radios = {} }) end
-  return res("200 OK", s)
+  return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
 end
 
 -- the Performance page (lib/lookout/analytics/perf.lua): <run>/perf.json, which the collector
@@ -263,13 +324,16 @@ local function perf(req)
   sys.touch(RUN .. "/viewer"); sys.touch(RUN .. "/perf.want")
   local st = sys.stat(RUN .. "/perf.json")
   if not st or sys.time() - st.mtime > 30 then   -- none yet, or from an earlier visit: wait for a fresh one
-    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/perf.json"); if n and (not st or n.mtime ~= st.mtime) then break end end
+    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/perf.json"); if n and (not st or n.mtime ~= st.mtime) then st = n; break end end
   end
   -- none, or one from long ago (the collector stopped): say the numbers are on their way
   local n = sys.stat(RUN .. "/perf.json")
-  local s = n and sys.time() - n.mtime <= 120 and readf(RUN .. "/perf.json")
+  local fresh = n and sys.time() - n.mtime <= 120
+  local rev = fresh and rev_of(n) or nil
+  if rev_match(req, rev) then return unchanged(rev) end
+  local s = fresh and readf(RUN .. "/perf.json")
   if not s then return res("200 OK", { v = 1, pending = true }) end
-  return res("200 OK", s)
+  return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
 end
 
 -- Updates (lib/lookout/update.lua): this install's version and what the collector's last check

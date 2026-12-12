@@ -241,15 +241,24 @@ function showKey(err) {
 // which box this is, before signing in: with several lookouts on one network, their sign-in boxes
 // look alike. Its hello (op=hello, no sign-in) answers only on the home network, by its address.
 function keyWho() {
+  const M = window.LOOKOUT_MODEL;
+  if (!M || !M.peerHome(location.hostname)) return;
   const w = $('keyWho');
   fetch('api/x?op=hello', { credentials: 'omit', cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(h => {
-    const M = window.LOOKOUT_MODEL;
     if (!h || !M.peerText(h.name) || (h.mode !== 'ap' && h.mode !== 'router')) return;
-    w.textContent = `${h.name} · ${h.mode === 'ap' ? 'Access point' : 'Router'}${M.peerHome(location.hostname) ? ' · ' + location.hostname : ''}`; w.hidden = false;
+    w.textContent = `${h.name} · ${h.mode === 'ap' ? 'Access point' : 'Router'} · ${location.hostname}`; w.hidden = false;
   }).catch(() => {});
 }
-window.LOOKOUT_CALL.onAuth(() => showKey(''));
-const signedIn = () => { $('keyin').value = ''; $('keyerr').textContent = ''; $('keybox').hidden = true; $('app').inert = false; poll(); };
+window.LOOKOUT_CALL.onAuth(() => { lastStateRev = null; lastEvRev = null; lastRawEvents = null; clearTimeout(pollTimer); showKey(''); });
+let sessionExpired = false, feederStopped = false;
+window.LOOKOUT_CALL.onSession(() => {
+  sessionExpired = true; clearTimeout(pollTimer);
+  const l = $('live');
+  l.dataset.s = 'session'; l.className = 'pill bad'; l.style.cursor = 'pointer';
+  l.innerHTML = '<span class="d"></span>Session expired · Reload';
+  l.onclick = () => location.reload();
+});
+const signedIn = () => { $('keyin').value = ''; $('keyerr').textContent = ''; $('keybox').hidden = true; $('app').inert = false; lastStateRev = null; sessionExpired = false; poll(true); };
 $('keyform').addEventListener('submit', async e => {
   e.preventDefault(); const k = $('keyin').value.trim();
   if (!k) { $('keyerr').textContent = 'Enter the access key.'; return $('keyin').focus(); }
@@ -267,33 +276,71 @@ if (luciCode) {
 }
 
 const SEL_HOLD = 15000; let selAt = 0;   // when the text selection last changed
-let lastStateSig = null, lastStateRendered = false;
+const LIVE_VIEWS = new Set(['dash', 'clients', 'flows', 'topo', 'radios', 'aps']);
+let lastStateSig = null, lastStateRendered = false, lastStateRev = null, lastEvRev = null, lastRawEvents = null, lastPollAt = 0, pollTimer = null, emaRtt = 0;
 const stateSig = r => r && r.ts ? `${r.ts}|${r.router && r.router.uptime_s || 0}|${r.devices && r.devices.length || 0}|${r.events && r.events.length || 0}|${r.you && r.you.mac || ''}` : '';
-const setLive = (bad, txt) => { const l = $('live'); if (l.dataset.s === txt) return; l.dataset.s = txt; l.className = 'pill' + (bad ? ' bad' : ''); l.innerHTML = '<span class="d"></span>' + txt; };
+const setLive = (bad, txt) => { const l = $('live'); if (l.dataset.s === txt) return; l.dataset.s = txt; l.className = 'pill' + (bad ? ' bad' : ''); l.style.cursor = ''; l.onclick = null; l.innerHTML = '<span class="d"></span>' + txt; };
+function pollDelay(quick) {
+  if (quick) return 1200;
+  if (failCount > 0) return Math.min(15000, 2000 * Math.pow(2, Math.min(failCount - 1, 3)));
+  const save = !!(navigator.connection && navigator.connection.saveData);
+  const slow = save || emaRtt >= 450, remote = slow || emaRtt >= 150;
+  if (!LIVE_VIEWS.has(S.view)) return remote ? 8000 : 2000;
+  return slow ? 6000 : remote ? 4000 : 2000;
+}
+function schedulePoll(quick) {
+  clearTimeout(pollTimer);
+  if (document.hidden || !$('keybox').hidden || sessionExpired || feederStopped) return;
+  pollTimer = setTimeout(() => { if (!document.hidden && $('keybox').hidden && !sessionExpired && !feederStopped) poll(); }, pollDelay(quick));
+}
 async function poll(force) {
-  if (busy) return; busy = true;
+  if (busy || sessionExpired || feederStopped) return; busy = true;
+  clearTimeout(pollTimer);
+  const first = !D, t0 = Date.now();
+  const prefetched = first && !force && window.__lkState ? window.__lkState : null;
+  if (prefetched) window.__lkState = null;
+  let staleFast = false, gotEv = null;
   try {
-    const raw = await call('x', 'state');
-    const sig = stateSig(raw);
+    const q = first ? { fast: 1 } : (!force && lastRawEvents && lastEvRev ? { ev: lastEvRev } : null);
+    const raw = await call('x', 'state', null, q, {
+      rev: force ? null : lastStateRev,
+      prefetched,
+      onRev: r => { lastStateRev = r; },
+      onMeta: m => { if (m && m.stale) staleFast = true; if (m && m.ev) gotEv = m.ev; }
+    });
+    const rtt = Date.now() - t0;
+    if (!prefetched) emaRtt = emaRtt ? emaRtt * 0.7 + rtt * 0.3 : rtt;
+    lastPollAt = Date.now();
     failCount = 0;
-    // skip model rebuild + DOM repaint when the collector snapshot has not changed since last render
-    if (force || !D || !lastStateRendered || !sig || sig !== lastStateSig) {
-      D = window.LOOKOUT_MODEL.load(raw); apNote(D.ap); prep();
-      // don't wipe text the user is selecting to copy; a selection left behind (15 s untouched, or the tab
-      // just came back) no longer holds the page still, or it would never update again
-      const s = getSelection();
-      const held = !!(s && !s.isCollapsed && $('main').contains(s.anchorNode) && Date.now() - selAt < SEL_HOLD);
-      if (!held) render();
-      lastStateSig = sig; lastStateRendered = !held;
+    if (raw !== null) {
+      if (Array.isArray(raw.events)) lastRawEvents = raw.events;
+      else if (lastRawEvents) raw.events = lastRawEvents;
+      if (gotEv) lastEvRev = gotEv;
+      const sig = stateSig(raw);
+      // skip model rebuild + DOM repaint when the collector snapshot has not changed since last render
+      if (force || !D || !lastStateRendered || !sig || sig !== lastStateSig) {
+        D = window.LOOKOUT_MODEL.load(raw); apNote(D.ap); prep();
+        // don't wipe text the user is selecting to copy; a selection left behind (15 s untouched, or the tab
+        // just came back) no longer holds the page still, or it would never update again
+        const s = getSelection();
+        const held = !!(s && !s.isCollapsed && $('main').contains(s.anchorNode) && Date.now() - selAt < SEL_HOLD);
+        if (!held) render();
+        lastStateSig = sig; lastStateRendered = !held;
+      }
+      if (first && D && D.ts && Date.now() / 1000 - D.ts > 5) staleFast = true;
     }
     setLive(false, 'Live');
+    loadBg(staleFast);
   } catch (f) {
-    if (f.kind !== 'auth' && ++failCount > 1) setLive(true, f.code === 'collector not running' ? 'lookout stopped' : 'Reconnecting');
+    if (f.status === 403 && f.code === 'setup') { busy = false; location.replace('setup.html' + location.hash); return; }
+    if (f.status === 403 && f.code === 'feeder') { feederStopped = true; busy = false; feederPage(f.body && f.body.main, f.body && f.body.port); return; }
+    if (f.kind !== 'auth' && f.kind !== 'session' && ++failCount > 1) setLive(true, f.code === 'collector not running' ? 'lookout stopped' : 'Reconnecting');
   }
   busy = false;
+  schedulePoll(staleFast);
 }
-setInterval(() => { if (!document.hidden && $('keybox').hidden) poll(); }, 2000);
-document.addEventListener('visibilitychange', () => { selAt = 0; if (!document.hidden && $('keybox').hidden) poll(); });
+document.addEventListener('visibilitychange', () => { selAt = 0; if (!document.hidden && $('keybox').hidden && !sessionExpired && !feederStopped) poll(); else clearTimeout(pollTimer); });
+addEventListener('online', () => { failCount = 0; if (!document.hidden && $('keybox').hidden && !sessionExpired && !feederStopped) poll(); });
 document.addEventListener('selectionchange', () => { selAt = Date.now(); });
 
 const byTraffic = (a, b) => ((b._s ?? b._t) - (a._s ?? a._t)) || a._c.label.localeCompare(b._c.label) || a.mac.localeCompare(b.mac);
@@ -1793,7 +1840,7 @@ function drawSettings(force) {
     + `<div><span class="k" tabindex="0" data-k="sites" data-tip="${sitesTip}">Per-device site lists</span><span class="v"><span class="${log ? 'swst' : ''}${son && log ? '' : ' dimv'}">${!log ? 'Needs DNS logging' : son ? 'On' : 'Off'}</span><label class="sw"><input type="checkbox" id="sitesOn" role="switch" aria-label="Per-device site lists"${son ? ' checked' : ''}${log ? '' : ' disabled'}><i aria-hidden="true"></i></label></span></div>`)
     + sRow('Cloud sync', sSt(!s.on ? 'off' : bad ? 'slow' : 'ok', syncTxt(s)) + '<button class="btn2 ghost" data-go="sync" aria-label="Manage cloud sync">Manage</button>', !s.on ? `Nothing leaves the ${BOX()} until you add a destination.` : bad ? 'A destination is failing. lookout retries on its own. Open Manage to see why.' : (n => `Sending to ${n === 1 ? 'one destination' : n + ' destinations'}.`)((s.sinks || []).filter(x => x.on || x.enabled).length || 1), 'sync')
     + sRow('Dashboard footprint', `<span>${ndTxt(r)}</span>`, `Memory and storage lookout itself uses on the ${BOX()}.` + (num(r.self.written_today_bytes) ? ` Written to storage today: ${mb(r.self.written_today_bytes)}.` : ''), 'nd')
-    + sRow('Data last updated', `<span>${clk(D.ts)}</span>`, `This page refreshes from the ${BOX()} every 2 seconds.`, 'ts'));
+    + sRow('Data last updated', `<span>${clk(D.ts)}</span>`, `Refreshes automatically from the ${BOX()}, slowing down on remote links.`, 'ts'));
   drawApSettings(); drawPeers();
   const l = D.devices.concat(D.offline).filter(d => d.blocked);
   put('bNote', l.length ? plural(l.length, 'device') : '');
@@ -1827,29 +1874,60 @@ function fkey(el) {
 }
 const keep = fn => { const k = fkey(document.activeElement); fn(); if (k && (!document.activeElement || document.activeElement === document.body)) document.querySelector(k)?.focus({ preventScroll: true }); };
 const lazyDone = new Set(), lazyPend = {}, lazyErr = new Set();
-function loadScript(src) {
+let bgUpdate = false, bgIcons = false;
+function loadScript(src, async = false) {
   if (lazyDone.has(src)) return Promise.resolve();
   if (lazyPend[src]) return lazyPend[src];
   return (lazyPend[src] = new Promise((ok, bad) => {
     const s = document.createElement('script');
-    s.src = src;
+    s.src = src; s.async = async;
     s.onload = () => { lazyDone.add(src); delete lazyPend[src]; ok(); };
     s.onerror = () => { s.remove(); delete lazyPend[src]; bad(new Error('load ' + src)); };
     document.body.appendChild(s);
   }));
 }
+function loadStyle(href) {
+  if (lazyDone.has(href)) return Promise.resolve();
+  if (lazyPend[href]) return lazyPend[href];
+  return (lazyPend[href] = new Promise(ok => {
+    const l = document.createElement('link');
+    l.rel = 'stylesheet'; l.href = href;
+    l.onload = l.onerror = () => { lazyDone.add(href); delete lazyPend[href]; ok(); };
+    document.head.appendChild(l);
+  }));
+}
+function loadBg(waitIcons) {
+  const t = $('lkLazy'); if (!t || !t.content) return;
+  if (!bgUpdate) {
+    bgUpdate = true;
+    const up = t.content.querySelector('script[data-bg="update"]');
+    if (up) loadScript(up.getAttribute('src'), true).then(() => { if (D) drawBanner(); }).catch(() => {});
+  }
+  if (!bgIcons && !waitIcons) {
+    bgIcons = true;
+    const ic = t.content.querySelector('script[data-bg="icons"]');
+    if (ic) loadScript(ic.getAttribute('src'), true).then(() => {
+      if (window.LOOKOUT_APPS) Object.assign(APPS, window.LOOKOUT_APPS);
+      if (window.LOOKOUT_BRAND) Object.assign(BRAND, window.LOOKOUT_BRAND);
+      if (D) render();
+    }).catch(() => {});
+  }
+}
 function needScripts(view) {
   const t = $('lkLazy'); if (!t || !t.content) return null;
-  const srcs = [];
-  t.content.querySelectorAll('script[src]').forEach(s => {
+  const tasks = [];
+  t.content.querySelectorAll('link[href]').forEach(l => {
+    const vs = (l.dataset.for || '').split(/\s+/);
+    const href = l.getAttribute('href');
+    if (vs.includes(view) && href && !lazyDone.has(href)) tasks.push(loadStyle(href));
+  });
+  t.content.querySelectorAll('script[src][data-for]').forEach(s => {
     const vs = (s.dataset.for || '').split(/\s+/);
     const src = s.getAttribute('src');
-    if (vs.includes(view) && src && !lazyDone.has(src)) srcs.push(src);
+    if (vs.includes(view) && src && !lazyDone.has(src)) tasks.push(loadScript(src));
   });
-  if (!srcs.length) return null;
-  let p = Promise.resolve();
-  for (const src of srcs) p = p.then(() => loadScript(src));
-  return p;
+  if (view === 'map' && window.LOOKOUT_MODEL && window.LOOKOUT_MODEL.ins) window.LOOKOUT_MODEL.ins.load({ map: 1, maxAge: 60000 });
+  return tasks.length ? Promise.all(tasks) : null;
 }
 function render() {
   setOn('.rail button[data-view]', b => b.dataset.view === ({ wifi: 'radios', channels: 'radios', sync: 'settings', remote: 'settings' }[S.view] || S.view));
@@ -1941,6 +2019,8 @@ const go = (view, mac) => {
   S.view = view; S.ap = ap; S.fopen = false; S.md = !!mac; if (mac) S.sel = mac; render(); $('main').scrollTop = 0; $('detail').scrollTop = 0;
   record(push, from);
   if (view === 'clients' && mac) document.querySelector('#clist li.sel')?.scrollIntoView({ block: 'nearest' });
+  if (LIVE_VIEWS.has(view) && Date.now() - lastPollAt >= 2000 && !busy && !sessionExpired && !feederStopped && $('keybox').hidden) poll();
+  else schedulePoll();
 };
 // in-page back buttons: step back when the page before this one is where they lead, else go there
 const back = (view, md = false) => { const st = history.state; if (st && st.lk && st.from === view + (md ? '+' : '')) history.back(); else go(view); };
@@ -2125,6 +2205,7 @@ $('allowIn').addEventListener('input', () => { $('allowErr').textContent = ''; $
 $('signout').addEventListener('click', async () => {
   try { await call('x', 'logout', {}); } catch (f) { if (f.kind === 'network') return toast('The router is not answering, so you are still signed in', 'bad'); }
   document.cookie = 'nd_key=; path=/; max-age=0; SameSite=Strict'; /* rename-shim: old script-set cookie, one release */
+  lastStateRev = null; lastEvRev = null; lastRawEvents = null; clearTimeout(pollTimer);
   $('keyin').value = ''; showKey('Signed out. Enter the key to sign back in.');
 });
 // charts and the map are drawn in real pixels, so redraw them when their box changes width
@@ -2153,7 +2234,7 @@ const apKit = { go, back, leave: apLeave, toList: () => { S.ap = null; record(fa
   brandSvg, BRAND, SIG_GOOD, clampTitles, nowS, Box: () => Box(), BOX: () => BOX(), AP_BLOCKED, ownName: () => ownName() };
 // the VPN page (vpn.js): its place in the history and the helpers it draws with
 const vpnKit = { go, refresh: () => poll(), failed, gl, bytes, isRandom, clampTitles, nowS, view: () => S.view, SHIELD: VPN_SHIELD };
-window.LK = { ask, appTile, svgI, devIcon, D: () => D, ap: apKit, vpn: vpnKit, box: () => D ? BOX() : 'router', Box: () => D ? Box() : 'Router', boxed, isp: () => D && D.isp, homeCC: () => D && D.wan && D.wan.home_cc, logsFilter: null, chanBand: null,
+window.LK = { ask, appTile, svgI, devIcon, drawBanner, D: () => D, ap: apKit, vpn: vpnKit, box: () => D ? BOX() : 'router', Box: () => D ? Box() : 'Router', boxed, isp: () => D && D.isp, homeCC: () => D && D.wan && D.wan.home_cc, logsFilter: null, chanBand: null,
   menus: { nodes: nodeMenu, day: () => D.days.slice().reverse().map(d => ({ t: dayName(d), on: d === dayPick, go: () => setDay(d) })),
     daymore: () => [{ t: 'Download usage totals (CSV)', go: dayDownload }],
     clientsmore: () => [{ t: 'Download shown devices (CSV)', go: deviceDownload }],
@@ -2173,9 +2254,7 @@ function feederPage(main, port) {
 { const v = routeView() || 'dash', st = history.state && history.state.lk && history.state.view === v ? history.state : null;
   S.view = v; if (st) { if (st.sel) S.sel = st.sel; S.md = !!st.md; if (v === 'aps') S.ap = st.ap || null; if (v === 'logs') { usageMac = st.usage || null; dayPick = st.day || null; } } record(false); }
 kitTheme(root.dataset.theme, false); setRedact(root.classList.contains('redact')); apFirstPaint(); render();
-// first run (plan 16.2): until setup is complete the dashboard is the wizard; #setup=<code> (installer
-// or the LuCI hand-off during setup) goes along. Otherwise poll, unless a LuCI hand-off (#luci=) polls
-// once it has signed in.
-call('setup', 'status').catch(f => f && f.code === 'feeder' ? feederPage(f.body && f.body.main, f.body && f.body.port) : null)
-  .then(s => { if (s === 'feeder') return; if (s && s.state && s.state !== 'complete') location.replace('setup.html' + location.hash); else if (!luciCode) poll(); });
+// first run (plan 16.2): op=state answers 403 { error: "setup" } until setup is complete and
+// 403 { error: "feeder" } in feeder mode, so boot goes straight to poll() without an extra RTT.
+if (!luciCode) poll();
 })();

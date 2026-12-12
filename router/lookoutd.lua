@@ -807,6 +807,19 @@ local function step()
       if prev.st then io.write(json.stringify(state)); if Q.SYNC then tail_step(t, devs) end; return true end
     else
       writef(RUN .. "/state.json", json.stringify(state))
+      local evs = state.events
+      if type(evs) == "table" and #evs > 0 then
+        local first, last = evs[1], evs[#evs]
+        local evrev = tostring(#evs) .. "-" .. tostring(type(first) == "table" and first[1] or 0) .. "-"
+          .. tostring(type(last) == "table" and last[1] or 0) .. "-" .. tostring(type(last) == "table" and last[3] or "") .. "-"
+          .. tostring(type(last) == "table" and type(last[4]) == "string" and #last[4] or 0)
+        state.events = nil
+        writef(RUN .. "/state-slim.json", json.stringify(state))
+        writef(RUN .. "/state.ev", evrev)
+        state.events = evs
+      else
+        sys.remove(RUN .. "/state.ev")
+      end
     end
   end
   L.prev = { t = t, wan = { rx = wan.rx, tx = wan.tx, src = wan.src }, wl = wl, st = st, ctot = ctot, cidle = cidle, ports = pcount }

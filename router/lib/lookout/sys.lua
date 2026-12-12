@@ -467,4 +467,77 @@ function M.ask(host, port, text, o)
   return table.concat(parts)
 end
 
+local GZIP_BIN
+local function find_gzip()
+  if GZIP_BIN ~= nil then return GZIP_BIN or nil end
+  for _, p in ipairs({ "/bin/gzip", "/usr/bin/gzip" }) do
+    if fs.access(p, "x") then GZIP_BIN = p; return p end
+  end
+  GZIP_BIN = false
+  return nil
+end
+
+function M.gzip(data)
+  if type(data) ~= "string" or #data < 64 then return nil end
+  local bin = find_gzip()
+  if not bin then return nil end
+  local r1, w1 = nixio.pipe()
+  local r2, w2 = nixio.pipe()
+  if not r1 or not r2 then
+    if r1 then r1:close(); w1:close() end
+    if r2 then r2:close(); w2:close() end
+    return nil
+  end
+  local pid = nixio.fork()
+  if not pid or pid < 0 then
+    r1:close(); w1:close(); r2:close(); w2:close()
+    return nil
+  end
+  if pid == 0 then
+    w1:close(); r2:close()
+    nixio.dup(r1, nixio.stdin); nixio.dup(w2, nixio.stdout)
+    r1:close(); w2:close()
+    local dn = nixio.open("/dev/null", "w")
+    if dn then nixio.dup(dn, nixio.stderr); dn:close() end
+    nixio.exec(bin, "-1")
+    os.exit(127)
+  end
+  r1:close(); w2:close()
+  w1:setblocking(false); r2:setblocking(false)
+  local pos, len, out, deadline = 1, #data, {}, M.now() + 3
+  local ok = true
+  while (w1 or r2) and M.now() < deadline do
+    local pfds = {}
+    if w1 then pfds[#pfds + 1] = { fd = w1, events = nixio.poll_flags("out") } end
+    if r2 then pfds[#pfds + 1] = { fd = r2, events = nixio.poll_flags("in") } end
+    local pr = nixio.poll(pfds, 500)
+    if not pr then ok = false; break end
+    for _, p in ipairs(pfds) do
+      if p.fd == w1 and p.revents ~= 0 then
+        local n, err = w1:write(data:sub(pos, pos + 16383))
+        if n and n > 0 then
+          pos = pos + n
+          if pos > len then w1:close(); w1 = nil end
+        elseif err ~= nixio.const.EAGAIN and err ~= nixio.const.EINTR then
+          ok = false; w1:close(); w1 = nil
+        end
+      elseif p.fd == r2 and p.revents ~= 0 then
+        local c, err = r2:read(16384)
+        if c and #c > 0 then out[#out + 1] = c
+        elseif c == "" or (err ~= nixio.const.EAGAIN and err ~= nixio.const.EINTR) then
+          r2:close(); r2 = nil
+        end
+      end
+    end
+  end
+  if w1 then ok = false; w1:close() end
+  if r2 then ok = false; r2:close() end
+  if not ok then pcall(nixio.kill, pid, nixio.const.SIGKILL) end
+  local _, st, code = nixio.waitpid(pid)
+  if not ok or st ~= "exited" or code ~= 0 then return nil end
+  local gz = table.concat(out)
+  if #gz == 0 or #gz >= #data then return nil end
+  return gz
+end
+
 return M
