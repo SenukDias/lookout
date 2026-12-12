@@ -186,10 +186,6 @@ end
 
 -- Insights rollups (see "insights" in lookoutd.lua): the /tmp copy is the freshest
 local function ins(req)
-  local p = RUN .. "/ins.json"
-  local st = sys.stat(p)
-  if not st then p = DATA .. "/ins.json"; st = sys.stat(p) end
-  if not st then return res("404 Not Found", { error = "no insights yet" }) end
   local map = req.q("map") == "1"
   local pqst
   if map then
@@ -197,9 +193,23 @@ local function ins(req)
     pqst = sys.stat(RUN .. "/probe.json")
   end
   local hcc = type(cfg.home_cc) == "string" and cfg.home_cc:match("^%u%u$") and cfg.home_cc or nil
+  local p = RUN .. "/ins.json"
+  local st = sys.stat(p)
+  local from_data = false
+  if not st then p = DATA .. "/ins.json"; st = sys.stat(p); from_data = true end
   local rev = rev_of(st, (pqst and (":p" .. pqst.mtime .. "-" .. pqst.size) or "") .. (hcc and (":" .. hcc) or ""))
   if rev_match(req, rev) then return unchanged(rev) end
-  local s = readf(p)
+  local s, why
+  if from_data then
+    s, why = sys.read_checked(p)
+    if why == "unreadable" then return res("503 Service Unavailable", { error = "storage_read" }) end
+  else
+    s = readf(p)
+    if not s then
+      s, why = sys.read_checked(DATA .. "/ins.json")
+      if why == "unreadable" then return res("503 Service Unavailable", { error = "storage_read" }) end
+    end
+  end
   if not s then return res("404 Not Found", { error = "no insights yet" }) end
   -- the map page asks with map=1: the collector measures server locations only while it's open
   if map then

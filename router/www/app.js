@@ -746,14 +746,16 @@ function drawWifi() {
   if (offCard('cardW', 'Wi-Fi', wifiAny() ? '' : D.why('wifi'))) return;
   const devs = homeWifi(), far1 = devs.some(d => d.node) ? 'Weak signal' : `Far from the ${BOX()}`, q = D.dns.today, n = devs.length, pct = (a, b) => b ? a / b * 100 : 100, asked = q.forwarded + q.cached;
   const { fast, total } = PM.fastLinks(devs);
-  const good = devs.filter(d => d.sig > -70).length, ipok = devs.filter(d => d.ip || d.node).length, weak = devs.filter(d => d.sig != null && d.sig <= -70).length;
+  const { good, total: sigTotal } = PM.goodSignals(devs);
+  const ipok = devs.filter(d => d.ip || d.node).length;
   const dnsok = D.has('dns') && asked ? pct(asked - q.failed, asked) : 100;
-  const chk = [['Good signal', pct(good, n), `${good} of ${n}`, 'Stronger than −70 dBm'], ['Fast link', total ? pct(fast, total) : null, `${fast} of ${total}`, 'At least 24 Mbps on 2.4 GHz, 100 Mbps on 5 and 6 GHz']].concat(D.ap ? [] : [['Has IP', pct(ipok, n), `${ipok} of ${n}`, 'Got an address from the router'], ['DNS answered', dnsok, !D.has('dns') ? '—' : (dnsok >= 99.95 ? '100' : dnsok.toFixed(1)) + '%', D.has('dns') ? `${q.failed} of ${asked.toLocaleString()} lookups went unanswered` : esc(D.why('dns')).replace(/\.$/, '')]]);
+  const chk = [['Good signal', sigTotal ? pct(good, sigTotal) : null, `${good} of ${sigTotal}`, 'Stronger than −70 dBm'], ['Fast link', total ? pct(fast, total) : null, `${fast} of ${total}`, 'At least 24 Mbps on 2.4 GHz, 100 Mbps on 5 and 6 GHz']].concat(D.ap ? [] : [['Has IP', pct(ipok, n), `${ipok} of ${n}`, 'Got an address from the router'], ['DNS answered', dnsok, !D.has('dns') ? '—' : (dnsok >= 99.95 ? '100' : dnsok.toFixed(1)) + '%', D.has('dns') ? `${q.failed} of ${asked.toLocaleString()} lookups went unanswered` : esc(D.why('dns')).replace(/\.$/, '')]]);
   const scored = chk.filter(c => c[1] != null);
-  const all = Math.round(scored.reduce((s, c) => s + c[1], 0) / scored.length), g = v => v >= 90 ? 'ok' : v >= 50 ? 'slow' : 'drop';   // amber for partial, red only when under half
-  const none = n === 0;   // nothing on Wi-Fi: no score, no ticks (0 of 0 is not "every device is fine")
+  const all = scored.length ? Math.round(scored.reduce((s, c) => s + c[1], 0) / scored.length) : 100, g = v => v >= 90 ? 'ok' : v >= 50 ? 'slow' : 'drop';   // amber for partial, red only when under half
+  const none = n === 0 || !scored.length;   // nothing on Wi-Fi: no score, no ticks (0 of 0 is not "every device is fine")
+  const sum = PM.wifiSummary(devs, BOX());
   put('wBig', none ? '—<span class="sr"> No Wi-Fi health score</span>' : `${all}%<span class="sr"> Wi-Fi health</span>`);
-  put('wSub', none ? '<span>Scored once a device is on Wi-Fi.</span>' : `<span class="itx">${weak ? `${gl('slow')}<span>${weak} ${weak > 1 ? 'devices have' : 'device has'} a weak signal (−70 dBm or weaker)${devs.some(d => d.node) ? '' : `, far from the ${BOX()}`}.</span>` : `${gl('ok')}<span>Every device has a good signal.</span>`}</span>`);   // .itx: wrapped lines start under the text, not under the icon
+  put('wSub', sum.kind === 'none' || sum.kind === 'off' ? `<span>${esc(sum.text)}</span>` : `<span class="itx">${gl(sum.kind)}<span>${esc(sum.text)}</span></span>`);   // .itx: wrapped lines start under the text, not under the icon
   $('wBig').dataset.tip = 'Wi-Fi health: the average of the available checks below.'; $('wBig').tabIndex = 0;
   $('wChk').classList.toggle('two', chk.length === 2); $('wFar').textContent = far1;
   put('wChk', chk
@@ -1421,10 +1423,11 @@ function drawRadioAps() {
     + `<div class="apgrid">${l.map(n => { const rs = D.apRadios.filter(r => r.node === PM.nodeKey(n)).sort((a, b) => BANDS.indexOf(a.band) - BANDS.indexOf(b.band)), ds = D.devices.filter(d => d.node === PM.nodeKey(n)), f = PM.apFeed(n) || PM.apState(n);
       const held = ds.filter(d => d.held).length;
       return `<div class="apb" role="group" aria-label="${esc(n.name)}"><div class="aph"><span class="sq">${svgI('ap', 16)}</span><span class="apn"><b><a class="apl" href="#" data-apgo="${esc(n.id)}">${esc(n.name)}</a></b><small class="itx">${gl(f.k)}<span>${esc(f.t)}</span></small></span></div>`
-        + rs.map(r => { const on = ds.filter(d => d.radio === r.id).length, bp = r.busy_pct, bk = bp != null && bp >= 70 ? 'slow' : 'viz';   // (as on the Access points page: amber only when devices wait to talk)
+        + (() => { const known = new Set(rs.map(x => x.id)); return rs.map(r => { const oneBand = rs.filter(x => x.band === r.band).length === 1;
+          const on = ds.filter(d => d.radio === r.id || (oneBand && (!d.radio || !known.has(d.radio)) && d.link === 'wifi' && d.band === r.band)).length, bp = r.busy_pct, bk = bp != null && bp >= 70 ? 'slow' : 'viz';   // (as on the Access points page: amber only when devices wait to talk)
           return `<div class="apr"><div class="k"><span><b>${r.band} GHz</b> · channel ${esc(r.channel)}${r.width_mhz ? ` · ${esc(r.width_mhz)} MHz` : ''}</span><span class="note">${plural(on, 'device')}</span></div>`
             + (bp == null ? '' : `<div class="busy" tabindex="0" data-tip="${esc(`Channel busy ${bp}% of the time: this access point's own traffic, its neighbours' and interference. Above 70% devices wait to talk.`)}"><span class="bar" role="img" aria-label="Channel busy ${bp}%"><b style="width:${Math.max(1, bp)}%;background:var(--${bk})"></b></span><span class="bk">Channel busy ${bp}%</span></div>`)
-            + '</div>'; }).join('')
+            + '</div>'; }).join(''); })()
         + (held ? `<p class="note">${plural(held, 'device')} offline since it stopped answering</p>` : '') + '</div>'; }).join('')}</div>`);
 }
 // a group heading's counts on the Wi-Fi page: weak devices and today's moves, the same numbers as the access point's own page
@@ -1615,12 +1618,18 @@ const dnsProvider = () => { const cur = D && D.dns && D.dns.upstream && D.dns.up
 const dnsName = p => p === 'google' ? 'Google' : p === 'cloudflare' ? 'Cloudflare' : p === 'isp' ? `${ispShort()} (automatic)` : 'Custom';
 async function setDnsProvider(provider) {
   if (!['google', 'cloudflare', 'isp'].includes(provider)) return;
-  dnsPend.val = provider; dnsPend.at = Date.now(); dnsPend.busy = true; drawSettings(); drawHero();
+  const focused = document.activeElement && document.activeElement.id === 'dnsProv';
+  dnsPend.val = provider; dnsPend.at = Date.now(); dnsPend.busy = true;
+  if ($('sKv')) $('sKv').__h = '';
+  drawSettings(true); drawHero();
   try {
     await call('x', 'dns_provider', { provider });
     toast(`DNS provider set to ${dnsName(provider)}`);
   } catch (f) { dnsPend.val = null; failed(f, "Couldn't change the DNS provider."); }
-  dnsPend.busy = false; drawSettings(); drawHero();
+  dnsPend.busy = false;
+  if ($('sKv')) $('sKv').__h = '';
+  drawSettings(true); drawHero();
+  if (focused && $('dnsProv')) $('dnsProv').focus({ preventScroll: true });
 }
 async function setSites(on) {
   sitesPend.on = on; sitesPend.at = Date.now(); drawSettings();
@@ -1800,7 +1809,7 @@ function drawBrand() {
 const nodeMenu = () => [{ t: ownName(), sub: peerSub(Box(), D.router.model, ownName()), addr: D.router.lan_ip, ic: peerIc(D.ap ? 'ap' : 'router'), on: true, href: location.pathname + location.search },
   ...peersMine().map(p => ({ t: p.name, sub: peerSub(peerRole(p), p.model, p.name), addr: p.addr, notes: peerNotes(p).map(n => ({ ...n, g: n.k ? gl(n.k) : '' })), quiet: p.quiet,
     ic: peerIc(p.mode), on: false, href: p.url }))];
-function drawSettings() {
+function drawSettings(force) {
   drawAdSettings(); drawTheme(); if (window.LK_REMOTE) window.LK_REMOTE.summary(); if (window.LK_UPD) window.LK_UPD.settings();
   const r = D.router, g = ssh(), down = g && g.ok === false, s = D.sync, bad = s && s.on && s.err, log = D.has('dns'), son = sitesOn();
   const sh = !g ? ['off', 'Not checked yet', ''] : down ? ['drop', g.iface && g.iface !== 'LAN' ? 'Switched off' : 'Not answering', '']
@@ -1814,7 +1823,8 @@ function drawSettings() {
       + `<option value="isp"${dp === 'isp' ? ' selected' : ''}>${esc(ispShort())} (automatic)</option></select>`,
       'Server that looks up site names for your network.', 'dnsprov')
     : sRow('DNS provider', `<span>${esc(dnsName(dp))}</span>`, 'Set outside lookout. Change it in AdGuard Home or on the router.', 'dnsprov');
-  put('sKv', (r.hostname ? sRow('Name', `<span>${esc(r.hostname)}</span>`) : '') + sRow('Model', `<span>${esc(r.model || '—')}</span>`) + sRow('Chip', `<span>${esc(r.soc || '—')}</span>`) + sRow('Firmware', `<span>${esc(r.firmware || '—')}</span>`)
+  const skv = $('sKv');
+  if (force || !(skv.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) put(skv, (r.hostname ? sRow('Name', `<span>${esc(r.hostname)}</span>`) : '') + sRow('Model', `<span>${esc(r.model || '—')}</span>`) + sRow('Chip', `<span>${esc(r.soc || '—')}</span>`) + sRow('Firmware', `<span>${esc(r.firmware || '—')}</span>`)
     + sRow('Uptime', `<span>${durH(r.uptime_s || 0)}</span>`)
     + dnsRow
     + (D.bridge ? sRow('Works as', '<span>Bridge mode</span>', `The internet line passes through this modem to the router behind it${D.uplink && D.uplink.gateway_ip4 ? ' at ' + esc(D.uplink.gateway_ip4) : ''}, which connects and hands out addresses. Connections, apps, the map, the ad blocker and device blocking live there. Install lookout on it to get them.`, 'mode')

@@ -126,6 +126,13 @@ function M.read_checked(p)
   if not d then return nil, "unreadable" end
   return d
 end
+function M.exists_checked(p)
+  local f, _, errno = M.open(p, "r")
+  if not f then return false, errno == 2 and "missing" or "unreadable" end
+  local b, err = f:read(1); f:close()
+  if b == nil and err then return false, "unreadable" end
+  return true
+end
 function M.readf(p) return (M.read_checked(p)) end
 -- count a write made by a helper (tar, a download) against the day's budget
 function M.count_write(p, n) account(p, n or 0) end
@@ -146,7 +153,10 @@ function M.writef_private(p, d)
   local t = p .. ".tmp"
   os_execute("umask 077 && rm -f '" .. t:gsub("'", "'\\''") .. "' && : > '" .. t:gsub("'", "'\\''") .. "'")
   local f = io_open(t, "w"); if not f then return false end
-  f:write(d); f:close(); os.rename(t, p); account(p, #d); return true
+  local wrote = f:write(d)
+  local closed = f:close()
+  if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
+  account(p, #d); return true
 end
 function M.appendf(p, d)
   p = rd(p)
@@ -207,6 +217,15 @@ end
 
 function M.loadjson(p, def)
   local d = M.readf(p); local ok, v = pcall(jsonc.parse, d or ""); if ok and type(v) == "table" then return v end; return def
+end
+function M.loadjson_checked(p)
+  local raw, why = M.read_checked(p)
+  if why == "missing" then return {} end
+  if not raw then return nil, "storage_read" end
+  if raw:match("^%s*$") then return {} end
+  local ok, v = pcall(jsonc.parse, raw)
+  if not ok or type(v) ~= "table" then return nil, "storage_read" end
+  return v
 end
 
 ------------------------------------------------------------------ processes

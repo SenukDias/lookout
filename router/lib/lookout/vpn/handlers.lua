@@ -250,7 +250,8 @@ function M.new(ctx)
     local why = refuse(); if why then return nil, why end
     if (a.mac == nil) == (a.macs == nil) then return nil, "mac" end
     local list = a.macs or { a.mac }
-    local doc = sys.loadjson(DATA .. "/" .. V().FILE, {})
+    local doc, rwhy = sys.loadjson_checked(DATA .. "/" .. V().FILE)
+    if not doc then return nil, rwhy end
     local devs = V().devices(doc)
     if a.via then
       if not conn(load(), a.via) then return nil, "vpn_gone" end
@@ -275,7 +276,8 @@ function M.new(ctx)
     else
       for _, mac in ipairs(list) do devs[mac] = nil end
     end
-    sys.writef(DATA .. "/" .. V().FILE, sys.json.stringify({ v = 1, devices = devs })); touch()
+    if not sys.writef(DATA .. "/" .. V().FILE, sys.json.stringify({ v = 1, devices = devs })) then return nil, "storage_write" end
+    touch()
     local function one(mac) local d = devs[mac]; return d and { via = d.via, down = d.down, dns = d.dns } or nil end
     if a.mac then return { ok = true, vpn = one(a.mac) } end
     if not a.via then return { ok = true } end

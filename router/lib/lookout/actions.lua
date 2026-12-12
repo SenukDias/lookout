@@ -38,11 +38,9 @@ function K.name(v)   -- a device name; empty clears it (no control chars, <, > o
   return (tostring(v):gsub("[%c<>\"]", ""):sub(1, 40))
 end
 function M.read_rooms(data)
-  local raw, why = sys.read_checked(data .. "/wifi.json")
-  if why == "missing" then return { rooms = {} } end
-  if not raw then return nil, "storage_read" end
-  local ok, w = pcall(sys.json.parse, raw)
-  if not ok or type(w) ~= "table" or (w.rooms ~= nil and type(w.rooms) ~= "table") then return nil, "storage_read" end
+  local w, why = sys.loadjson_checked(data .. "/wifi.json")
+  if not w then return nil, why end
+  if w.rooms ~= nil and type(w.rooms) ~= "table" then return nil, "storage_read" end
   if w.rooms == nil then w.rooms = {} end
   return w
 end
@@ -227,21 +225,37 @@ function M.new(ctx)
 
   function H.block(a)
     if ap() then return nil, AP_MODE end
-    local b = loadjson(DATA .. "/blocked.json")
+    local b, why = sys.loadjson_checked(DATA .. "/blocked.json"); if not b then return nil, why end
+    local had = b[a.mac]
     b[a.mac] = true
-    local fw = probe("fw")
-    fw:block(a.mac, fw.flush and addrs(a.mac) or nil)
+    if not sys.writef(DATA .. "/blocked.json", json.stringify(b)) then return nil, "storage_write" end
+    local ok, err = pcall(function()
+      local fw = probe("fw")
+      fw:block(a.mac, fw.flush and addrs(a.mac) or nil)
+    end)
+    if not ok then
+      b[a.mac] = had
+      sys.writef(DATA .. "/blocked.json", json.stringify(b))
+      error(err)
+    end
     -- kick it off Wi-Fi so flows already in the hardware fast path are dropped too
-    probe("wifi"):kick(a.mac)
-    sys.writef(DATA .. "/blocked.json", json.stringify(b)); touch()
+    pcall(function() probe("wifi"):kick(a.mac) end)
+    touch()
     return { ok = true, blocked = true }
   end
 
   function H.unblock(a)
-    local b = loadjson(DATA .. "/blocked.json")
+    local b, why = sys.loadjson_checked(DATA .. "/blocked.json"); if not b then return nil, why end
+    local had = b[a.mac]
     b[a.mac] = nil
-    probe("fw"):unblock(a.mac)
-    sys.writef(DATA .. "/blocked.json", json.stringify(b)); touch()
+    if not sys.writef(DATA .. "/blocked.json", json.stringify(b)) then return nil, "storage_write" end
+    local ok, err = pcall(function() probe("fw"):unblock(a.mac) end)
+    if not ok then
+      b[a.mac] = had
+      sys.writef(DATA .. "/blocked.json", json.stringify(b))
+      error(err)
+    end
+    touch()
     return { ok = true, blocked = false }
   end
 
@@ -250,10 +264,11 @@ function M.new(ctx)
   function H.erase_history(a) return require("lookout.analytics.privacy").erase(ctx.collector, a.mac) end
 
   function H.rename(a)
-    local names = loadjson(DATA .. "/names.json")
+    local names, why = sys.loadjson_checked(DATA .. "/names.json"); if not names then return nil, why end
     local name = a.name or ""
     if name == "" then names[a.mac] = nil else names[a.mac] = name end
-    sys.writef(DATA .. "/names.json", json.stringify(names)); touch()
+    if not sys.writef(DATA .. "/names.json", json.stringify(names)) then return nil, "storage_write" end
+    touch()
     return { ok = true, name = name }
   end
 
