@@ -3,6 +3,14 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## 1.0.3
+
+- DNS: upstream provider selector, active-first Home ping, and LAN-safe AdGuard Home defaults
+- Fix Wi-Fi link scoring, AP radio counts, 802.11s warnings, and room coverage polling
+- Performance: keep the history across a restart, and explain every gap
+- Docs: VPN, Performance and access points in the README, fresh screenshots
+- Demo: every feature on, 1.0.1 offered, a GitHub link
+
 ## Unreleased
 
 ### Added
