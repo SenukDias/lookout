@@ -265,12 +265,14 @@ function paint(force) {
   if (!R.st) { body.innerHTML = R.err ? `<div class="wait"><div class="xbig">Remote access didn't load</div><div class="sub">${esc(R.err)}</div></div>` : '<div class="wait"><div class="sub">Loading…</div></div>'; return; }
   // keep focus and typed text across a repaint
   const a = document.activeElement, fid = a && body.contains(a) && a.id, keepv = {};
+  const s0 = fid ? a.selectionStart : null, s1 = fid ? a.selectionEnd : null;
   ['rHost', 'rHost2', 'rKey', 'rTok'].forEach(i => { if ($(i)) keepv[i] = $(i).value; });
   const fsel = !fid && a && body.contains(a) && a.dataset && (a.dataset.ract ? `[data-ract="${a.dataset.ract}"][data-rk="${a.dataset.rk}"]` : a.dataset.ropt ? `[data-ropt="${a.dataset.ropt}"]` : a.dataset.rcon ? `[data-rcon="${a.dataset.rcon}"]` : null);
   body.innerHTML = `<div class="rcols">${card('tailscale')}${card('cloudflare')}</div>
     <p class="note rfoot">Both keep your dashboard password in front. lookout never opens a port on your internet connection. <a class="rlink" href="${GUIDE}" target="_blank" rel="noopener">Read the remote access guide</a></p>`;
   Object.keys(keepv).forEach(i => { if ($(i)) $(i).value = keepv[i]; });
-  if (fid && $(fid)) $(fid).focus(); else if (fsel) body.querySelector(fsel)?.focus();
+  if (fid && $(fid)) { $(fid).focus({ preventScroll: true }); try { if (s0 != null) $(fid).setSelectionRange(s0, s1 != null ? s1 : s0); } catch (e) {} }
+  else if (fsel) body.querySelector(fsel)?.focus();
 }
 // app.js calls this on every refresh while the page is open; the page keeps its own pace
 function draw() { paint(); if (!timer) { timer = -1; load(true).then(tick); } }

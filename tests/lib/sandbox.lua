@@ -72,6 +72,20 @@ function M.new(T, o)
   function S.date(f, t) return os.date(f, t or S.time()) end
   function S.open(p, m) return io.open(map(p), m) end
   function S.readf(p) local f = io.open(map(p), "rb"); if not f then return nil end; local d = f:read("*a"); f:close(); return d end
+  function S.read_checked(p)
+    local f, _, errno = io.open(map(p), "rb")
+    if not f then return nil, errno == 2 and "missing" or "unreadable" end
+    local d = f:read("*a"); f:close()
+    if not d then return nil, "unreadable" end
+    return d
+  end
+  function S.exists_checked(p)
+    local f, _, errno = io.open(map(p), "rb")
+    if not f then return false, errno == 2 and "missing" or "unreadable" end
+    local b, err = f:read(1); f:close()
+    if b == nil and err then return false, "unreadable" end
+    return true
+  end
   function S.writef(p, d)
     local q = map(p)
     os.execute("mkdir -p '" .. q:match("^(.*)/") .. "'")
@@ -85,6 +99,15 @@ function M.new(T, o)
   function S.rename(a, b) return os.rename(map(a), map(b)) end
   function S.ls(d) local out = {}; local it = fs.dir(map(d)); if not it then return out end; for n in it do if n:sub(1, 1) ~= "." then out[#out + 1] = n end end; table.sort(out); return out end
   function S.loadjson(p, def) local ok, v = pcall(jsonc.parse, S.readf(p) or ""); if ok and type(v) == "table" then return v end; return def end
+  function S.loadjson_checked(p)
+    local raw, why = S.read_checked(p)
+    if why == "missing" then return {} end
+    if not raw then return nil, "storage_read" end
+    if raw:match("^%s*$") then return {} end
+    local ok, v = pcall(jsonc.parse, raw)
+    if not ok or type(v) ~= "table" then return nil, "storage_read" end
+    return v
+  end
   function S.statvfs(p)
     if sb.free_kb then return { free = sb.free_kb * 1024, total = sb.free_kb * 2048, used = 0 } end
     local st = fs.statvfs(map(p)); if not st then return nil end

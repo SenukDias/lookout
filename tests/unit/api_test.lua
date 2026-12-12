@@ -262,13 +262,60 @@ T.test("api: distinguish missing history, unreadable history and failed room wri
   local S = site()
   local day = "day&date=2026-12-12"
   T.match(S.call(day), "^Status: 404")
-  os.execute("mkdir -p " .. S.data .. "/days/2026-12-12.json " .. S.data .. "/wifi.json.tmp")
+  T.match(S.call("ins"), "^Status: 404")
+  os.execute("mkdir -p " .. S.data .. "/days/2026-12-12.json " .. S.data .. "/ins.json " .. S.data .. "/wifi.json.tmp " .. S.data .. "/names.json.tmp " .. S.data .. "/blocked.json.tmp")
   T.match(S.call(day), '"storage_read"')
+  T.match(S.call("ins"), '"storage_read"')
   T.match(S.call("wifi_save", '{"room":"Hall","only":true}'), '"storage_write"')
+  T.match(S.call("rename", '{"mac":"02:00:5e:00:00:01","name":"TV"}'), '"storage_write"')
+  T.match(S.call("block", '{"mac":"02:00:5e:00:00:01"}'), '"storage_write"')
+  T.match(S.call("unblock", '{"mac":"02:00:5e:00:00:01"}'), '"storage_write"')
   T.writef(S.data .. "/wifi.json", "broken")
+  T.writef(S.data .. "/names.json", "broken")
+  T.writef(S.data .. "/blocked.json", "broken")
   T.match(S.call("wifi"), '"storage_read"')
   T.match(S.call("wifi_save", '{"room":"Hall","only":true}'), '"storage_read"')
+  T.match(S.call("rename", '{"mac":"02:00:5e:00:00:01","name":"TV"}'), '"storage_read"')
+  T.match(S.call("block", '{"mac":"02:00:5e:00:00:01"}'), '"storage_read"')
+  T.match(S.call("unblock", '{"mac":"02:00:5e:00:00:01"}'), '"storage_read"')
   T.eq(T.readf(S.data .. "/wifi.json"), "broken", "never replace unreadable rooms with a new list")
+  T.eq(T.readf(S.data .. "/names.json"), "broken", "never clobber unreadable names.json")
+  T.eq(T.readf(S.data .. "/blocked.json"), "broken", "never clobber unreadable blocked.json")
+  -- empty file is treated as empty object rather than permanent lockout
+  os.execute("rmdir " .. S.data .. "/names.json.tmp")
+  T.writef(S.data .. "/names.json", "")
+  T.match(S.call("rename", '{"mac":"02:00:5e:00:00:01","name":"TV"}'), '"name":"TV"')
+  -- exists_checked classifies missing vs unreadable directory without reading file contents
+  local sys = require "lookout.sys"
+  local ex1, w1 = sys.exists_checked(S.data .. "/no-such-hist.json")
+  T.eq(ex1, false); T.eq(w1, "missing")
+  local ex2, w2 = sys.exists_checked(S.data .. "/ins.json")
+  T.eq(ex2, false); T.eq(w2, "unreadable")
+  local ex3 = sys.exists_checked(S.data .. "/names.json")
+  T.eq(ex3, true)
+  -- writef_private also returns false when tmp path cannot be written
+  os.execute("mkdir -p " .. S.data .. "/secret.tmp")
+  T.eq(sys.writef_private(S.data .. "/secret", "x"), false)
+  -- setup_api.firstdata reports unreadable hist.json distinctly from waiting for first save
+  local SA = require "lookout.setup_api"
+  local fd1 = SA.firstdata({ run_dir = S.run, data_dir = S.data }, {}, nil, nil)
+  T.match(fd1.history.value, "Waiting for the first history save")
+  os.execute("mkdir -p " .. S.data .. "/hist.json")
+  local fd2 = SA.firstdata({ run_dir = S.run, data_dir = S.data }, {}, nil, nil)
+  T.eq(fd2.history.ok, false); T.match(fd2.history.value, "Cannot read")
+  -- block rolls back blocked.json if firewall probe throws
+  os.execute("rmdir " .. S.data .. "/blocked.json.tmp")
+  T.writef(S.data .. "/blocked.json", "{}")
+  local ACT = require "lookout.actions"
+  local h = ACT.new({ cfg = { data_dir = S.data, run_dir = S.run }, base = S.tmp, data = S.data, run = S.run,
+    probe = function(d)
+      if d == "fw" then return { block = function() error("nft failed") end } end
+      return { kick = function() end }
+    end })
+  local okb = pcall(h.block, { mac = "02:00:5e:00:00:01" })
+  T.eq(okb, false)
+  T.same(sys.loadjson(S.data .. "/blocked.json", nil), {}, "blocked.json rolled back after fw failure")
+  os.execute("rm -rf " .. S.tmp)
 end)
 
 T.test("api: write actions as root run in the request (tarball path)", function()

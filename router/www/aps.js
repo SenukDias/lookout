@@ -260,8 +260,10 @@ function devCard(n) {
 }
 function radioCard(n, cl) {
   const rs = n.state === 'down' ? [] : radiosOf(n), ds = devsOf(n); if (!rs.length) return '';
+  const known = new Set(rs.map(x => x.id));
   return `<div class="card2"><div class="th"><h2>Radios</h2></div><div class="rg${rs.length === 1 ? ' one' : ''}">${rs.map(r => {
-    const on = ds.filter(d => d.radio === r.id || (!d.radio && d.band === r.band)), wk = weakOf(on).length, bp = r.busy_pct;
+    const oneBand = rs.filter(x => x.band === r.band).length === 1;
+    const on = ds.filter(d => d.radio === r.id || (oneBand && (!d.radio || !known.has(d.radio)) && d.band === r.band)), wk = weakOf(on).length, bp = r.busy_pct;
     const p = cl.pairs.find(x => x.band === r.band && (x.a.id === n.id || x.b.id === n.id)), other = p && (p.a.id === n.id ? [p.b, p.rb] : [p.a, p.ra]);
     const nets = (r.bss || []).filter(b => b && (b.ssid || b.hidden)).map(b => `<span class="sen">${esc(b.ssid || 'Hidden network')}</span>${b.hidden && b.ssid ? ' (hidden)' : ''}`);
     return `<div class="apr"><div class="k"><span><b>${esc(r.band)} GHz</b> · channel ${esc(r.channel)}${r.width_mhz ? ` · ${esc(r.width_mhz)} MHz` : ''}</span><span class="note">${plural(on.length, 'device')}${wk ? ` · ${wk} weak` : ''}</span></div>
