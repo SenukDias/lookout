@@ -10,8 +10,11 @@
 <script>/* a page address with more after it (/devices/, /settings/x) would load the scripts and styles from the wrong folder: open the page itself. Page names: SLUG in app.js */{const m=location.pathname.match(/^(.*?\/)(home|insights|map|wifi|channels|performance|topology|radios|access-points|devices|vpn|live|logs|settings|sync|remote)\/.*$/);if(m)location.replace(m[1]+m[2]+location.search+location.hash)}</script>
 <script>/* rename-shim (one release): move the old nd_* settings to lookout_* */try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.indexOf('nd_')===0){const n='lookout_'+k.slice(3);if(localStorage.getItem(n)===null)localStorage.setItem(n,localStorage.getItem(k));localStorage.removeItem(k)}}}catch(e){}</script>
 <script>try{const u=JSON.parse(localStorage.getItem('lookout_ui')||'{}');document.documentElement.dataset.theme=u.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
+<script>if(!/^#luci=[0-9a-f]{32}$/.test(location.hash))try{window.__lkState=fetch('api/x?op=state&fast=1',{cache:'no-store',credentials:'same-origin',redirect:'manual'})}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet"></noscript>
 <link href="views.css" rel="stylesheet">
 <style>
 :root{
@@ -484,8 +487,6 @@ dialog::backdrop{background:var(--shade)}
 </style>
 <link href="design.css" rel="stylesheet">
 <link href="aps.css" rel="stylesheet">
-<link href="vpn.css" rel="stylesheet">
-<link href="perf.css" rel="stylesheet">
 </head>
 <body>
 <div class="app" id="app">
@@ -878,15 +879,17 @@ dialog::backdrop{background:var(--shade)}
   </div>
 </dialog>
 
-<script src="icons.js"></script><!-- brand logos; apps and providers without one get coloured initials -->
 <script src="kit.js"></script>
 <script src="call.js"></script>
 <script src="model.js"></script>
 <script src="app.js"></script>
 <script src="insights.js"></script>
-<script src="update.js"></script>
-<!-- view-only scripts: loaded on demand by app.js; stage.sh still stamps ?v=<hash> on each src -->
+<!-- view-only and background assets: loaded on demand by app.js; stage.sh still stamps ?v=<hash> on each src/href -->
 <template id="lkLazy">
+  <script data-bg="icons" src="icons.js"></script>
+  <script data-bg="update" src="update.js"></script>
+  <link href="perf.css" data-for="perf" rel="stylesheet">
+  <link href="vpn.css" data-for="vpn clients" rel="stylesheet">
   <script data-for="aps" src="aps.js"></script>
   <script data-for="vpn" src="vpn.js"></script>
   <script data-for="map" src="world.js"></script>

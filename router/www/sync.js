@@ -63,7 +63,7 @@ async function load() {
   catch (f) { if (f.kind !== 'auth') Y.err = errTxt(f); }
   Y.busy = ''; Y.at = Date.now();
   if (Y.v && (Y.sel == null || (Y.sel !== '' && !cur()))) pick(sinks().length ? sinks()[0].id : '');
-  paint(true);
+  paint(false);
 }
 function pick(id) {
   Y.sel = id; Y.tok = ''; Y.test = null; Y.msg = null; Y.made = null; Y.rm = false; Y.consent = false;
@@ -214,6 +214,7 @@ function previewCard() {
 }
 function paint(force) {
   const body = $('syncBody'); if (!body || !$('v-sync').classList.contains('on')) return;
+  if (!force && body.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
   if (!Y.v) { body.innerHTML = Y.err ? `<div class="wait"><div class="xbig">Cloud sync didn't load</div><div class="sub">${esc(Y.err)}</div></div>` : `<div class="wait"><div class="sub">Loading…</div></div>`; return; }
   const sig = JSON.stringify([Y.at, Y.sel, Y.d, Y.prev && Y.pk, Y.est && Y.pk, Y.test, Y.busy, Y.msg, Y.made, Y.rm, Y.consent]);
   if (!force && sig === Y.sig) return; Y.sig = sig;

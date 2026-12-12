@@ -66,7 +66,11 @@ function router(routes) {
     let r = routes[i][1]; if (typeof r === "function") r = r(url, log.length);
     if (routes[i][2] === "once") routes.splice(i, 1);
     if (r === "drop") throw new TypeError("Failed to fetch");
-    return { status: r.status || 200, ok: (r.status || 200) < 300, json: async () => { if (r.body === undefined) throw new Error("no json"); return r.body; } };
+    const hdrs = new Map(Object.entries(r.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+    const st = r.status ?? (r.type === "opaqueredirect" ? 0 : 200);
+    return { status: st, type: r.type || "basic", ok: st >= 200 && st < 300,
+      headers: { get: k => hdrs.get(String(k).toLowerCase()) ?? null },
+      json: async () => { if (r.body === undefined) throw new Error("no json"); return r.body; } };
   };
   return { fetch, log };
 }
@@ -252,8 +256,28 @@ function wizard(routes, hash, saved, state = null) {
 function callPage(routes) {
   const R = router(routes), P = page(["call.js"], { fetch: R.fetch });
   Object.assign(P.LOOKOUT_CALL.config, { QUEUED_EVERY: 0, RETRY_EVERY: 0, REMOTE_EVERY: 0, SETUP_EVERY: 0 });
-  const C = P.LOOKOUT_CALL; let auth = 0; C.onAuth(() => auth++);
-  return { C, log: R.log, auth: () => auth };
+  const C = P.LOOKOUT_CALL; let auth = 0, session = 0; C.onAuth(() => auth++); C.onSession(() => session++);
+  return { C, log: R.log, auth: () => auth, session: () => session };
+}
+{ // conditional rev / ETag -> 204 No Content, and Cloudflare Access expired session detection
+  let rev = null, stale = false;
+  const { C, log } = callPage([
+    ["api/x?op=state", { body: { schema: 2 }, headers: { ETag: '"100-50"', "X-Lookout-Stale": "1" } }],
+    ["api/x?op=state&rev=100-50", { status: 204, headers: { ETag: '"100-50"' } }],
+  ]);
+  check("call: captures ETag and X-Lookout-Stale", await C.call("x", "state", null, null, { onRev: r => { rev = r; }, onMeta: m => { stale = m.stale; } }), { schema: 2 });
+  check("call: rev and stale extracted", [rev, stale], ["100-50", true]);
+  check("call: 204 No Content returns null", await C.call("x", "state", null, null, { rev, onRev: r => { rev = r; } }), null);
+  check("call: rev passed in query", log[1].url, "api/x?op=state&rev=100-50");
+
+  const { C: CS, session } = callPage([
+    ["api/x?op=state", { type: "opaqueredirect", status: 0 }],
+    ["api/x?op=ins", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" }, body: {} }],
+  ]);
+  check("call: opaque redirect triggers session failure", await failure(CS.call("x", "state")), { kind: "session", code: "session", status: 0 });
+  check("call: HTML login page triggers session failure", await failure(CS.call("x", "ins")), { kind: "session", code: "session", status: 200 });
+  check("call: onSession fired for both", session(), 2);
+  ok("call: session has reload sentence", /Reload/.test(CS.say(new CS.Failure("session"))));
 }
 {
   const { C, log } = callPage([["api/x?op=state", { body: { schema: 2 } }], ["api/x?op=day&date=2026-12-01", { body: { rx: 1 } }]]);
@@ -585,6 +609,24 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
       { band: "2.4", tx_bps: 24e6 }, { band: "2.4", tx_bps: 11e6 }, { band: "5", tx_bps: 72e6 },
       { band: "6", tx_bps: 100e6 }, { band: "5", tx_bps: 0 }, { tx_bps: 20e6 }, { band: "2.4" }
     ]), { fast: 2, total: 4 });
+    check("signal score: excludes missing and zero signals instead of counting null/0 > -70 as good", M.goodSignals([
+      { sig: -55 }, { sig: -69 }, { sig: -70 }, { sig: -82 }, { sig: null }, { sig: 0 }, {}
+    ]), { good: 2, total: 4 });
+    check("wifiSummary: empty, all-null, mixed singular/plural, weak, all-good", [
+      M.wifiSummary([], "router"),
+      M.wifiSummary([{ sig: null }, { sig: 0 }], "router"),
+      M.wifiSummary([{ sig: -58 }, { sig: null }], "router"),
+      M.wifiSummary([{ sig: -58 }, { sig: null }, { sig: 0 }], "router"),
+      M.wifiSummary([{ sig: -75 }, { sig: null }], "router"),
+      M.wifiSummary([{ sig: -58 }, { sig: -62 }], "router")
+    ], [
+      { kind: "none", text: "Scored once a device is on Wi-Fi." },
+      { kind: "off", text: "No signal readings yet." },
+      { kind: "ok", text: "Every device with a reading has a good signal. 1 has no reading yet." },
+      { kind: "ok", text: "Every device with a reading has a good signal. 2 have no reading yet." },
+      { kind: "slow", text: "1 device has a weak signal (−70 dBm or weaker), far from the router." },
+      { kind: "ok", text: "Every device has a good signal." }
+    ]);
     check("model: channel clashes: the same channel, overlapping 5 GHz spans, 2.4 GHz channels closer than 5 apart", cl.pairs.map(p => [p.band, p.a.id, p.b.id, p.same]),
       [["5", "self", "a", false], ["2.4", "self", "b", false], ["2.4", "a", "b", false], ["5", "b", "c", true]]);
     check("model: each box flagged only on the band that clashes; one alone on its channel never", [cl.flag.c, cl.flag.d], [{ "5": true }, undefined]);

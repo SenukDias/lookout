@@ -6,7 +6,7 @@
 (() => {
 const L = window.LK; if (!L) return;
 const { $, esc, arr, obj, si, plural, toast } = window.LOOKOUT_KIT, { call, say } = window.LOOKOUT_CALL;
-const C = { data: null, at: 0, busy: false, err: '', band: '5', more: false, hi: null, sig: '', sending: false, told: 0 };   // told: the change already announced
+const C = { data: null, at: 0, rev: null, busy: false, err: '', band: '5', more: false, hi: null, sig: '', sending: false, told: 0 };   // told: the change already announced
 const dbm = d => `−${Math.abs(Math.round(d))}`;
 const put = (id, h) => { const el = $(id); if (el && el.__h !== h) { el.innerHTML = h; el.__h = h; } };
 const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
@@ -17,7 +17,11 @@ const day = t => { const d = new Date(t * 1000), n = new Date(); return d.toDate
 async function poll() {
   if (C.busy) return; C.busy = true;
   const prev = C.data;
-  try { C.data = await call('x', 'channels'); C.err = ''; }
+  try {
+    const j = await call('x', 'channels', null, null, { rev: C.data ? C.rev : null, onRev: r => { C.rev = r; } });
+    if (j !== null) C.data = j;
+    C.err = '';
+  }
   catch (f) { if (f.kind !== 'auth') C.err = say(f); }
   // a radio that is restarting for a change is missing from the document: keep drawing what it was
   const ch = change();

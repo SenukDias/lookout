@@ -3,6 +3,55 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## Unreleased
+
+### Changed
+
+- **Using now** (device page and Home tiles): ranks apps and sites by live per-destination speed on
+  routers where connection byte counters are complete (`caps.flow_bytes.ok`), showing live Mbps on
+  each active chip and attributing heavy downloads to whichever app or mirror site actually carries
+  the traffic.
+- Added domain recognition for `netflix.net`, `ggpht.com` (YouTube), `pvp.net` (Riot Games),
+  `claudeusercontent.com`, `t3coderelay.com`, `t.co` (X), `steampipe.akamaized.net` (Steam), TCL TV
+  system domains (`leiniao.com`, `tcllauncher.com`, `cedock.com`), and debrid CDNs (TorBox,
+  Real-Debrid, AllDebrid, Premiumize).
+- Remote access over Cloudflare Tunnel:
+  - API responses larger than 1 KB are now gzip-compressed on the router before crossing the tunnel,
+    cutting typical `op=state` and `op=ins` uploads by roughly 5×.
+  - Conditional polling (`ETag` / `?rev=`) answers `204 No Content` when `state`, `ins`, `perf`,
+    `channels` or `doctor` snapshots have not changed, and repeat `op=state` polls omit unchanged
+    event history (`state-slim.json`, `?ev=`), shrinking steady-state polls to ~9 KB gzipped.
+  - Faster first paint: `index.html` starts `op=state&fast=1` in parallel with page scripts (serving
+    recent state immediately while waking the collector), removes the serial `/api/setup/status`
+    boot round-trip, defers brand icons and update checks, lazy-loads Performance and VPN styles,
+    and loads view scripts and map data in parallel.
+  - Adaptive polling slows live refreshes on higher-latency links and non-live pages, pauses
+    background remote-status and remote Wi-Fi coverage polls, and detects expired Cloudflare Access
+    sessions with a one-click reload prompt instead of showing "Reconnecting" indefinitely.
+  - Persistent HTTP/1.1 keep-alive for `httpd.lua` (with cached API module and gzipped static files)
+    and a 60 s keep-alive timeout on `uhttpd` (`-k 60`).
+  - Documented recommended Cloudflare Cache Rules (1-year cache on `?v=` assets, bypass on HTML and
+    `/api/*`).
+
+### Fixed
+
+- **Using now** and **Insights**: idle background apps keeping control sockets open (such as
+  Netflix or YouTube on a TV) no longer steal streaming attribution from active apps or mirror
+  streams; major streaming and download apps now require an open media-delivery connection when
+  per-app speeds are estimated, and Insights drops stale sticky video sessions once the media
+  connection closes.
+- Per-app daily byte totals (`app_bytes`): retained connection baselines across transient
+  `/proc/net/nf_conntrack` `seq_file` skips so long-lived flows are no longer re-counted on every
+  missed read, and excluded local ULA IPv6 (`fc00::/7`) destinations from internet flows.
+- `caps.flow_bytes`: added plain-language reasons in the UI for every offload/measurement state and
+  refreshed `doctor.json` immediately when a coverage measurement completes.
+- Remote access: fixed `bad argument #2 to 'format' (integer expected, got number)` on OpenWrt
+  Lua 5.1 during daily Cloudflare Tunnel checks.
+- Insights and Map: `op=history_hello` returns 404 immediately when no database sync destination is
+  configured instead of spooling a background job, and the browser skips the router check altogether
+  when cloud sync is off.
+- Map: avoided an immediate duplicate `op=ins&map=1` fetch right after the page's parallel prefetch.
+
 ## 1.0.3
 
 - DNS: upstream provider selector, active-first Home ping, and LAN-safe AdGuard Home defaults

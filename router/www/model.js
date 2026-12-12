@@ -133,6 +133,26 @@ function fastLinks(devices) {
   }
   return { fast, total };
 }
+function goodSignals(devices) {
+  let total = 0, good = 0;
+  for (const d of devices) {
+    if (!d.sig) continue;
+    total++;
+    if (d.sig > -70) good++;
+  }
+  return { good, total };
+}
+function wifiSummary(devices, box) {
+  const n = devices.length;
+  if (!n) return { kind: 'none', text: 'Scored once a device is on Wi-Fi.' };
+  const { good, total } = goodSignals(devices);
+  if (!total) return { kind: 'off', text: 'No signal readings yet.' };
+  const weak = total - good;
+  if (weak) return { kind: 'slow', text: `${weak} ${weak > 1 ? 'devices have' : 'device has'} a weak signal (−70 dBm or weaker)${devices.some(d => d.node) ? '' : `, far from the ${box}`}.` };
+  const miss = n - total;
+  if (miss) return { kind: 'ok', text: `Every device with a reading has a good signal. ${miss} ${miss > 1 ? 'have' : 'has'} no reading yet.` };
+  return { kind: 'ok', text: 'Every device has a good signal.' };
+}
 const mac = m => typeof m === 'string' ? m.toLowerCase() : '';
 /* The other lookouts on this network. Each one described itself to the router, which checked
    every field; they are checked again here, because the page puts them in links and text:
@@ -1030,14 +1050,16 @@ function load(raw) {
 
 /* ---------- insights (op=ins) and the cloud copy's older days ---------- */
 const CALL = () => (typeof window !== 'undefined' ? window : globalThis).LOOKOUT_CALL;
-const ins = { data: null, err: '', at: 0, off: 'Add a database in Settings → Cloud sync to see more than 35 days' };
+const ins = { data: null, err: '', at: 0, rev: null, revMap: false, off: 'Add a database in Settings → Cloud sync to see more than 35 days' };
 let insBusy = null;
 ins.load = (o = {}) => {
   if (insBusy) return insBusy;
-  if (!o.map && ins.data && Date.now() - ins.at < (o.maxAge || 0)) return Promise.resolve(ins);
+  const wantMap = !!o.map;
+  if (ins.data && (!wantMap || ins.revMap) && Date.now() - ins.at < (o.maxAge || 0)) return Promise.resolve(ins);
   const C = CALL();
-  return insBusy = C.call('x', 'ins', null, o.map ? { map: 1 } : null)
-    .then(j => { ins.data = obj(j); ins.err = ''; },
+  const rev = ins.data && ins.revMap === wantMap ? ins.rev : null;
+  return insBusy = C.call('x', 'ins', null, wantMap ? { map: 1 } : null, { rev, onRev: r => { ins.rev = r; ins.revMap = wantMap; } })
+    .then(j => { if (j !== null) ins.data = obj(j); ins.err = ''; },
       f => { if (f.kind !== 'auth') ins.err = f.code === 'no insights yet' ? 'none' : C.say(f); })
     .then(() => { ins.at = Date.now(); insBusy = null; return ins; });
 };
@@ -1053,8 +1075,13 @@ const cloud = (q, query) => { const C = CALL();
 ins.hello = () => {
   if (HC.hello && Date.now() - HC.hat < 600e3) return HC.hello; HC.hat = Date.now();
   const C = CALL();
+  const lk = typeof window !== 'undefined' ? window.LK : null;
+  const d = lk && lk.D ? lk.D() : null;
+  const skipRouter = !!(d && d.sync && !d.sync.on);
+  const tryLt = () => C.call('lt', 'hello').then(j => { if (!isHello(j)) return false; HC.src = 'lt'; return j; }).catch(() => false);
+  if (skipRouter) return HC.hello = tryLt();
   return HC.hello = C.call('x', 'history_hello').then(j => { if (!isHello(j)) throw 0; HC.src = 'router'; return j; })
-    .catch(() => C.call('lt', 'hello').then(j => { if (!isHello(j)) return false; HC.src = 'lt'; return j; })).catch(() => false);
+    .catch(tryLt);
 };
 ins.days = n => {
   const t = new Date(), d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - (n - 1));
@@ -1193,5 +1220,5 @@ function usingLead(d, opts = {}) {
   return null;
 }
 
-(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, fastLinks, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
+(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
 })();

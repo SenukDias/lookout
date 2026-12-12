@@ -262,13 +262,60 @@ T.test("api: distinguish missing history, unreadable history and failed room wri
   local S = site()
   local day = "day&date=2026-12-12"
   T.match(S.call(day), "^Status: 404")
-  os.execute("mkdir -p " .. S.data .. "/days/2026-12-12.json " .. S.data .. "/wifi.json.tmp")
+  T.match(S.call("ins"), "^Status: 404")
+  os.execute("mkdir -p " .. S.data .. "/days/2026-12-12.json " .. S.data .. "/ins.json " .. S.data .. "/wifi.json.tmp " .. S.data .. "/names.json.tmp " .. S.data .. "/blocked.json.tmp")
   T.match(S.call(day), '"storage_read"')
+  T.match(S.call("ins"), '"storage_read"')
   T.match(S.call("wifi_save", '{"room":"Hall","only":true}'), '"storage_write"')
+  T.match(S.call("rename", '{"mac":"02:00:5e:00:00:01","name":"TV"}'), '"storage_write"')
+  T.match(S.call("block", '{"mac":"02:00:5e:00:00:01"}'), '"storage_write"')
+  T.match(S.call("unblock", '{"mac":"02:00:5e:00:00:01"}'), '"storage_write"')
   T.writef(S.data .. "/wifi.json", "broken")
+  T.writef(S.data .. "/names.json", "broken")
+  T.writef(S.data .. "/blocked.json", "broken")
   T.match(S.call("wifi"), '"storage_read"')
   T.match(S.call("wifi_save", '{"room":"Hall","only":true}'), '"storage_read"')
+  T.match(S.call("rename", '{"mac":"02:00:5e:00:00:01","name":"TV"}'), '"storage_read"')
+  T.match(S.call("block", '{"mac":"02:00:5e:00:00:01"}'), '"storage_read"')
+  T.match(S.call("unblock", '{"mac":"02:00:5e:00:00:01"}'), '"storage_read"')
   T.eq(T.readf(S.data .. "/wifi.json"), "broken", "never replace unreadable rooms with a new list")
+  T.eq(T.readf(S.data .. "/names.json"), "broken", "never clobber unreadable names.json")
+  T.eq(T.readf(S.data .. "/blocked.json"), "broken", "never clobber unreadable blocked.json")
+  -- empty file is treated as empty object rather than permanent lockout
+  os.execute("rmdir " .. S.data .. "/names.json.tmp")
+  T.writef(S.data .. "/names.json", "")
+  T.match(S.call("rename", '{"mac":"02:00:5e:00:00:01","name":"TV"}'), '"name":"TV"')
+  -- exists_checked classifies missing vs unreadable directory without reading file contents
+  local sys = require "lookout.sys"
+  local ex1, w1 = sys.exists_checked(S.data .. "/no-such-hist.json")
+  T.eq(ex1, false); T.eq(w1, "missing")
+  local ex2, w2 = sys.exists_checked(S.data .. "/ins.json")
+  T.eq(ex2, false); T.eq(w2, "unreadable")
+  local ex3 = sys.exists_checked(S.data .. "/names.json")
+  T.eq(ex3, true)
+  -- writef_private also returns false when tmp path cannot be written
+  os.execute("mkdir -p " .. S.data .. "/secret.tmp")
+  T.eq(sys.writef_private(S.data .. "/secret", "x"), false)
+  -- setup_api.firstdata reports unreadable hist.json distinctly from waiting for first save
+  local SA = require "lookout.setup_api"
+  local fd1 = SA.firstdata({ run_dir = S.run, data_dir = S.data }, {}, nil, nil)
+  T.match(fd1.history.value, "Waiting for the first history save")
+  os.execute("mkdir -p " .. S.data .. "/hist.json")
+  local fd2 = SA.firstdata({ run_dir = S.run, data_dir = S.data }, {}, nil, nil)
+  T.eq(fd2.history.ok, false); T.match(fd2.history.value, "Cannot read")
+  -- block rolls back blocked.json if firewall probe throws
+  os.execute("rmdir " .. S.data .. "/blocked.json.tmp")
+  T.writef(S.data .. "/blocked.json", "{}")
+  local ACT = require "lookout.actions"
+  local h = ACT.new({ cfg = { data_dir = S.data, run_dir = S.run }, base = S.tmp, data = S.data, run = S.run,
+    probe = function(d)
+      if d == "fw" then return { block = function() error("nft failed") end } end
+      return { kick = function() end }
+    end })
+  local okb = pcall(h.block, { mac = "02:00:5e:00:00:01" })
+  T.eq(okb, false)
+  T.same(sys.loadjson(S.data .. "/blocked.json", nil), {}, "blocked.json rolled back after fw failure")
+  os.execute("rm -rf " .. S.tmp)
 end)
 
 T.test("api: write actions as root run in the request (tarball path)", function()
@@ -511,6 +558,62 @@ T.test("state: coalesces viewer touches while state is fresh, wakes immediately 
     T.eq(touches, 3, "stale state touches immediately")
   end)
   sys.time, sys.stat, sys.touch = orig_time, orig_stat, orig_touch
+  os.execute("rm -rf " .. S.tmp)
+  if not ok then error(err, 0) end
+end)
+
+T.test("api: conditional rev returns 204 when unchanged, fast=1 skips stale wait, gzip compresses JSON", function()
+  local S = site()
+  local big = '{"schema":2,"ts":1700000000,"devices":[],"events":[' .. string.rep('{"a":"hello-world-lookout"},', 80) .. '{}]}'
+  T.writef(S.run .. "/state.json", big)
+  -- 1) gzip compression on CGI when Accept-Encoding includes gzip
+  local out = api({ QUERY_STRING = "op=state", HTTP_COOKIE = "lookout_key=k3y", HTTP_ACCEPT_ENCODING = "gzip, br" }, big)
+  T.match(out, "^Status: 200 OK")
+  T.match(out, "\r\nContent%-Encoding: gzip\r\n")
+  T.match(out, "\r\nVary: Accept%-Encoding\r\n")
+  local etag = out:match('\r\nETag: "([^"]+)"\r\n')
+  T.ok(etag, "ETag header present")
+  local gzbody = out:match("\r\n\r\n(.*)$")
+  T.ok(#gzbody < #big / 2, "gzipped body much smaller: " .. #gzbody .. " vs " .. #big)
+  local tmpf = S.tmp .. "/resp.gz"
+  T.writef(tmpf, gzbody)
+  local plain = T.sh("gzip -dc '" .. tmpf .. "'")
+  T.eq(plain, big, "gzipped body decompresses to exact JSON")
+  -- 2) conditional ?rev=<etag> returns 204 No Content with empty body
+  local call = inproc(S.base)
+  local st1, _, r1 = call({ QUERY_STRING = "op=state", HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(st1, "200 OK"); T.ok(r1.headers and r1.headers.ETag, "inproc ETag")
+  local rev = r1.headers.ETag:gsub('"', '')
+  local st2, _, r2 = call({ QUERY_STRING = "op=state&rev=" .. rev, HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(st2, "204 No Content"); T.eq(r2.raw, "", "204 has empty body"); T.eq(r2.headers.ETag, r1.headers.ETag)
+  -- 3) fast=1 returns stale state immediately without sleeping
+  local sys = require("lookout.sys")
+  local orig_time, orig_stat, orig_sleep = sys.time, sys.stat, sys.sleep
+  local slept = 0
+  sys.time = function() return 1700000100 end
+  sys.stat = function(p)
+    if p == S.run .. "/state.json" then return { mtime = 1700000000, size = #big } end
+    return orig_stat(p)
+  end
+  sys.sleep = function() slept = slept + 1 end
+  local ok, err = pcall(function()
+    local st3, _, r3 = call({ QUERY_STRING = "op=state&fast=1", HTTP_COOKIE = "lookout_key=k3y" })
+    T.eq(st3, "200 OK")
+    T.eq(r3.headers["X-Lookout-Stale"], "1")
+    T.eq(slept, 0, "fast=1 skipped stale sleep")
+  end)
+  sys.time, sys.stat, sys.sleep = orig_time, orig_stat, orig_sleep
+  -- 4) spooled op=history_hello returns 404 immediately when no libSQL destination is configured
+  local hcall = inproc(S.base, { spool = true, wait = 0 })
+  local hst, hbody = hcall({ QUERY_STRING = "op=history_hello", HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(hst, "404 Not Found", "instant 404 without spooling: " .. tostring(hbody and hbody.error))
+  -- 5) ?ev=<evrev> serves state-slim.json (events omitted) when events are unchanged
+  T.writef(S.run .. "/state-slim.json", '{"schema":2,"ts":1700000000,"devices":[]}')
+  T.writef(S.run .. "/state.ev", "81-1-2-warn-5")
+  local st4, j4, r4 = call({ QUERY_STRING = "op=state&ev=81-1-2-warn-5", HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(st4, "200 OK"); T.eq(r4.headers["X-Lookout-Ev"], "81-1-2-warn-5"); T.eq(j4.events, nil, "slim state omits unchanged events")
+  local st5, j5 = call({ QUERY_STRING = "op=state&ev=old-rev", HTTP_COOKIE = "lookout_key=k3y" })
+  T.eq(st5, "200 OK"); T.ok(type(j5.events) == "table", "mismatched ev returns full state with events")
   os.execute("rm -rf " .. S.tmp)
   if not ok then error(err, 0) end
 end)

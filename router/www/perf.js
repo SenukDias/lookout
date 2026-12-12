@@ -8,7 +8,7 @@
 (() => {
 const L = window.LK; if (!L) return;
 const { $, esc, arr, obj, plural, SI } = window.LOOKOUT_KIT, { call, say } = window.LOOKOUT_CALL;
-const P = { data: null, at: 0, busy: false, err: '', range: 'h', sort: 'cpu', open: null, hi: null };
+const P = { data: null, at: 0, rev: null, busy: false, err: '', range: 'h', sort: 'cpu', open: null, hi: null };
 const put = (id, h) => { const el = $(id); if (el && el.__h !== h) { el.innerHTML = h; el.__h = h; } };
 const num = v => typeof v === 'number' && isFinite(v);
 // memory the way Home counts it (kB / 1000), so the two pages agree
@@ -55,7 +55,11 @@ const sw = id => `<i class="psw" style="background:${col(id)}" aria-hidden="true
 /* ---------- data ---------- */
 async function poll() {
   if (P.busy) return; P.busy = true;
-  try { P.data = await call('x', 'perf'); P.err = ''; }
+  try {
+    const j = await call('x', 'perf', null, null, { rev: P.data ? P.rev : null, onRev: r => { P.rev = r; } });
+    if (j !== null) P.data = j;
+    P.err = '';
+  }
   catch (f) { if (f.kind !== 'auth') P.err = say(f); }
   P.busy = false; P.at = Date.now(); paint();
 }
