@@ -393,7 +393,11 @@ end
 -- the measured byte coverage changes the flows.offload check and caps.flow_bytes (doctor.coverage)
 local function apply_coverage()
   for _, c in ipairs(L.report and L.report.checks or {}) do
-    if c.id == "flows.offload" then DOC.coverage(c, COV.state()); L.caps = CAPS.reduce(L.report) end
+    if c.id == "flows.offload" then
+      DOC.coverage(c, COV.state())
+      L.caps = CAPS.reduce(L.report)
+      if not sys.replay and not ONESHOT then writef(RUN .. "/doctor.json", json.stringify(L.report)) end
+    end
   end
 end
 

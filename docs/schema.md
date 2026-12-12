@@ -709,7 +709,7 @@ The collector resolves a station's interface or logical radio name to this same 
 | `sig_hist` | int[] | Signal samples, dBm. | `sigh` |
 | `dns` | object | `domains` `[[domain, lookups]]` (top 10; **absent when per-device site lists are off**, the public default), `apps` `[[app, lookups]]`, `blocked_today`. | `doms`, `apps`, `blk` |
 | `flows` | array | `[[destination, proto, port, bytes, app?]]`, current connections. | `flows` |
-| `using` | object | `apps` `[[app, conns, last_ts, 0]]`, `sites`, `ips`, `p2p` `[port, peers]`, `cast { from, kind }`, `castto { to, kind }`. | `using`, `cast`, `castto` |
+| `using` | object | `apps` `[[app, conns, last_ts, 0]]`, `sites`, `ips`, `p2p` `[port, peers]`, `cast { from, kind }`, `castto { to, kind }`, `media` (always present on v2 devices: recognized apps with an open media-CDN connection, `[]` when none), `fresh` (`[[name, kind]]` opened in the last 2 min; omitted when empty), and `rates` (`[[name, kind, down_bps, up_bps]]` from the last scan; present only while `caps.flow_bytes.ok`). | `using`, `cast`, `castto` |
 | `mdns` | object | `{ name, model, maker, services[] }` from mDNS answers. | `md { n, m, mf, s }` |
 | `app_bytes` | array | `[[app, bytes]]` today, at most 10, from per-connection byte deltas. Only while `caps.flow_bytes.ok`. | new (phase 8) |
 | `vpn` | object | `{ via, down?, dns?, state }`: the device is sent through VPN connection `via` (see "VPN"). Only on assigned devices, `offline[]` too. | new |

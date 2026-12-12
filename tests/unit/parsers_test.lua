@@ -163,12 +163,132 @@ T.test("apps: longest suffix wins; background hosts", function()
   T.eq(A.appof("tv.apple.com"), "Apple TV")
   T.eq(A.appof("www.apple.com"), "Apple")
   T.eq(A.appof("rr3---sn-abc.googlevideo.com"), "YouTube")
+  T.eq(A.appof("yt3.ggpht.com"), "YouTube")
   T.eq(A.appof("mail.google.com"), "Gmail")
+  T.eq(A.appof("api.netflix.net"), "Netflix")
+  T.eq(A.appof("edge1.tb-cdn.pw"), "TorBox")
+  T.eq(A.appof("ap.vg.ac.pvp.net"), "Riot Games")
+  T.eq(A.appof("bridge.claudeusercontent.com"), "Claude")
+  T.eq(A.appof("prod.t3coderelay.com"), "T3 Code")
+  T.eq(A.appof("t.co"), "X")
+  T.eq(A.appof("steampipe.akamaized.net"), "Steam")
   T.eq(A.appof("example.org"), nil)
+  T.eq(A.is_media("ipv4-c001.oca.nflxvideo.net"), "Netflix")
+  T.eq(A.is_media("www.netflix.com"), nil)
+  T.eq(A.is_media("api.netflix.net"), nil)
+  T.eq(A.is_media("rr3---sn-abc.googlevideo.com"), "YouTube")
+  T.eq(A.is_media("eligibility-panelresearch.googlevideo.com"), nil, "non-stream googlevideo telemetry ignored")
+  T.eq(A.is_media("vod-fa-aoc.tv.apple.com"), "Apple TV", "Apple TV VOD stream edge")
+  T.eq(A.is_media("tv.apple.com"), nil, "bare Apple TV catalog not media")
+  T.eq(A.is_media("uts-api.itunes.apple.com"), nil, "Apple TV API not media")
+  T.eq(A.appof("on-hweudc-o.api.leiniao.com"), "TCL")
+  T.ok(A.SYSTEM.TCL, "TCL TV telemetry is system")
+  T.eq(A.is_media("www.youtube.com"), nil)
+  T.eq(A.is_media("steampipe.akamaized.net"), "Steam")
+  T.eq(A.is_media("edge1.tb-cdn.pw"), "TorBox")
+  T.ok(A.has_media("Netflix") and A.has_media("YouTube") and A.has_media("TorBox") and not A.has_media("JioHotstar"))
   T.ok(A.background("logs.netflix.com")); T.ok(A.background("a.push.apple.com"))
   T.eq(A.background("www.netflix.com"), false)
   T.ok(A.SYSTEM.Apple and not A.SYSTEM.Netflix)
   for _, a in ipairs(A.APPMAP) do T.eq(type(a[1]), "string"); T.ok(#a[2] > 0, a[1] .. " has domains") end
+end)
+
+T.test("using + insights: live per-destination rates, media-CDN gating, and background Netflix ignored", function()
+  local sys = require "lookout.sys"
+  local US = require "lookout.analytics.using"
+  local DNS = require "lookout.analytics.dnsstate"
+  local COV = require "lookout.analytics.coverage"
+  local I = require "lookout.analytics.insights"
+  local dns = DNS.dns
+  local saved_ip2dom, saved_old, saved_now = dns.ip2dom, dns.old, sys.now
+  local tnow = 1000
+  sys.now = function() return tnow end
+  dns.ip2dom = {
+    ["198.51.100.1"] = "www.netflix.com",
+    ["198.51.100.2"] = "api.netflix.net",
+    ["198.51.100.3"] = "edge.midnightignite.me",
+    ["198.51.100.4"] = "cdn1.tb-cdn.pw",
+    ["198.51.100.5"] = "ipv4-c001.oca.nflxvideo.net",
+  }
+  dns.old = {}
+  local scan_rows = {}
+  local fake_flows = {
+    scan = function(_, fn) for _, r in ipairs(scan_rows) do fn(r) end; return #scan_rows end,
+    limits = function() return { count = #scan_rows, max = 16384 } end,
+  }
+  local L = { cfg = { lan4 = "^192%.168%.", run_dir = "/tmp", data_dir = "/tmp", oneshot = true },
+              probes = { flows = fake_flows }, mac2ip = { ["02:00:5e:00:00:99"] = "192.168.10.228" },
+              ip2mac = { ["192.168.10.228"] = "02:00:5e:00:00:99" }, P = { today = {} } }
+  local ok, err = pcall(function()
+    COV.init(L)
+    US.init(L)
+    I.init(L)
+    -- scan 1: baseline — Netflix control open + mirror site open
+    scan_rows = {
+      { proto = "tcp", src = "192.168.10.228", sport = 40001, dst = "198.51.100.1", dport = 443, bytes_out = 500, bytes_in = 1000 },
+      { proto = "tcp", src = "192.168.10.228", sport = 40002, dst = "198.51.100.2", dport = 443, bytes_out = 500, bytes_in = 1000 },
+    }
+    US.scan({})
+    local u1 = US.ct.using["192.168.10.228"]
+    T.same(u1.apps, { { "Netflix", 2 } }, "netflix.net merges into Netflix")
+    T.same(u1.media, {}, "control sockets do not count as media CDN")
+    -- insights must NOT attribute heavy traffic to background Netflix without nflxvideo.net
+    local s = { e = 4e6, sc = {}, pend = 0, gap = 0 }
+    T.eq(I.pick(s, u1, {}, 990), nil, "background Netflix ignored by insights")
+
+    -- scan 2 (+10 s): mirror pulls 40 MB while Netflix sits at 0 delta; TorBox media CDN opens
+    tnow = 1010
+    scan_rows = {
+      { proto = "tcp", src = "192.168.10.228", sport = 40001, dst = "198.51.100.1", dport = 443, bytes_out = 500, bytes_in = 1000 },
+      { proto = "tcp", src = "192.168.10.228", sport = 40002, dst = "198.51.100.2", dport = 443, bytes_out = 500, bytes_in = 1000 },
+      { proto = "tcp", src = "192.168.10.228", sport = 40003, dst = "198.51.100.3", dport = 443, bytes_out = 100000, bytes_in = 40000000 },
+      { proto = "tcp", src = "192.168.10.228", sport = 40004, dst = "198.51.100.4", dport = 443, bytes_out = 10000, bytes_in = 5000000 },
+    }
+    US.scan({})
+    local u2 = US.ct.using["192.168.10.228"]
+    T.same(u2.media, { "TorBox" }, "only TorBox has an open media CDN flow")
+    T.same(u2.fresh, { { "TorBox", "app" }, { "midnightignite.me", "site" } }, "newly opened flows tracked")
+    local r = US.ct.urates["192.168.10.228"]
+    T.eq(r[1][1], "midnightignite.me"); T.eq(r[1][2], "site"); T.eq(r[1][3], 32000000)
+    T.eq(r[2][1], "TorBox"); T.eq(r[2][2], "app"); T.eq(r[2][3], 4000000)
+    T.eq(#r, 2, "idle Netflix (0 delta) omitted from live rates")
+
+    -- scan 3: real Netflix media CDN opens -> media includes Netflix and insights accepts it
+    tnow = 1020
+    scan_rows = {
+      { proto = "tcp", src = "192.168.10.228", sport = 40005, dst = "198.51.100.5", dport = 443, bytes_out = 5000, bytes_in = 10000000 },
+      { proto = "tcp", src = "192.168.10.228", sport = 40001, dst = "198.51.100.1", dport = 443, bytes_out = 500, bytes_in = 1000 },
+      { proto = "udp", src = "2401:4900:1c68:55d5:0000:0000:0000:0002", sport = 50000, dst = "fde3:361d:90e0:0000:0000:0000:0000:0001", dport = 53, bytes_out = 100, bytes_in = 200 },
+    }
+    US.scan({ ["2401:4900:1c68:55d5:0000:0000:0000:0002"] = "192.168.10.228" })
+    local u3 = US.ct.using["192.168.10.228"]
+    T.same(u3.media, { "Netflix" })
+    T.eq(I.pick({ e = 2e6, sc = {}, pend = 0, gap = 0 }, u3, {}, 1010), "Netflix")
+    for _, fl in ipairs(US.ct.byip["192.168.10.228"] or {}) do
+      T.ok(not fl[1]:match("^fde3:"), "local ULA IPv6 destination excluded from internet flows")
+    end
+
+    -- scan 4: Netflix video ends (only control socket remains) while s.cur == "Netflix" -> insights drops sticky cur
+    tnow = 1030
+    scan_rows = {
+      { proto = "tcp", src = "192.168.10.228", sport = 40001, dst = "198.51.100.1", dport = 443, bytes_out = 500, bytes_in = 1000 },
+    }
+    US.scan({})
+    local u4 = US.ct.using["192.168.10.228"]
+    T.eq(I.pick({ e = 4e6, cur = "Netflix", sc = {}, pend = 0, gap = 0 }, u4, {}, 1020), nil, "sticky cur cleared when media CDN closes")
+
+    -- scan 5: /proc/net/nf_conntrack seq_file skip: 40 MB mirror flow skipped on scan 3+4 reappears with 41 MB -> delta is 1 MB, not 41 MB
+    tnow = 1040
+    local feed_before = #US.ct.feed
+    scan_rows = {
+      { proto = "tcp", src = "192.168.10.228", sport = 40003, dst = "198.51.100.3", dport = 443, bytes_out = 100000, bytes_in = 41000000 },
+    }
+    US.scan({})
+    T.eq(US.ct.dbytes["192.168.10.228"].down, 1000000, "skipped established flow does not re-count its lifetime bytes")
+    T.eq(#US.ct.feed, feed_before, "skipped established flow does not spam live feed")
+  end)
+  dns.ip2dom, dns.old, sys.now = saved_ip2dom, saved_old, saved_now
+  if not ok then error(err, 0) end
 end)
 
 T.test("dnsstate: answers name addresses through CNAME chains", function()

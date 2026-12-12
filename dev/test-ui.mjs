@@ -1091,6 +1091,141 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   ok("vpn errors: the router's refusals have sentences", ["vpn_gone", "vpn_not_ready", "vpn_full", "vpn_unsupported", "vpn_key", "vpn_no_wg"].every(c => !/That didn't work/.test(SAYc.say(new SAYc.Failure("refused", c, 400)))));
 }
 
+/* ---------- using now: live per-flow speeds + media-CDN / freshness fallback ---------- */
+{
+  const M = page(["model.js"]).LOOKOUT_MODEL;
+  const now = 2000;
+  // 1. Measured flow_bytes: background Netflix (0 bps) + active mirror site (32.8 Mbps) -> picks mirror site, never Netflix
+  const tvMirror = {
+    down_bps: 33.1e6,
+    using: {
+      apps: [["Google", 9, now, 0], ["YouTube", 5, now, 0], ["Netflix", 6, now, 0]],
+      sites: [["midnightignite.me", 4], ["fortheweak.cloud", 3]],
+      media: [],
+      rates: [["midnightignite.me", "site", 32.8e6, 4e5], ["Google", "app", 1e5, 2e4]]
+    }
+  };
+  check("usingLead: measured rates pick mirror site over idle Netflix",
+    M.usingLead(tvMirror, { flowBytes: true, now }),
+    { kind: "site", name: "midnightignite.me", verb: "Pulling from", bps: 32.8e6, measured: true });
+
+  // 2. Measured flow_bytes: TorBox app pulling 32.8 Mbps -> picks TorBox
+  const tvTorbox = {
+    down_bps: 33.1e6,
+    using: {
+      apps: [["Netflix", 2, now, 0], ["TorBox", 3, now, 0]],
+      sites: [],
+      media: ["TorBox"],
+      rates: [["TorBox", "app", 32.8e6, 5e5]]
+    }
+  };
+  check("usingLead: measured rates pick TorBox",
+    M.usingLead(tvTorbox, { flowBytes: true, now }),
+    { kind: "app", name: "TorBox", verb: "Streaming via", bps: 32.8e6, measured: true });
+
+  // 3. Measured flow_bytes: plumbing CDN only -> stays quiet, never falls back to blaming Netflix
+  const tvPlumbing = {
+    down_bps: 20e6,
+    using: {
+      apps: [["Netflix", 2, now, 0]],
+      sites: [["cloudfront.net", 4]],
+      media: [],
+      rates: [["cloudfront.net", "site", 19.5e6, 2e5]]
+    }
+  };
+  check("usingLead: measured plumbing CDN does not blame Netflix",
+    M.usingLead(tvPlumbing, { flowBytes: true, now }), null);
+
+  // 4. Without flow_bytes: Netflix/YouTube have no media CDN open, TorBox does -> picks TorBox
+  check("usingLead: without flow_bytes, media-CDN gate rejects idle Netflix and picks TorBox",
+    M.usingLead(tvTorbox, { flowBytes: false, now }),
+    { kind: "app", name: "TorBox", verb: "Streaming via", bps: 33.1e6, measured: false });
+
+  // 5. Without flow_bytes: Netflix/YouTube idle (media: []), unknown site opening does not guess unmeasured site
+  const tvFreshMirror = {
+    down_bps: 33.1e6,
+    using: {
+      apps: [["Netflix", 6, now, 0], ["YouTube", 5, now, 0]],
+      sites: [["midnightignite.me", 4], ["fortheweak.cloud", 3]],
+      media: [],
+      fresh: [["midnightignite.me", "site"]]
+    }
+  };
+  check("usingLead: without flow_bytes, does not guess an unmeasured site or blame idle Netflix",
+    M.usingLead(tvFreshMirror, { flowBytes: false, now }), null);
+
+  // 6. Without flow_bytes: Apple TV VOD stream (media: ["Apple TV"]) beats background Netflix/YouTube and telemetry site
+  const tvApple = {
+    down_bps: 19.7e6,
+    using: {
+      apps: [["Apple", 12, now, 0], ["Apple TV", 10, now, 0], ["YouTube", 6, now, 0], ["Netflix", 2, now, 0]],
+      sites: [["midnightignite.me", 2]],
+      media: ["Apple TV"],
+      fresh: [["Apple TV", "app"], ["midnightignite.me", "site"]]
+    }
+  };
+  check("usingLead: without flow_bytes, Apple TV VOD media CDN wins cleanly",
+    M.usingLead(tvApple, { flowBytes: false, now }),
+    { kind: "app", name: "Apple TV", verb: "Streaming", bps: 19.7e6, measured: false });
+
+  // 7. Without flow_bytes: both Netflix and YouTube have media CDN open, YouTube is fresh -> picks YouTube
+  const tvFreshYt = {
+    down_bps: 15e6,
+    using: {
+      apps: [["Netflix", 2, now, 0], ["YouTube", 3, now, 0]],
+      sites: [],
+      media: ["Netflix", "YouTube"],
+      fresh: [["YouTube", "app"]]
+    }
+  };
+  check("usingLead: fresh media app beats stale higher-ranked HEAVY app",
+    M.usingLead(tvFreshYt, { flowBytes: false, now }),
+    { kind: "app", name: "YouTube", verb: "Watching", bps: 15e6, measured: false });
+
+  // 8. Legacy state doc without using.media: falls back to checking d.flows for media CDN domains
+  const legacyBgNetflix = {
+    down_bps: 25e6,
+    flows: [["www.netflix.com", "tcp", 443, null, "Netflix"], ["rr1.googlevideo.com", "udp", 443, null, "YouTube"]],
+    using: { apps: [["Netflix", 2, now, 0], ["YouTube", 3, now, 0]], sites: [] }
+  };
+  check("usingLead: legacy flows fallback picks YouTube over control-only Netflix",
+    M.usingLead(legacyBgNetflix, { flowBytes: false, now }),
+    { kind: "app", name: "YouTube", verb: "Watching", bps: 25e6, measured: false });
+
+  // 8b. Legacy flows: eligibility-panelresearch.googlevideo.com is telemetry, not YouTube playback
+  check("usingLead: googlevideo telemetry does not pass media gate",
+    M.usingLead({ down_bps: 25e6, flows: [["eligibility-panelresearch.googlevideo.com", "tcp", 443, null, "YouTube"]],
+      using: { apps: [["YouTube", 1, now, 0]], sites: [] } }, { flowBytes: false, now }), null);
+
+  // 8c. Measured branch requires real share (>= 35% of device down_bps)
+  check("usingLead: tiny measured flow on fast device does not claim lead",
+    M.usingLead({ down_bps: 33e6, using: { apps: [["Netflix", 2, now, 0]], sites: [], media: [],
+      rates: [["Netflix", "app", 6e5, 1e4]] } }, { flowBytes: true, now }), null);
+
+  // 8d. Legacy flows fallback recognizes Apple TV VOD edge (vod-fa-aoc.tv.apple.com)
+  check("usingLead: legacy flows fallback recognizes vod-*.tv.apple.com",
+    M.usingLead({ down_bps: 19.7e6, flows: [["vod-fa-aoc.tv.apple.com", "tcp", 443, null, "Apple TV"], ["www.netflix.com", "tcp", 443, null, "Netflix"]],
+      using: { apps: [["Netflix", 2, now, 0], ["Apple TV", 10, now, 0]], sites: [] } }, { flowBytes: false, now }),
+    { kind: "app", name: "Apple TV", verb: "Streaming", bps: 19.7e6, measured: false });
+
+  // 8e. Lua MEDIA table and JS NEEDS_MEDIA stay in exact parity
+  const luaMediaBlock = read("router/lib/lookout/analytics/apps.lua").match(/local MEDIA = \{([\s\S]*?)\n\}/)[1];
+  const luaMediaApps = [...luaMediaBlock.matchAll(/^\s*(?:\["([^"]+)"\]|([A-Za-z0-9_]+))\s*=/gm)].map(m => m[1] || m[2]).sort();
+  check("apps.lua MEDIA and model.js NEEDS_MEDIA stay in sync", [...M.NEEDS_MEDIA].sort(), luaMediaApps);
+
+  // 8f. Upload chip subtitle never passes raw HTML SVG (AUP/ADN) into esc()
+  ok("app.js usingNow subFor uses plain arrow text, not SVG HTML",
+    !/subFor\s*=.*\$\{A(UP|DN)\}/.test(read("router/www/app.js")));
+
+  // 9. caps.flow_bytes WHY messages cover every doctor/caps reason code
+  for (const why of ["hw_fastpath", "hw_offload", "sw_offload", "not_measured", "partial_coverage", "low_coverage", "acct_off", "no_flows"]) {
+    const s = M.load({ schema: 2, caps: { flow_bytes: { ok: false, why } } }).why("flow_bytes");
+    ok(`flow_bytes WHY covers ${why}`, s && s !== "Not available on this router.");
+  }
+  ok("flows WHY covers conntrack_unreadable",
+    M.load({ schema: 2, caps: { flows: { ok: false, why: "conntrack_unreadable" } } }).why("flows") !== "Not available on this router.");
+}
+
 /* ---------- page addresses: the copies of app.js's SLUG ---------- */
 // index.html's first script sends /devices/ and deeper to /devices before any script loads, so it keeps
 // its own list of page names; the shoot scripts map view ids to addresses with slug(). Both must
