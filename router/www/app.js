@@ -703,10 +703,8 @@ function placeRadios(alone) {
   if (alone !== (rg.parentNode === $('cardRd'))) alone ? $('cardRd').append(rg) : tops.prepend(rg);
   $('cardRd').hidden = !alone; $('tApp').closest('.tg').hidden = alone; tops.classList.toggle('one', alone);
 }
-/* the same rule as usingNow(): name an app only when the device pulls 1 Mbps or more and has one of the
-   HEAVY apps open (or seen in the last 5 minutes). Anything less makes no claim. */
-const likelyApp = d => { if (!(d.down_bps >= 1e6)) return null; const apps = (d.using && d.using.apps) || [];
-  return HEAVY.find(([n]) => apps.some(a => a[0] === n && (a[1] > 0 || (!a[3] && nowS() - a[2] < 300)))) || null; };
+/* the same rule as usingNow(): measured per-flow speeds when flow_bytes is ok, else media-CDN + freshness guess. */
+const likelyLead = d => PM.usingLead(d, { flowBytes: D.has('flow_bytes'), now: nowS() });
 const IDLE_BPS = 8e4;   // 10 KB/s
 function drawWho() {
   const devs = localDevs();
@@ -729,8 +727,12 @@ function drawWho() {
   $('tDall').hidden = top.length >= devs.length; $('tDall').textContent = `All ${devs.length}`; $('tDall').setAttribute('aria-label', `All ${devs.length} devices`);
   $('tDev').style.setProperty('--n', nd);
   put('tDn', devs.length ? 'download speed now' : '');
-  put('tDev', top.map(d => { const nr = d.down_bps == null, idle = !nr && d.down_bps < IDLE_BPS, lk = likelyApp(d), lb = esc(d._c.label);
-    return `<button class="tile${idle || nr ? ' idle' : ''}" data-dev="${esc(d.mac)}" data-tip="${esc(`<b>${lb}</b>${d.me ? ' (this device)' : ''}<br>${nr ? 'No speed reading for this device' : `↓ ${mbps(d.down_bps)} ↑ ${mbpsOr(d.up_bps)} Mbps`}${lk ? `<br>${lk[1]} ${esc(lk[0])}, probably` : ''}<br>${esc(linkTxt(d))}`)}"><span class="sq dv">${devIcon(d, 22)}${d.me ? '<i class="you">You</i>' : ''}${lk ? appTile(lk[0], 12, 'badge') : ''}</span><span class="v">${nr ? '—' : idle ? 'idle' : mbps(d.down_bps) + ' Mbps'}</span><span class="nm">${lb}</span></button>`; }).join('') || '<span class="note" style="grid-column:1 / -1">No devices online.</span>');
+  put('tDev', top.map(d => { const nr = d.down_bps == null, idle = !nr && d.down_bps < IDLE_BPS, lk = likelyLead(d), lb = esc(d._c.label);
+    const lkTip = !lk ? ''
+      : lk.kind === 'app' ? `<br>${lk.verb} ${esc(lk.name)}${lk.measured ? ` (${mbps(lk.bps)} Mbps)` : ', probably'}`
+      : lk.kind === 'site' ? `<br>Pulling ${mbps(lk.bps)} Mbps from ${esc(lk.name)}${lk.measured ? '' : ', probably'}`
+      : `<br>${lk.measured ? 'Peer-to-peer traffic' : 'Probably peer-to-peer traffic'}`;
+    return `<button class="tile${idle || nr ? ' idle' : ''}" data-dev="${esc(d.mac)}" data-tip="${esc(`<b>${lb}</b>${d.me ? ' (this device)' : ''}<br>${nr ? 'No speed reading for this device' : `↓ ${mbps(d.down_bps)} ↑ ${mbpsOr(d.up_bps)} Mbps`}${lkTip}<br>${esc(linkTxt(d))}`)}"><span class="sq dv">${devIcon(d, 22)}${d.me ? '<i class="you">You</i>' : ''}${lk && lk.kind === 'app' ? appTile(lk.name, 12, 'badge') : ''}</span><span class="v">${nr ? '—' : idle ? 'idle' : mbps(d.down_bps) + ' Mbps'}</span><span class="nm">${lb}</span></button>`; }).join('') || '<span class="note" style="grid-column:1 / -1">No devices online.</span>');
   // apps: how many devices have a live connection to each; the decayed lookup count only breaks ties
   const q = D.dns, look = Object.fromEntries(q.apps), agg = {};
   devs.forEach(d => ((d.using && d.using.apps) || []).forEach(([n, c]) => { if (c > 0) (agg[n] = agg[n] || []).push(d._c.label); }));
@@ -900,34 +902,37 @@ function drawList() {
   $('v-clients').classList.toggle('nodev', !(D.devices.length + D.offline.length));
   $('clistCount').textContent = `${v.length} shown`;
 }
-/* ---------- using now (open connections + lookups in the last 10 min) ---------- */
-const HEAVY = [['Speedtest', 'Running a speed test on'], ['Netflix', 'Streaming'], ['YouTube', 'Watching'], ['Prime Video', 'Streaming'], ['JioHotstar', 'Streaming'],
-  ['Disney+', 'Streaming'], ['SonyLIV', 'Streaming'], ['ZEE5', 'Streaming'], ['Apple TV', 'Streaming'], ['Twitch', 'Watching'], ['Crunchyroll', 'Streaming'], ['Vimeo', 'Watching'],
-  ['Steam', 'Downloading from'], ['Epic Games', 'Downloading from'], ['Xbox', 'Downloading from'], ['PlayStation', 'Gaming on'], ['Battle.net', 'Downloading from'],
-  ['EA', 'Downloading from'], ['Ubisoft', 'Downloading from'], ['GeForce NOW', 'Cloud gaming on'], ['App Store', 'Downloading from'],
-  ['Riot Games', 'Playing'], ['BGMI', 'Playing'], ['Call of Duty', 'Playing'], ['Roblox', 'Playing'], ['Minecraft', 'Playing'], ['Free Fire', 'Playing'], ['Supercell', 'Playing'],
-  ['Spotify', 'Listening on'], ['Apple Music', 'Listening on'], ['JioSaavn', 'Listening on'], ['SoundCloud', 'Listening on'],
-  ['Zoom', 'On a call in'], ['Google Meet', 'On a call in'], ['Teams', 'On a call in'], ['Discord', 'On'], ['Instagram', 'Scrolling'], ['TikTok', 'Scrolling'],
-  ['iCloud', 'Syncing with'], ['OneDrive', 'Syncing with'], ['Google Drive', 'Syncing with'], ['Dropbox', 'Syncing with']];
-const PLUMBING = /(^|\.)(akadns|akamaiedge|akamai|akamaized|edgekey|edgesuite|cloudfront|amazonaws|cloudflare|fastly|azureedge|trafficmanager|googleusercontent|1e100|gvt1|gvt2)\.(net|com)$/;
+/* ---------- using now (open connections + live speeds when flow_bytes is ok + lookups in the last 10 min) ---------- */
 function usingNow(d) {
   if (d.offline || apOff('flows')) return '';
   if (!D.has('flows')) return `<div class="card unow"><div class="hhead"><b>Using now</b></div><p class="dim small upad unote">${esc(D.why('flows'))}</p></div>`;
-  const u = d.using || {}, all = u.apps || [], apps = all.filter(a => a[1] > 0).slice(0, 9), looked = all.filter(a => !(a[1] > 0)).slice(0, 6), sites = (u.sites || []).filter(s => !PLUMBING.test(s[0])).slice(0, 4);
+  const fb = D.has('flow_bytes'), u = d.using || {}, all = u.apps || [], looked = all.filter(a => !(a[1] > 0)).slice(0, 6);
+  const rateOf = new Map();
+  if (fb && Array.isArray(u.rates)) for (const r of u.rates) if (Array.isArray(r) && r.length >= 4) rateOf.set(`${r[1]}:${r[0]}`, { dn: r[2], up: r[3], tot: r[2] + r[3] });
   const conn = n => n ? plural(n, 'connection') : '';
   let likely = '';
   const castName = k => k === 'AirPlay' ? 'AirPlay' : 'a cast stream', other = m => esc((D.byMac[m] || {})._c?.label || 'another device');
   if (u.cast) likely = `<span class="atile md soft">${svgI('tv', 16)}</span><span>Receiving ${castName(u.cast.kind)} from ${other(u.cast.from)}, probably. ${mbpsOr(d.down_bps)} Mbps is coming from that device over Wi-Fi.</span>`;
   else if (u.castto) likely = `<span class="atile md soft">${svgI('tv', 16)}</span><span>Sending ${castName(u.castto.kind)} to ${other(u.castto.to)}, probably. ${mbpsOr(d.up_bps)} Mbps is going to it over Wi-Fi.</span>`;
-  else if (d.down_bps >= 1e6) {
-    const h = HEAVY.find(([n]) => apps.some(a => a[0] === n && (a[1] > 0 || (!a[3] && Date.now() / 1000 - a[2] < 300))));
-    if (h) likely = `${appTile(h[0], 14, 'md')}<span>${h[1]} ${esc(h[0])}, probably. The device is pulling ${mbps(d.down_bps)} Mbps.</span>`;
-    else if (u.p2p) likely = `<span class="atile md soft">${svgI('p2p', 16)}</span><span>Probably peer-to-peer traffic (like torrents) at ${mbps(d.down_bps)} Mbps.</span>`;
+  else {
+    const lead = likelyLead(d);
+    if (lead) {
+      if (lead.kind === 'app') likely = `${appTile(lead.name, 14, 'md')}<span>${lead.measured ? `${lead.verb} ${esc(lead.name)} · ${mbps(lead.bps)} Mbps.` : `${lead.verb} ${esc(lead.name)}, probably. The device is pulling ${mbps(d.down_bps)} Mbps.`}</span>`;
+      else if (lead.kind === 'site') likely = `<span class="atile md soft">${svgI('globe', 16)}</span><span>${lead.measured ? `Pulling ${mbps(lead.bps)} Mbps from ${esc(lead.name)}.` : `Pulling ${mbps(d.down_bps)} Mbps from ${esc(lead.name)}, probably.`}</span>`;
+      else if (lead.kind === 'p2p') likely = `<span class="atile md soft">${svgI('p2p', 16)}</span><span>${lead.measured ? `Peer-to-peer traffic (like torrents) at ${mbps(lead.bps)} Mbps.` : `Probably peer-to-peer traffic (like torrents) at ${mbps(d.down_bps)} Mbps.`}</span>`;
+    }
   }
   const chip = (ic, name, sub, on, tip) => `<div class="uchip${on ? ' on' : ''}" title="${esc(tip || name)}">${ic}<div><b>${esc(name)}</b><span>${on ? '<i class="ud" aria-hidden="true"></i>' : ''}${esc(sub)}</span></div></div>`;
+  const subFor = (r, c) => r && r.dn >= 10e3 ? `${mbps(r.dn)} Mbps · ${c} open` : r && r.up >= 10e3 ? `↑ ${mbps(r.up)} Mbps · ${c} open` : `${c} open now`;
+  const tipFor = (name, r, c) => r && r.tot >= 10e3 ? `${name}: ↓ ${mbps(r.dn)} ↑ ${mbps(r.up)} Mbps, ${conn(c)} open` : `${name}: ${conn(c)} open right now`;
+  const byRate = (a, b) => (b.r ? b.r.tot : 0) - (a.r ? a.r.tot : 0) || b.c - a.c;
+  const appItems = all.filter(a => a[1] > 0).map(([n, c]) => ({ k: 'app', n, c, r: rateOf.get('app:' + n) })).sort(byRate).slice(0, 9);
+  const siteItems = (u.sites || []).filter(s => !PM.USING_PLUMBING.test(s[0])).map(([s, c]) => ({ k: 'site', n: s, c, r: rateOf.get('site:' + s) })).sort(byRate).slice(0, 4);
+  const items = rateOf.size
+    ? [...appItems, ...siteItems].sort((a, b) => (b.r ? b.r.tot : 0) - (a.r ? a.r.tot : 0) || (a.k === b.k ? b.c - a.c : a.k === 'app' ? -1 : 1))
+    : [...appItems, ...siteItems];
   const chips = [
-    ...apps.map(([n, c]) => chip(appTile(n, 14, 'md'), n, `${c} open now`, true, `${n}: ${conn(c)} open right now`)),
-    ...sites.map(([s, c]) => chip(`<span class="atile md soft">${svgI('globe', 16)}</span>`, s, `${c} open now`, true, `${s}: ${conn(c)} open right now`)),
+    ...items.map(({ k, n, c, r }) => chip(k === 'app' ? appTile(n, 14, 'md') : `<span class="atile md soft">${svgI('globe', 16)}</span>`, n, subFor(r, c), true, tipFor(n, r, c))),
     u.p2p ? chip(`<span class="atile md soft">${svgI('p2p', 16)}</span>`, 'Peer-to-peer', `${plural(u.p2p[1], 'peer')}, port ${u.p2p[0]}`, true, 'Many connections to plain IP addresses from one port. Usually torrents or game peer traffic.') : '',
     u.ips && !u.p2p ? chip(`<span class="atile md soft">${svgI('link', 16)}</span>`, 'Other connections', `${u.ips} unnamed`, false, 'Connections to IP addresses the router has no DNS name for yet.') : ''
   ].filter(Boolean).join('');
@@ -936,7 +941,7 @@ function usingNow(d) {
       ${likely ? `<div class="ulikely">${likely}</div>` : ''}
       ${chips ? `<div class="ugrid">${chips}</div>` : `<p class="dim small upad">${D.has('dns') ? 'Nothing active right now.' : esc(D.why('dns'))}</p>`}
       ${looked.length ? `<p class="dim small upad ulook">Looked up, no connection: ${looked.map(([n, , ts, bg]) => `<span class="inl" title="${esc(n)}: ${bg ? 'background check-in' : 'looked up'} ${ago(ts)}">${appLogo(n, 13)}${esc(n)}${bg ? ' (background)' : ''}</span>`).join(', ')}</p>` : ''}
-      <p class="dim small upad unote">Open connections only; per-app speed isn't measured.</p>
+      ${fb ? '' : `<p class="dim small upad unote" tabindex="0" data-tip="${esc(D.why('flow_bytes'))}">Open connections only; per-app speed isn't measured.</p>`}
     </div>`;
 }
 function mdLine(md) {

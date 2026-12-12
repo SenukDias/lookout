@@ -101,10 +101,17 @@ local function dev_app_bytes(L, mac)
   return dd and topbytes(dd.ab, 10) or nil
 end
 
-local function using_of(u)
-  return { apps = u.apps, sites = u.sites, ips = u.ips, p2p = u.p2p,
-           cast = u.cast and { from = u.cast.from, kind = u.cast.kind } or nil,
-           castto = u.castto and { to = u.castto.to, kind = u.castto.kind } or nil }
+local function using_of(L, u, key)
+  local o = { apps = u.apps, sites = u.sites, ips = u.ips, p2p = u.p2p,
+              cast = u.cast and { from = u.cast.from, kind = u.cast.kind } or nil,
+              castto = u.castto and { to = u.castto.to, kind = u.castto.kind } or nil }
+  if u.media then o.media = u.media end
+  if u.fresh and #u.fresh > 0 then o.fresh = u.fresh end
+  if key and flow_bytes_ok(L) then
+    local r = US.ct.urates and US.ct.urates[key]
+    if r and #r > 0 then o.rates = r end
+  end
+  return o
 end
 
 -- lan.segments[].id of the network a Wi-Fi interface belongs to (the wifi probe knows it where
@@ -136,7 +143,7 @@ local function wifi_device(L, d, perdom)
     down_bps = d.down, up_bps = d.up, rate_src = "station",
     spark_down_mbps = d.spark, act = d.act, sig_hist = d.sigh,
     dns = { domains = perdom and d.doms or nil, apps = d.apps, blocked_today = d.blk },
-    flows = d.flows, using = using_of(d.using), mdns = mdns(d.md), app_bytes = dev_app_bytes(L, d.mac),
+    flows = d.flows, using = using_of(L, d.using, d.key or d.ip), mdns = mdns(d.md), app_bytes = dev_app_bytes(L, d.mac),
   }
   -- (set after: this router's own stations keep their key order, byte for byte)
   if d.node then
@@ -261,7 +268,7 @@ local function other_devices(L, x, perdom, MD)
       mac = mac, ip4 = ip, ip6 = ip6_of(L, key), host = hn, name = L.names[mac], segment = seg_of(mac), blocked = (L.cfg.topology ~= "ap" and L.blocked[mac]) or false,
       link = { type = "unknown" }, rate_src = nil,
       dns = { domains = perdom and doms or nil, apps = apps, blocked_today = dd and dd.blk or 0 },
-      flows = key and ct.byip[key] or {}, using = { apps = ua, sites = cu.sites or {}, ips = cu.ips or 0, p2p = cu.p2p },
+      flows = key and ct.byip[key] or {}, using = using_of(L, { apps = ua, sites = cu.sites or {}, ips = cu.ips or 0, p2p = cu.p2p, media = cu.media, fresh = cu.fresh }, key),
       mdns = mdns(MD.info(ip)),
     }
     local port = ports[mac]

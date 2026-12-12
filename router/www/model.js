@@ -829,6 +829,7 @@ const devVpn = v => { v = v && typeof v === 'object' && !Array.isArray(v) ? v : 
 
 /* ---------- capabilities ---------- */
 // caps.<feature>.why -> what the UI says. Unknown reasons fall back to a plain sentence.
+const NO_CT_WHY = "The router doesn't expose its connection table, so live connections can't be shown.";
 const WHY = {
   tcpdump_missing: 'Packet capture needs tcpdump, which is not installed on the router.',
   geo_db_missing: 'The map needs location data, which has not been downloaded yet.',
@@ -836,10 +837,17 @@ const WHY = {
   disabled: 'Switched off in settings.',
   hw_fastpath: "The router's hardware fast path hides per-connection byte counts, so data per connection is not measured.",
   hw_offload: 'Hardware offload hides most traffic from the connection counters, so data per connection is not measured.',
+  sw_offload: 'Per-app speeds are still being checked on this router.',
+  not_measured: 'Per-app speeds are still being checked on this router.',
+  partial_coverage: 'Offload hides some traffic from the router, so per-app speed is not measured.',
+  low_coverage: 'Offload hides most traffic from the router, so per-app speed is not measured.',
+  acct_off: 'Per-connection byte counts are turned off on this router, so per-app speed is not measured.',
+  no_flows: 'Live connections are not available on this router, so per-app speed is not measured.',
   logging_off: 'DNS query logging is off on the router, so there are no app or site names.',
   no_radios: 'This router has no Wi-Fi radios.',
   wifi_none: "lookout can't read this router's Wi-Fi radios. Devices are listed from the network instead.",
-  conntrack_missing: "The router doesn't expose its connection table, so live connections can't be shown.",
+  conntrack_missing: NO_CT_WHY,
+  conntrack_unreadable: NO_CT_WHY,
   not_installed: 'Not installed on this router.',
   firewall_unsupported: "lookout can't manage this router's firewall, so devices can't be blocked from here.",
   no_dns: 'No DNS source was found on the router.',
@@ -1131,5 +1139,86 @@ function update(raw, ui) {
     install: { can: !!(obj(d.install).can && newer), why: txt(obj(d.install).why, 20), job: ujob(obj(d.install).job) } };
 }
 
-(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR };
+/* ---------- using now: pick what is driving a device's live traffic ---------- */
+const USING_HEAVY = [
+  ['Speedtest', 'Running a speed test on'], ['Netflix', 'Streaming'], ['YouTube', 'Watching'], ['Prime Video', 'Streaming'], ['JioHotstar', 'Streaming'],
+  ['Disney+', 'Streaming'], ['SonyLIV', 'Streaming'], ['ZEE5', 'Streaming'], ['Apple TV', 'Streaming'], ['Twitch', 'Watching'], ['Crunchyroll', 'Streaming'], ['Vimeo', 'Watching'],
+  ['TorBox', 'Streaming via'], ['Real-Debrid', 'Streaming via'], ['AllDebrid', 'Streaming via'], ['Premiumize', 'Streaming via'],
+  ['Steam', 'Downloading from'], ['Epic Games', 'Downloading from'], ['Xbox', 'Downloading from'], ['PlayStation', 'Gaming on'], ['Battle.net', 'Downloading from'],
+  ['EA', 'Downloading from'], ['Ubisoft', 'Downloading from'], ['GeForce NOW', 'Cloud gaming on'], ['App Store', 'Downloading from'],
+  ['Riot Games', 'Playing'], ['BGMI', 'Playing'], ['Call of Duty', 'Playing'], ['Roblox', 'Playing'], ['Minecraft', 'Playing'], ['Free Fire', 'Playing'], ['Supercell', 'Playing'],
+  ['Spotify', 'Listening on'], ['Apple Music', 'Listening on'], ['JioSaavn', 'Listening on'], ['SoundCloud', 'Listening on'],
+  ['Zoom', 'On a call in'], ['Google Meet', 'On a call in'], ['Teams', 'On a call in'], ['Discord', 'On'], ['Instagram', 'Scrolling'], ['TikTok', 'Scrolling'],
+  ['iCloud', 'Syncing with'], ['OneDrive', 'Syncing with'], ['Google Drive', 'Syncing with'], ['Dropbox', 'Syncing with']
+];
+const HEAVY_VERB = Object.fromEntries(USING_HEAVY);
+const HEAVY_RANK = Object.fromEntries(USING_HEAVY.map(([n], i) => [n, i]));
+const NEEDS_MEDIA = new Set([
+  'Netflix', 'YouTube', 'Prime Video', 'Disney+', 'Apple TV', 'Twitch', 'Vimeo',
+  'Apple Music', 'Steam', 'TorBox'
+]);
+const MEDIA_FLOW = {
+  Netflix: /(^|\.)nflxvideo\.net$/i,
+  YouTube: /^r+\d.*\.googlevideo\.com$/i,
+  'Prime Video': /(^|\.)(aiv-cdn|aiv-delivery|pv-cdn)\.net$/i,
+  'Disney+': /(^|\.)dssott\.com$/i,
+  'Apple TV': /^(?:(?:vod|hls)[-.].*\.tv\.apple\.com|hls\.itunes\.apple\.com)$/i,
+  Twitch: /(^|\.)(ttvnw|live-video)\.net$/i,
+  Vimeo: /(^|\.)vimeocdn\.com$/i,
+  'Apple Music': /(^|\.)(aod|aod-ssl|audio-ssl|mvod)\.itunes\.apple\.com$/i,
+  Steam: /(^|\.)(steamcontent\.com|steampipe\.akamaized\.net)$/i,
+  TorBox: /(^|\.)tb-cdn\.(pw|io)$/i
+};
+const USING_PLUMBING = /(^|\.)(akadns|akamaiedge|akamai|akamaized|edgekey|edgesuite|cloudfront|amazonaws|cloudflare|fastly|azureedge|trafficmanager|googleusercontent|1e100|gvt1|gvt2)\.(net|com)$/i;
+
+function usingLead(d, opts = {}) {
+  const u = d && d.using;
+  if (!u || typeof u !== 'object') return null;
+  const down = num(d.down_bps) ? d.down_bps : 0;
+  if (down < 1e6) return null;
+  const rates = opts.flowBytes && Array.isArray(u.rates) ? u.rates.filter(r => Array.isArray(r) && r.length >= 4 && num(r[2])) : [];
+  if (rates.length) {
+    const byDn = [...rates].sort((a, b) => b[2] - a[2]);
+    const top = byDn[0];
+    if (top[2] < 5e5 || top[2] < down * 0.35) return null;
+    if (top[1] === 'app') return { kind: 'app', name: top[0], verb: HEAVY_VERB[top[0]] || 'Pulling from', bps: top[2], measured: true };
+    if (top[1] === 'site') return USING_PLUMBING.test(top[0]) ? null : { kind: 'site', name: top[0], verb: 'Pulling from', bps: top[2], measured: true };
+    if (top[1] === 'ip' && u.p2p) return { kind: 'p2p', name: '', verb: '', bps: top[2], measured: true };
+    return null;
+  }
+  const now = num(opts.now) ? opts.now : Date.now() / 1000;
+  let hasMediaInfo = false;
+  const mediaSet = new Set();
+  if (Array.isArray(u.media)) {
+    hasMediaInfo = true;
+    for (const m of u.media) if (typeof m === 'string') mediaSet.add(m);
+  } else if (Array.isArray(d.flows) && d.flows.length) {
+    hasMediaInfo = true;
+    for (const f of d.flows) {
+      const app = f && f[4], rx = app && MEDIA_FLOW[app];
+      if (rx && typeof f[0] === 'string' && rx.test(f[0])) mediaSet.add(app);
+    }
+  }
+  const freshApp = new Set();
+  for (const f of arr(u.fresh)) {
+    if (Array.isArray(f) && typeof f[0] === 'string' && f[1] === 'app') freshApp.add(f[0]);
+  }
+  const cands = [];
+  for (const a of arr(u.apps)) {
+    if (!Array.isArray(a) || !HEAVY_VERB[a[0]]) continue;
+    const name = a[0], conns = a[1] || 0, ts = a[2] || 0, bg = !!a[3];
+    if (!(conns > 0 || (!bg && now - ts < 300))) continue;
+    if (hasMediaInfo && NEEDS_MEDIA.has(name) && !mediaSet.has(name)) continue;
+    cands.push({ name, media: mediaSet.has(name) ? 1 : 0, fresh: freshApp.has(name) ? 1 : 0, open: conns > 0 ? 1 : 0, rank: HEAVY_RANK[name] });
+  }
+  cands.sort((a, b) => b.media - a.media || b.fresh - a.fresh || b.open - a.open || a.rank - b.rank);
+  if (cands.length) {
+    const w = cands[0];
+    return { kind: 'app', name: w.name, verb: HEAVY_VERB[w.name], bps: down, measured: false };
+  }
+  if (u.p2p) return { kind: 'p2p', name: '', verb: '', bps: down, measured: false };
+  return null;
+}
+
+(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
 })();

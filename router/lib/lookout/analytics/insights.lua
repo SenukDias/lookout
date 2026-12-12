@@ -13,6 +13,7 @@ local U = require "lookout.util"
 local Q = require "lookout.sync.queue"
 local E = require "lookout.analytics.events"
 local DNS = require "lookout.analytics.dnsstate"
+local A = require "lookout.analytics.apps"
 local LANS = require "lookout.lans"
 local US = require "lookout.analytics.using"
 local SP = require "lookout.probes.system_proc"
@@ -58,6 +59,7 @@ function insx.init(L_)
   -- backups go to "~bulk", in use with no known app to "~other".
   insq.cls = { YouTube = "v", Netflix = "v", ["Prime Video"] = "v", JioHotstar = "v", ["Disney+"] = "v", SonyLIV = "v",
     ZEE5 = "v", ["Apple TV"] = "v", Twitch = "v", Crunchyroll = "v", Vimeo = "v", ["GeForce NOW"] = "v",
+    TorBox = "v", ["Real-Debrid"] = "v", AllDebrid = "v", Premiumize = "v",
     Spotify = "a", ["Apple Music"] = "a", JioSaavn = "a", SoundCloud = "a",
     Zoom = "c", ["Google Meet"] = "c", Teams = "c",
     Steam = "g", PlayStation = "g", Xbox = "g", ["Epic Games"] = "g", ["Riot Games"] = "g", BGMI = "g", ["Free Fire"] = "g",
@@ -134,10 +136,13 @@ function insx.pick(s, u, fg, t0)
     if add > 0 then s.sc[a] = math.min((s.sc[a] or 0) + add, 20); s.ev = true end
     local sc = s.sc[a] or 0
     if insq.cls[a] == "v" then
-      if a == s.cur then vid, vs = a, 99 elseif sc > vs then vid, vs = a, sc end
+      if not A.has_media(a) or not u.media_set or u.media_set[a] then
+        if a == s.cur then vid, vs = a, 99 elseif sc > vs then vid, vs = a, sc end
+      end
     elseif sc > bs then best, bs = a, sc end
   end end
   local cur = s.cur and open[s.cur] and s.cur or nil
+  if cur and insq.cls[cur] == "v" and A.has_media(cur) and u.media_set and not u.media_set[cur] then cur = nil end
   if vid and s.e >= 40e3 and bs < 8 and (vid == cur or s.sc[vid] or not best) then return vid end
   if best and bs >= 2 and (not cur or best == cur or bs >= 1.5 * (s.sc[cur] or 0) + 2) then return best end
   if vid and not cur and (s.sc[vid] or 0) >= 2 then return vid end

@@ -403,7 +403,11 @@ end
 -- the measured byte coverage changes the flows.offload check and caps.flow_bytes (doctor.coverage)
 local function apply_coverage()
   for _, c in ipairs(L.report and L.report.checks or {}) do
-    if c.id == "flows.offload" then DOC.coverage(c, COV.state()); L.caps = CAPS.reduce(L.report) end
+    if c.id == "flows.offload" then
+      DOC.coverage(c, COV.state())
+      L.caps = CAPS.reduce(L.report)
+      if not sys.replay and not ONESHOT then writef(RUN .. "/doctor.json", json.stringify(L.report)) end
+    end
   end
 end
 
@@ -807,18 +811,20 @@ local function step()
       if prev.st then io.write(json.stringify(state)); if Q.SYNC then tail_step(t, devs) end; return true end
     else
       writef(RUN .. "/state.json", json.stringify(state))
-      local evs = state.events
-      if type(evs) == "table" and #evs > 0 then
-        local first, last = evs[1], evs[#evs]
-        local evrev = tostring(#evs) .. "-" .. tostring(type(first) == "table" and first[1] or 0) .. "-"
-          .. tostring(type(last) == "table" and last[1] or 0) .. "-" .. tostring(type(last) == "table" and last[3] or "") .. "-"
-          .. tostring(type(last) == "table" and type(last[4]) == "string" and #last[4] or 0)
-        state.events = nil
-        writef(RUN .. "/state-slim.json", json.stringify(state))
-        writef(RUN .. "/state.ev", evrev)
-        state.events = evs
-      else
-        sys.remove(RUN .. "/state.ev")
+      if not sys.replay then
+        local evs = state.events
+        if type(evs) == "table" and #evs > 0 then
+          local first, last = evs[1], evs[#evs]
+          local evrev = tostring(#evs) .. "-" .. tostring(type(first) == "table" and first[1] or 0) .. "-"
+            .. tostring(type(last) == "table" and last[1] or 0) .. "-" .. tostring(type(last) == "table" and last[3] or "") .. "-"
+            .. tostring(type(last) == "table" and type(last[4]) == "string" and #last[4] or 0)
+          state.events = nil
+          writef(RUN .. "/state-slim.json", json.stringify(state))
+          writef(RUN .. "/state.ev", evrev)
+          state.events = evs
+        else
+          sys.remove(RUN .. "/state.ev")
+        end
       end
     end
   end

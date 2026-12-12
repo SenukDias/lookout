@@ -7,6 +7,14 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ### Changed
 
+- **Using now** (device page and Home tiles): ranks apps and sites by live per-destination speed on
+  routers where connection byte counters are complete (`caps.flow_bytes.ok`), showing live Mbps on
+  each active chip and attributing heavy downloads to whichever app or mirror site actually carries
+  the traffic.
+- Added domain recognition for `netflix.net`, `ggpht.com` (YouTube), `pvp.net` (Riot Games),
+  `claudeusercontent.com`, `t3coderelay.com`, `t.co` (X), `steampipe.akamaized.net` (Steam), TCL TV
+  system domains (`leiniao.com`, `tcllauncher.com`, `cedock.com`), and debrid CDNs (TorBox,
+  Real-Debrid, AllDebrid, Premiumize).
 - Remote access over Cloudflare Tunnel:
   - API responses larger than 1 KB are now gzip-compressed on the router before crossing the tunnel,
     cutting typical `op=state` and `op=ins` uploads by roughly 5×.
@@ -27,6 +35,18 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ### Fixed
 
+- **Using now** and **Insights**: idle background apps keeping control sockets open (such as
+  Netflix or YouTube on a TV) no longer steal streaming attribution from active apps or mirror
+  streams; major streaming and download apps now require an open media-delivery connection when
+  per-app speeds are estimated, and Insights drops stale sticky video sessions once the media
+  connection closes.
+- Per-app daily byte totals (`app_bytes`): retained connection baselines across transient
+  `/proc/net/nf_conntrack` `seq_file` skips so long-lived flows are no longer re-counted on every
+  missed read, and excluded local ULA IPv6 (`fc00::/7`) destinations from internet flows.
+- `caps.flow_bytes`: added plain-language reasons in the UI for every offload/measurement state and
+  refreshed `doctor.json` immediately when a coverage measurement completes.
+- Remote access: fixed `bad argument #2 to 'format' (integer expected, got number)` on OpenWrt
+  Lua 5.1 during daily Cloudflare Tunnel checks.
 - Insights and Map: `op=history_hello` returns 404 immediately when no database sync destination is
   configured instead of spooling a background job, and the browser skips the router check altogether
   when cloud sync is off.

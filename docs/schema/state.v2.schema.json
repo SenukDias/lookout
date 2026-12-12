@@ -1348,6 +1348,64 @@
               "type": "null"
             }
           ]
+        },
+        "rates": {
+          "type": "array",
+          "description": "[[name, kind, down_bps, up_bps]] from the last connection scan, biggest first, at most 12; present only while caps.flow_bytes.ok. kind is app, site, or ip (name empty for unnamed IPs)",
+          "items": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "site",
+                  "ip"
+                ]
+              },
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "number",
+                "minimum": 0
+              }
+            ]
+          }
+        },
+        "media": {
+          "type": "array",
+          "description": "recognized apps with an open connection to their dedicated media/download CDN (e.g. nflxvideo.net, googlevideo.com)",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fresh": {
+          "type": "array",
+          "description": "[[name, kind]] apps or sites that opened new connections in the last 2 minutes and are still open",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "site"
+                ]
+              }
+            ]
+          }
         }
       }
     },

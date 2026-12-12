@@ -180,7 +180,7 @@ local function devices_step(t, dt, st)
       down = math.floor(down), up = math.floor(up), retry = r1(pct), spark = sp,
       act = pd.act, sigh = pd.sig, first = pd.first, blocked = (cfg.topology ~= "ap" and L.blocked[mac]) or false,
       doms = doms, apps = apps, flows = key and ct.byip[key] or {}, blk = dd.blk or 0,
-      using = { apps = ua, sites = cu.sites or {}, ips = cu.ips or 0, p2p = cu.p2p },
+      using = { apps = ua, sites = cu.sites or {}, ips = cu.ips or 0, p2p = cu.p2p, media = cu.media, fresh = cu.fresh },
       md = MD.info(ip),
       ifname = s.ifname, radio = s.radio, standard = s.standard, ltx_bps = s.tx_rate, lrx_bps = s.rx_rate,
       node = s.node, age_s = s.age_s, held = s.held, rsrc = rsrc,

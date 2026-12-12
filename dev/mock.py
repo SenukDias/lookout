@@ -1122,8 +1122,22 @@ def state():
         d['dns'] = {'apps': sorted([[n, v] for n, v in a.items()], key=lambda x: -x[1]), 'blocked_today': rnd.randint(0, 40) if AB['on'] else 0}
         if FEATURES['per_device_domains']: d['dns']['domains'] = [[n, v] for n, v in doms]
         ua = [[n, rnd.randint(1, 6) if i < 2 else 0, int(t - (0 if i < 2 else rnd.randint(30, 500))), 0] for i, (n, _) in enumerate(d['dns']['apps'])]
-        d['using'] = {'apps': ua if flows_ok else [], 'sites': [['warp.dev', 3], ['akadns.net', 1]] if ip == '192.168.1.5' and flows_ok else [], 'ips': rnd.randint(0, 20) if flows_ok else None,
+        usites = [['warp.dev', 3], ['akadns.net', 1]] if ip == '192.168.1.5' and flows_ok else []
+        umedia = sorted({appof(dom) for dom, _ in doms if any(dom.endswith(s) for s in ('googlevideo.com', 'nflxvideo.net', 'steamcontent.com', 'tb-cdn.pw'))} - {None})
+        d['using'] = {'apps': ua if flows_ok else [], 'sites': usites, 'ips': rnd.randint(0, 20) if flows_ok else None,
                       'p2p': [6881, 84] if ip == '192.168.1.11' and flows_ok else None, 'cast': None, 'castto': None}
+        if flows_ok:
+            d['using']['media'] = umedia
+            if c['flow_bytes']['ok'] and d['down_bps'] and ua:
+                open_apps = [x[0] for x in ua if x[1] > 0]
+                if open_apps:
+                    lead_dn = int(d['down_bps'] * 0.85)
+                    rates = [[open_apps[0], 'app', lead_dn, int((d['up_bps'] or 0) * 0.5)]]
+                    if len(open_apps) > 1 and d['down_bps'] * 0.1 >= 8000:
+                        rates.append([open_apps[1], 'app', int(d['down_bps'] * 0.1), int((d['up_bps'] or 0) * 0.2)])
+                    if usites and d['down_bps'] * 0.05 >= 8000:
+                        rates.append([usites[0][0], 'site', int(d['down_bps'] * 0.05), 4000])
+                    d['using']['rates'] = rates
         if not flows_ok: d['flows'] = []
         elif not c['flow_bytes']['ok']: d['flows'] = [f[:3] + [None] + f[4:] for f in d['flows']]
         if ip in MDNS and c['mdns']['ok']: d['mdns'] = MDNS[ip]
