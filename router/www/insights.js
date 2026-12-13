@@ -23,7 +23,7 @@ const hr = h => h === 0 ? '12 am' : h < 12 ? h + ' am' : h === 12 ? '12 pm' : (h
 const hrs = h => h === 0 ? '12a' : h < 12 ? h + 'a' : h === 12 ? '12p' : (h - 12) + 'p';
 const dur = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : m + ' min'; };
 const hm = s => { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 >= 6 ? ' ' + (m % 60) + ' m' : ''}` : m + ' min'; };
-const gb = b => b >= 1e12 ? (b / 1e12).toFixed(2) + ' TB' : b >= 1e9 ? (b / 1e9).toFixed(b >= 1e11 ? 0 : 1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.round(b / 1e3) + ' KB';
+const gb = b => b >= 1e12 ? (b / 1e12).toFixed(2) + ' TB' : b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : Math.round(b / 1e3) + ' KB';
 const dshort = d => `${d.getDate()} ${MO[d.getMonth()]}`;
 const dlong = d => `${WD[(d.getDay() + 6) % 7]}, ${dshort(d)}`;
 const clock = d => { const h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0'); return `${h % 12 || 12}:${m} ${h < 12 ? 'am' : 'pm'}`; };
@@ -226,8 +226,62 @@ function paint(force) {
     ${AP() ? '' : `<div class="card2 a-apps"><div class="th"><h2>Time in apps</h2><span class="note" tabindex="0" data-tip="${estTip}">${per}</span></div><div class="xbody">${taH}</div></div>`}</div>`;
 
   /* data used per day */
-  const rx = D.map(d => d.x ? +d.x.rx || 0 : 0), tx = D.map(d => d.x ? +d.x.tx || 0 : 0), used = D.filter((d, i) => rx[i] + tx[i] > 0).length;
-  const all = sum(rx) + sum(tx);
+  const stObj = (typeof L !== 'undefined') ? (L.D ? L.D() : (L.state ? L.state() : null)) : null;
+  if (typeof L !== 'undefined' && L.ensureDays && stObj && Array.isArray(stObj.days)) L.ensureDays(stObj.days);
+  const liveWan = (stObj && stObj.wan) ? stObj.wan : {};
+  const daycObj = (typeof window !== 'undefined' && window.DAYC) || (typeof L !== 'undefined' && L.DAYC && L.DAYC()) || (typeof DAYC !== 'undefined' ? DAYC : null) || {};
+  const sumDevDay = j => {
+    let dr = 0, dt = 0;
+    if (!j || j._err || !j.dev || Array.isArray(j.dev)) return { dr, dt };
+    Object.values(j.dev).forEach(dv => {
+      if (!dv || typeof dv !== 'object') return;
+      dr += +dv.rx || 0;
+      dt += +dv.tx || 0;
+    });
+    return { dr, dt };
+  };
+  let daycRxAll = 0, daycTxAll = 0;
+  Object.values(daycObj).forEach(j => {
+    const { dr, dt } = sumDevDay(j);
+    daycRxAll += dr;
+    daycTxAll += dt;
+  });
+
+  const dayRates = D.map((d, idx) => {
+    let r = d.x ? (+d.x.rx || 0) : 0, t = d.x ? (+d.x.tx || 0) : 0;
+    let devR = 0, devT = 0;
+    if (d.x) {
+      Object.values(obj(d.x.dev)).forEach(v => {
+        if (!v || typeof v !== 'object') return;
+        devR += +v.rx || 0;
+        devT += +v.tx || 0;
+      });
+    }
+    const dc = sumDevDay(daycObj[d.k]);
+    devR = Math.max(devR, dc.dr);
+    devT = Math.max(devT, dc.dt);
+    if (devR + devT > r + t) { r = Math.max(r, devR); t = Math.max(t, devT); }
+    if (idx === D.length - 1) {
+      r = Math.max(r, +liveWan.today_rx_bytes || 0, dc.dr);
+      t = Math.max(t, +liveWan.today_tx_bytes || 0, dc.dt);
+    }
+    return { r, t };
+  });
+  const rx = dayRates.map(x => x.r), tx = dayRates.map(x => x.t);
+  const used = D.filter((d, i) => rx[i] + tx[i] > 0).length;
+  const histTot = (stObj && stObj.history && stObj.history.totals) ? stObj.history.totals : {};
+  const tH = histTot.h1 || {}, tD = histTot.d1 || {}, tW = histTot.w1 || {}, tM = histTot.m1 || {};
+  let all;
+  if (N >= 30) {
+    const maxRx = Math.max(+tM.rx_bytes || 0, +tW.rx_bytes || 0, +tD.rx_bytes || 0, +tH.rx_bytes || 0, daycRxAll);
+    const maxTx = Math.max(+tM.tx_bytes || 0, +tW.tx_bytes || 0, +tD.tx_bytes || 0, +tH.tx_bytes || 0, daycTxAll);
+    all = Math.max(sum(rx) + sum(tx), maxRx + maxTx);
+  } else {
+    const rangeTot = N <= 7
+      ? Math.max((+tW.rx_bytes || 0) + (+tW.tx_bytes || 0), (+tD.rx_bytes || 0) + (+tD.tx_bytes || 0), (+tH.rx_bytes || 0) + (+tH.tx_bytes || 0))
+      : 0;
+    all = Math.max(sum(rx) + sum(tx), rangeTot);
+  }
   h += `<div class="card2 a-data"><div class="th"><h2>Data used</h2><span class="note" tabindex="0" data-tip="${BR() ? 'Counted where the internet line enters this modem: all of the home’s traffic. The modem' : AP() ? 'Counted on the link to the main router, or on Wi-Fi when that port is not known. The access point' : "Counted at the router's internet port. The router"} keeps daily totals for 35 days; older days come from the cloud copy.">${N > 35 ? (N === 90 ? 'per week' : 'per month') : 'per day'}, ${AP() && !BR() ? 'through this access point' : 'whole home'}</span><div class="r legend"><span class="lg"><i style="background:var(--cat-1)"></i>Download</span><span class="lg"><i style="background:var(--cat-2)"></i>Upload</span></div></div>
     <div class="xsplit"><div class="lead"><div class="xstat"><div class="xbig">${all ? gb(all) : '—'}</div><div class="sub">${all ? `in the last ${rlong(N)}${used > 1 ? `, ${gb(all / used)} a day on average` : ''}` : 'Nothing counted yet.'}</div></div></div>
     <div class="pcols mon${N <= 7 || N > 35 ? ' n7' : ''}" id="insMon"></div></div></div>`;

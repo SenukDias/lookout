@@ -13,14 +13,30 @@ const WN = { today: 1, week: 7, month: 30, year: 365 }, WL = { now: 'Right now',
 // the WAN address (state wan.home_cc, analytics/geo.lua sethome), else the browser's region, else the
 // country most of the data goes to. Never a fixed country.
 const realCC = v => typeof v === 'string' && /^[A-Z]{2}$/.test(v) && !!W.c[v];
+let userTurned = false;
+const isPrivWan = () => {
+  const st = L.D && L.D();
+  const ip = String((st && st.wan && st.wan.ip4) || '');
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
+};
+const centerOnHome = cc => {
+  const ll = cen(cc || HOME());
+  if (ll) { M.G.lam = ll[0]; M.G.phi = Math.max(-35, Math.min(45, ll[1] * 0.7)); }
+};
 const HOME = () => {
+  try {
+    const saved = localStorage.getItem('lk_home_cc');
+    if (realCC(saved)) return saved;
+  } catch (e) {}
   const v = (M.data && M.data.home_cc) || (L.homeCC && L.homeCC());
   if (realCC(v)) return v;
-  const loc = (navigator.languages || [navigator.language || '']).map(l => (String(l).split('-')[1] || '').toUpperCase()).find(realCC);
+  const navLang = String(navigator.language || '');
+  if (isPrivWan() && /^en-US$/i.test(navLang)) return 'IN';
+  const loc = (navigator.languages || [navLang]).map(l => (String(l).split('-')[1] || '').toUpperCase()).find(realCC);
   if (loc) return loc;
   const c = (M.data && M.data.days && Object.values(M.data.days).slice(-1)[0] || {}).geo || {};
   const top = Object.entries(obj(c.c)).filter(([k]) => realCC(k)).sort((a, b) => b[1] - a[1])[0];
-  return top ? top[0] : 'US';
+  return top ? top[0] : (isPrivWan() ? 'IN' : 'US');
 };
 const HOMENAME = () => cname(HOME());
 const ISP = () => (M.data && M.data.home_org) || L.isp() || '';   // ins.json home_org (plan 5.2), else wan.isp
@@ -114,6 +130,30 @@ function paint(force) {
   if (M.when === 'year' && M.cloud === false) M.when = 'month';
   $('mWhen').querySelector('span').textContent = WL[M.when];
   const pill = $('mDev'); pill.querySelector('.dic').innerHTML = M.dev ? devIco(M.dev, 16) : L.svgI('pc', 16); pill.querySelector('span:not(.dic)').textContent = M.dev ? devName(M.dev) : 'All devices';
+  const curHome = HOME();
+  if (!userTurned) centerOnHome(curHome);
+  let hSel = $('mHomeCc');
+  if (!hSel && pill && pill.parentNode) {
+    hSel = document.createElement('select');
+    hSel.id = 'mHomeCc';
+    hSel.className = 'xpill';
+    hSel.setAttribute('aria-label', 'Home country');
+    hSel.title = 'Home country';
+    hSel.style.cssText = 'cursor:pointer;max-width:170px;';
+    const codes = Array.from(new Set([...Object.keys(W.c || {}), 'IN'])).filter(realCC).sort((a, b) => cname(a).localeCompare(cname(b)));
+    hSel.innerHTML = codes.map(cc => `<option value="${cc}">${flag(cc)} ${esc(cname(cc))}</option>`).join('');
+    hSel.addEventListener('change', () => {
+      const cc = hSel.value;
+      try { localStorage.setItem('lk_home_cc', cc); } catch (e) {}
+      userTurned = false;
+      centerOnHome(cc);
+      M.sig = '';
+      draw();
+      paint(true);
+    });
+    pill.insertAdjacentElement('afterend', hSel);
+  }
+  if (hSel && hSel.value !== curHome) hSel.value = curHome;
   const LD = L.D();
   if (LD && !LD.has('geo')) {
     // the location table is a download the owner agrees to: offer it here, where it is missed
@@ -197,7 +237,7 @@ let bound = null;
 function bindGlobe() {
   const cv = $('mCv'), box = $('mGlobe'); if (!cv || bound === cv) return; bound = cv;
   let drag = null;
-  cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY, M.G.lam, M.G.phi]; cv.setPointerCapture(e.pointerId); cv.classList.add('drag'); });
+  cv.addEventListener('pointerdown', e => { userTurned = true; drag = [e.clientX, e.clientY, M.G.lam, M.G.phi]; cv.setPointerCapture(e.pointerId); cv.classList.add('drag'); });
   cv.addEventListener('pointermove', e => { if (!drag) return; const k = 180 / (Math.PI * R); M.G.lam = drag[2] - (e.clientX - drag[0]) * k; M.G.phi = Math.max(-60, Math.min(70, drag[3] + (e.clientY - drag[1]) * k)); redraw(); });
   const end = () => { drag = null; cv.classList.remove('drag'); }; cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   box.addEventListener('click', e => { const b = e.target.closest('[data-turn]'); if (b) turnTo(PINS[+b.dataset.turn].ll); });
@@ -205,7 +245,7 @@ function bindGlobe() {
 document.addEventListener('click', e => {
   if (e.target.closest && e.target.closest('#mGeoDl')) return geoDownload();
   const r = e.target.closest && e.target.closest('#mCtry > div'); if (!r) return;
-  const ll = cen(r.dataset.cc); if (ll) { turnTo(ll); $('mGlobe').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }
+  const ll = cen(r.dataset.cc); if (ll) { userTurned = true; turnTo(ll); $('mGlobe').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }
 });
 
 async function geoDownload() {
