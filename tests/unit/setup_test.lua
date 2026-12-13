@@ -407,10 +407,33 @@ T.test("steps: Continue without it leaves the failed optional step out and lets 
   T.eq(job.steps[1].status, "failed"); T.eq(job.steps[2].status, "pending")
   T.eq(SETUP.job_public(job).done, true)
   T.ok(SETUP.skip(job))
-  T.eq(job.steps[1].status, "skipped"); T.ok(job.steps[1].detail:match("^Left out: "))
+  T.eq(job.steps[1].status, "skipped"); T.eq(job.steps[1].detail, "Left out: Not on the list of packages lookout installs.")
   T.eq(job.steps[2].status, "pending")
   local pub = SETUP.job_public(job)
   T.eq(pub.done, false, "the restart runs next"); T.eq(pub.ok, false)
+end)
+
+T.test("steps: a left-out DNS step names the command to run, not the Retry that is gone", function()
+  -- a dnsmasq that keeps its old pid (survived) or is gone after the restart and the start (stopped)
+  local function dns_job(after)
+    local pids = { 100 }
+    local probe = {}
+    function probe:setup() return { changes = { "uci commit dhcp" }, restart = "/etc/init.d/dnsmasq restart" } end
+    function probe:pids() local c = {}; for i, p in ipairs(pids) do c[i] = p end; return c end
+    local exec, sleep, now, clock = sys.exec, sys.sleep, sys.now, 0
+    sys.exec = function(cmd) if cmd:match("^/etc/init%.d/dnsmasq ") then pids = after end; return 0 end
+    sys.sleep = function(s) clock = clock + s end
+    sys.now = function() return clock end
+    local ok, job = pcall(SETUP.run_job, { steps = { { id = "dns_restart", status = "pending" }, { id = "restart", status = "pending" } } }, { probes = { dns_setup = probe } })
+    sys.exec, sys.sleep, sys.now = exec, sleep, now
+    assert(ok, job)
+    T.eq(job.steps[1].status, "failed"); T.match(job.steps[1].detail, "then retry%.$")
+    T.ok(SETUP.skip(job))
+    T.eq(job.steps[1].status, "skipped"); T.eq(job.steps[2].status, "pending")
+    return job.steps[1].detail
+  end
+  T.eq(dns_job({ 100 }), "Left out: dnsmasq did not restart and still runs with its previous settings, so query logging is not on yet. Run /etc/init.d/dnsmasq restart on the router.")
+  T.eq(dns_job({}), "Left out: dnsmasq stopped and did not start again, so new devices cannot get an address. Run /etc/init.d/dnsmasq start on the router.")
 end)
 
 T.test("install step: only packages on the list", function()

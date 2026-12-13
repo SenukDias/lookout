@@ -867,6 +867,7 @@ T.test("dnsmasq_uci: real 25.12 config with query logging on", function()
     T.same(s, { source = "dnsmasq", running = true, port = 53, log_path = "/tmp/lookout/dns.log", logging = true,
                 covers_all_clients = true, adblock_listed = true })
     T.eq(p:log_path(), "/tmp/lookout/dns.log")
+    T.same(p:pids(), { 3026 })
     local dns = require("lookout.probes.dns_dnsmasq")
     local probe = dns.new({ cfg = { run_dir = "/tmp/lookout" }, probes = { dns_setup = p } })
     T.eq(probe:activity(), 106)
@@ -877,6 +878,52 @@ T.test("dnsmasq_uci: real 25.12 config with query logging on", function()
                            "uci del_list dhcp.@dnsmasq[0].addnhosts='/tmp/lookout/adblock.hosts'", "uci commit dhcp" })
     T.eq(plan.needs_restart, true)
   end)
+end)
+
+-- what pidof dnsmasq lists on OpenWrt 25.12.6 with dnsmasq in a procd jail (captured): the ujail
+-- wrapper (comm "dnsmasq", parent procd), the daemon (parent the wrapper), init script shells
+-- (comm "dnsmasq", busybox), and a child per open TCP DNS connection (parent the daemon)
+T.test("dnsmasq_uci: daemons() keeps only main dnsmasq daemons", function()
+  local Z = "\0"
+  local procs = {
+    [30223] = { "30223 (dnsmasq) S 1 30223 30223 0 -1", "/sbin/ujail" .. Z .. "-t" .. Z .. "5" .. Z .. "-n" .. Z .. "dnsmasq" .. Z },
+    [30252] = { "30252 (dnsmasq) S 30223 30252 30252 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-C" .. Z .. "/var/etc/dnsmasq.conf.cfg01411c" .. Z .. "-k" .. Z },
+    [30301] = { "30301 (dnsmasq) S 30252 30252 30252 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-C" .. Z .. "/var/etc/dnsmasq.conf.cfg01411c" .. Z .. "-k" .. Z },
+    [30400] = { "30400 (dnsmasq) S 29990 29990 29990 0 -1", "/bin/sh" .. Z .. "/etc/rc.common" .. Z .. "/etc/init.d/dnsmasq" .. Z .. "restart" .. Z },
+    [30410] = { "30410 (dnsmasq) S 1 29990 29990 0 -1", "/bin/sh" .. Z .. "/etc/rc.common" .. Z .. "/etc/init.d/dnsmasq" .. Z .. "restart" .. Z },
+    [4100] = { "4100 (dns) masq) S 1 4100 4100 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-k" .. Z },
+    [29990] = { "29990 (ash) S 1 29990 29990 0 -1", "-ash" .. Z },
+    [1] = { "1 (procd) S 0 1 1 0 -1", "/sbin/procd" .. Z },
+    -- a TCP child whose daemon is gone (no /proc entry), or a zombie (empty cmdline)
+    [31001] = { "31001 (dnsmasq) S 30999 30252 30252 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-k" .. Z },
+    [31002] = { "31002 (dnsmasq) S 31003 30252 30252 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-k" .. Z },
+    [31003] = { "31003 (dnsmasq) Z 1 30252 30252 0 -1", "" },
+    [31004] = { "31004 (my-dnsmasq) S 1 31004 31004 0 -1", "/usr/sbin/my-dnsmasq" .. Z },
+    [31005] = { "31005 (dnsmasq) S 1 31005 31005 0 -1", "/usr/sbin/dnsmasq" },
+    [31006] = { "31006 (dnsmasq) S 1 31006 31006 0 -1", "dnsmasq" .. Z .. "-C" .. Z .. "/var/etc/dnsmasq.conf.second" .. Z },
+  }
+  local stats = {}
+  local function readf(p)
+    local pid, f = p:match("^/proc/(%d+)/(%a+)$")
+    if f == "stat" then stats[#stats + 1] = tonumber(pid) end
+    local e = procs[tonumber(pid)]
+    return e and (f == "stat" and e[1] or e[2]) or nil
+  end
+  T.same(DQ.daemons("30252 30223\n", readf), { 30252 }, "jail wrapper and daemon")
+  T.same(DQ.daemons("30301 30252 30223\n", readf), { 30252 }, "daemon and a TCP child")
+  T.same(DQ.daemons("30410 30400\n", readf), {}, "init shell and a leftover shell, no daemon")
+  T.same(DQ.daemons("4100\n", readf), { 4100 }, "no jail: parent procd; comm with a parenthesis")
+  T.same(DQ.daemons("", readf), {}, "nothing running")
+  T.same(DQ.daemons("30252 30999 30223\n", readf), { 30252 }, "a pid gone before /proc is read")
+  T.same({ DQ.daemons("30252 30223\n", readf) }, { { 30252 }, { 30252, 30223 } }, "and every pid pidof listed")
+  T.same(DQ.daemons("31001\n", readf), {}, "parent gone: unknown, not counted")
+  T.same(DQ.daemons("31002 31003\n", readf), {}, "parent a zombie (empty cmdline): unknown, not counted")
+  T.same(DQ.daemons("31004\n", readf), {}, "another binary whose name ends in dnsmasq")
+  T.same(DQ.daemons("31005\n", readf), { 31005 }, "a cmdline without a trailing NUL")
+  T.same(DQ.daemons("30252 31006 30223\n", readf), { 30252, 31006 }, "two daemons")
+  stats = {}
+  DQ.daemons("30223 30400 30252\n", readf)
+  T.same(stats, { 30252 }, "stat is read only for the dnsmasq binary")
 end)
 
 T.test("dnsmasq: activity caches eligibility, but refreshes resolver counters", function()
@@ -912,6 +959,7 @@ T.test("dnsmasq_uci: Jio default config (logging off), port 0, named sections", 
     local p = DQ.new({ cfg = { run_dir = "/tmp/lookout" } })
     local s = p:status()
     T.eq(s.logging, false); T.eq(s.note, "logqueries_off"); T.eq(s.running, true); T.eq(p:log_path(), nil)
+    T.same(p:pids(), { 2201 })
     local plan = p:setup(true)
     T.same(plan.changes, { "uci set dhcp.@dnsmasq[0].logqueries='1'", "uci set dhcp.@dnsmasq[0].logfacility='/tmp/lookout/dns.log'",
                            "uci add_list dhcp.@dnsmasq[0].addnhosts='/tmp/lookout/adblock.hosts'", "uci commit dhcp" },

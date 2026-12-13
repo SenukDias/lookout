@@ -94,7 +94,7 @@ and parsers stay (parsers_test pins them).
 | leases | `hosts_leases` | `leases()` -> `{ {mac, ip, hostname, expires, family, ...} }` (dnsmasq/odhcpd) |
 | ports | `hosts_fdb` | `ports()` -> `{[mac] = port}`, `{bridges, src, dsa, wired_ports, wifi = {[port] = true}}` |
 | flows | `flows_procfs` (fallback), `flows_nlbwmon` (not written) | `scan(fn)`, `limits()`, `offload()`, `host_bytes()` |
-| dns_setup | `dnsmasq_uci` | `status()`, `instances()`, `setup(on)` (returns commands, runs nothing), `log_path()` |
+| dns_setup | `dnsmasq_uci` | `status()`, `instances()`, `setup(on)` (returns commands, runs nothing), `log_path()`, `pids()` |
 | dns | `dns_adguard` (not written), `dns_dnsmasq`, `dns_none` (fallback) | `poll()` -> events, `seed()`, `status()`, `setup()` |
 | adblock | `adblock_adguard` (not written), `adblock_hosts` (fallback) | `status()`, `set(on)`, `update()`, `allow(domain, yes)` |
 | fw | `fw_nft`, `fw_iptables` (fallback) | `sync(macs)`, `block(mac)`, `unblock(mac)`; `fw_nft` also `offload()`, `list()`, `status()` |
@@ -324,6 +324,7 @@ dnsmasq_uci  dnsmasq_p:instances() -> { { section, logqueries, logfacility, logf
              dnsmasq_p:setup(on) -> { changes = { "uci ...", ..., "uci commit dhcp" }, needs_restart = true,
                                       restart = "/etc/init.d/dnsmasq restart" } | nil, "nothing to change"
              dnsmasq_p:log_path() -> path | nil
+             dnsmasq_p:pids() -> { pid, ... }   main dnsmasq daemons only (daemons(pidof_text, readf))
 
 storage      storage_p:candidates() -> { { path, device, fstype, kind, persistent, rw, total, used, free, at_boot,
                                            suggest, rank, note } }   best first
@@ -1919,6 +1920,21 @@ parses `cmd/df_-k_<path>`. `M.own` now defaults to `{}`, so `sys` works before `
   would be needed, so phase 3/4 can ask first. `confdir` for the usual anonymous section is
   `/tmp/dnsmasq.<cfgid>.d`, with the id from `uci -X show dhcp` (`cfg01411c` on stock images).
   It is nil when unknown.
+- `dnsmasq_uci:pids()` keeps, of what `pidof dnsmasq` lists, each process whose argv[0]
+  (`/proc/<pid>/cmdline`) is the dnsmasq binary and whose parent's (the 2nd field after the last
+  `)` of `/proc/<pid>/stat`, read only for those) was read, is not empty and is not. It fails
+  closed: a missing or empty cmdline (gone, a zombie) is unknown and not counted, so a TCP child
+  whose daemon just exited is not taken for a daemon. Its second value is every pid pidof
+  listed; `dns_run` treats all of them as old, so a reparented child cannot count as new. On 25.12 with dnsmasq in a procd jail, pidof also lists the
+  ujail wrapper (named after the jail; its pid is the one `ubus call service list` reports), init
+  script shells while `/etc/init.d/dnsmasq` runs and for under 60 ms after, and a dnsmasq child
+  per open TCP DNS connection; the jail's pidfile holds `1`. Measured there: `restart` blocks
+  about 3.5 s and the new daemon appears 0.05-0.1 s after it returns; `start` on a stopped daemon
+  blocks about 2.65 s. `status().running` still means "pidof finds anything". Known limits: a
+  second, unrelated dnsmasq on the box (in a container, say) counts as a daemon, so if the
+  router's own daemon dies in the restart, setup reports "previous settings" and issues no start
+  (Retry then restarts); and with several dnsmasq instances, a new daemon from one of them is
+  enough for ok.
 - `fw_nft` uses its own `table inet lookout`, with set `blocked` (`ether_addr`) and a
   `forward` chain at `priority filter - 10` that drops `ether saddr @blocked`. fw4 never flushes
   other tables. `sync()` writes `<run_dir>/fw-block.nft` and loads it atomically
@@ -2244,6 +2260,15 @@ card with the guided set-up; keep the parsers.
 4. `GET apply?job=` once done and ok sets the dashboard cookie and ends every setup session. Once setup
    is complete a session opens nothing else: only that answer, for the job that finished setup and
    `setupcode.HANDOFF_S` (15 min) after it. `lookout setup --reset` ends the sessions too.
+5. The wizard keeps its run in the tab's sessionStorage (`lookout_setup`: draft without the
+   password, step, seen, dnsWhen, applied, job, code) so a reload resumes it, a reload while
+   applying follows the job again, and signing in again with the same code after the session ended
+   keeps the draft. `claim()` writes `lookout_setup_code`, a 32-bit FNV-1a tag of the code it signed
+   in with (too short to recover the code); `start()` drops the saved run when its `code` differs
+   from that tag (`--reset` printed a new code, so the run, its job and its First data belong to
+   the old setup), or when it was applied while status says `new` (another tab signed in after the
+   reset). Old `job-*.json` files stay on the router; the wizard just never follows them. The exit
+   link (`[data-exit]`) and a Settings or Fix link into a completed setup clear the saved run too.
 
 The password travels to the collector inside the spool file (RAM, the web user's 0750 directory,
 deleted by the collector when read); the collector keeps the draft in the job store's private
@@ -2255,7 +2280,7 @@ via `writef_private`, chgrp 640 on packages; without a new password the current 
 with a changed data folder; setup code deleted), `install:<pkg>` (`apk update; apk add <pkg>` / `opkg update; opkg
 install <pkg>`, checked by the file the package provides; stopped after `INSTALL_S`, 600 s),
 `download_geo` (`cli.lua geo update`, stopped after `DOWNLOAD_S`, 300 s), `download_adblock` (carries the allowlist over; a source dir that still exists under a missing removable mount is treated as unreachable, so it cannot clear the destination's), `disable_adblock` (removes `adblock.on` and runs `adblock.sh off` when turning ad blocking off on a re-run), `dns_restart` (the `uci` commands of
-`dnsmasq_uci:setup(true)`, pattern-checked, then the restart; or scheduled for 04:00), `restart`. When re-running setup after completion, `proposal()` reads the live `<data_dir>/adblock.on` switch and falls back to `cfg.data_dir` when `main.data_dir` is unset so existing history is never moved unexpectedly, and `setup.html` offers direct links back to the dashboard (`#backDash` and step 1's `Back to dashboard`) without re-running setup. `setup_api.lua` never masks a finished job whose `error` is already set (such as `"stopped"` after a restart).
+`dnsmasq_uci:setup(true)`, pattern-checked, then the restart; or scheduled for 04:00, run by `setupd.due` inside the collector loop (a failed restart followed by a failed start holds the loop for two init script runs and two checks of up to 3 s, about 12 s on the router measured above). `setup.dns_logging_on(probes, step)` reads `dnsmasq_uci:pids()` before the restart; the restart counts only when a daemon pid that was not there before appears within about 2 s and is still there 0.5 s later (when the time runs out during a settle wait, at most one more look; about 3 s at most). If an old daemon is still alive, it fails without a start (previous settings). If dnsmasq ran before and is gone, it runs `/etc/init.d/dnsmasq start` once and checks the same way. A daemon that was stopped before the step gets no start. Each call runs at most one restart and one start, and never changes boot policy. A failure leaves `step.dns_retry` in the job file (`{ restart = old pids }` or `{ start = true }`; `job_public` does not serve it); Retry then hits "nothing to change" and restarts again while a remembered pid is alive, or starts dnsmasq while none runs; ok clears it. Without that memory (first run; the 04:00 path, which has no step; the CLI, where `ctx.cli` withholds the step because a second run is a new job), "nothing to change" is ok while a daemon runs and fails without starting it while none does, and the failure texts end with the command to run (the wizard's say "Retry to run it again. If that fails too, run … on the router, then retry."). The "restarted in X s" times are left out when the wall clock jumped (negative or over 600 s). "Continue without it" (`M.skip`) drops `dns_retry`. A wizard failure whose text carries Retry advice also leaves `step.dns_plain`, the same text as the CLI words it (ending with the command to run); it is cleared whenever the step runs again, and `job_public` does not serve it. `M.skip` shows it after "Left out: " and drops it, because no Retry button is left then; other steps keep their own text. Any other `setup()` reason fails. A probe without `pids()` falls back to the restart's exit code), `restart`. When re-running setup after completion, `proposal()` reads the live `<data_dir>/adblock.on` switch and falls back to `cfg.data_dir` when `main.data_dir` is unset so existing history is never moved unexpectedly, and `setup.html` offers direct links back to the dashboard (`#backDash` and step 1's `Back to dashboard`) without re-running setup. `setup_api.lua` never masks a finished job whose `error` is already set (such as `"stopped"` after a restart).
 
 The wizard's switches are only `dns`, `per_device_domains` and `adblock` (`setup.FEATURES`, the
 only keys of `caps`). Insights, device blocking, device discovery and crash records are always on

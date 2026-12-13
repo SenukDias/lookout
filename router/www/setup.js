@@ -97,12 +97,18 @@ const IDX = Object.fromEntries(STEPS.map((s, i) => [s.id, i]));
 
 /* wizard state */
 const W = { status: null, report: null, ifaces: null, nd: null, storage: null, est: null, plan: null, err: {}, draft: null,
-  step: 'router', seen: 0, applied: false, job: null, run: null, first: null, dnsWhen: 'now', pw: '', pwShow: false, pwGen: false,
+  step: 'router', seen: 0, applied: false, job: null, code: null, run: null, first: null, dnsWhen: 'now', pw: '', pwShow: false, pwGen: false,
   ui: { open: {}, add: null, all: false, rename: null, addErr: '', labels: {} } };
 const SKEY = 'lookout_setup';
 const save = () => { try { const d = W.draft && JSON.parse(JSON.stringify(W.draft)); if (d && d.server) delete d.server.password;
-  sessionStorage.setItem(SKEY, JSON.stringify({ v: 1, draft: d, step: W.step, seen: W.seen, dnsWhen: W.dnsWhen, applied: W.applied, job: W.job })); } catch (e) {} };
+  sessionStorage.setItem(SKEY, JSON.stringify({ v: 1, draft: d, step: W.step, seen: W.seen, dnsWhen: W.dnsWhen, applied: W.applied, job: W.job, code: W.code })); } catch (e) {} };
 const restore = () => { try { const s = JSON.parse(sessionStorage.getItem(SKEY) || 'null'); if (s && s.v === 1) return s; } catch (e) {} return null; };
+/* which setup code this tab last signed in with, as a 32-bit FNV-1a tag (too short to recover the code). A saved
+   run started under another code (`lookout setup --reset` prints a new one) is not this setup's, so start() drops it.
+   Its own key, written only by claim(), so a save() racing the reload after a claim cannot carry the old run over. */
+const CKEY = 'lookout_setup_code';
+const codeTag = t => { let h = 0x811c9dc5; for (const c of t) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193); return (h >>> 0).toString(36); };
+const claimedTag = () => { try { return sessionStorage.getItem(CKEY); } catch (e) { return null; } };
 
 /* ---------- API: api/setup/<name> through call.js ---------- */
 const call = (name, body, query) => window.LOOKOUT_CALL.call('setup', name, body, query);
@@ -155,6 +161,7 @@ async function claim(raw, auto) {
   const b = $('claimB'); b.disabled = true; b.textContent = 'Checking…';
   try {
     await call('claim', { token: t });
+    try { sessionStorage.setItem(CKEY, codeTag(t)); } catch (e) {}
     clearHashKey('setup'); claimErr(''); $('claim').hidden = true;
     if (W.started) return location.reload();   // signed in again mid-wizard: start over from the saved draft
     return start();
@@ -192,8 +199,15 @@ $('downR').addEventListener('click', boot);
 
 async function start() {
   $('wz').hidden = false; W.started = true;
-  const want = hashP().get('step');
+  let want = hashP().get('step');
   let s = restore();
+  W.code = claimedTag();
+  // saved under an older setup code, or a finished run while the router is back in setup mode (reset, then this
+  // tab reloaded after another tab signed in): start this setup clean, at its first step
+  if (s && ((s.code || null) !== W.code || (s.applied && W.status.state === 'new'))) {
+    s = null; want = null;
+    try { sessionStorage.removeItem(SKEY); } catch (e) {}
+  }
   if (W.status.state === 'complete' && IDX[want] != null && want !== 'firstdata' && (!history.state?.lookoutSetup || s?.applied)) {
     s = null;
     try { sessionStorage.removeItem(SKEY); } catch (e) {}
@@ -295,7 +309,7 @@ function ledger() {
   L.push({ s: 'router', t: 'Save settings', c: '' });
   if (c) L.push({ s: 'storage', t: `Keep ${historyLabel(d.storage)} of history on ${where(c)}`, c: e && e.space_mb != null ? `about ${Math.max(1, Math.round(e.space_mb))} MB${c.persistent && c.kind !== 'usb' ? `, ${e.flash_mb_day} MB a day` : ''}` : '' });
   const of = offers(); inst().forEach(pk => { const o = of[pk]; if (o) L.push({ s: 'router', t: `Install ${pk}`, c: `${kb(o.installed_kb)} on flash` }); });
-  if (d.features.dns && avail('dns') && d.dns && d.dns.source === 'dnsmasq' && !d.dns.logging) L.push({ s: 'features', t: 'Turn on DNS query logging', c: 'restarts DNS for about 1 s, you choose when' });
+  if (d.features.dns && avail('dns') && d.dns && d.dns.source === 'dnsmasq' && !d.dns.logging) L.push({ s: 'features', t: 'Turn on DNS query logging', c: 'restarts DNS for a few seconds, you choose when' });
   if (dls().includes('geo') && geoOffer()) L.push({ s: 'features', t: 'Download map data', c: `${geoOffer().mb} MB` });
   if (d.features.adblock && avail('adblock')) L.push({ s: 'features', t: 'Download the block list', c: '1.5 MB, then daily' });
   L.push({ s: 'privacy', t: d.server.auth === 'luci' ? 'Sign in with the router login' : rerun() && !W.pw ? 'Keep the dashboard password' : 'Set the dashboard password', c: `open from ${d.server.listen.length ? d.server.listen.join(', ') : 'no network yet'}` });
@@ -688,7 +702,7 @@ function vReview() {
     <section class="card2"><div class="th"><h2>lookout will now</h2></div><ul class="bl">${now.map(a => `<li><span class="bdot" aria-hidden="true"></span><span>${esc(a.text)}${/^none$/i.test(a.impact) ? '' : `<small>${esc(a.impact.replace(/^./, x => x.toUpperCase()))}.</small>`}</span></li>`).join('')}</ul>
     <p class="note">Network, firewall and Wi-Fi services are never restarted.</p>
     <details class="cfg"><summary>Show the settings file</summary><pre>${esc(P.config_preview)}</pre></details></section>
-    ${dns ? `<section class="card2"><div class="th"><h2>Needs your OK</h2></div><div class="ask"><p style="margin:0"><b>Turn on DNS query logging.</b> DNS stops for about 1 second while it restarts, so a page that is loading at that moment may fail once. Without it, DNS activity and “using now” stay empty.</p>
+    ${dns ? `<section class="card2"><div class="th"><h2>Needs your OK</h2></div><div class="ask"><p style="margin:0"><b>Turn on DNS query logging.</b> DNS stops for a few seconds while it restarts, so a page that is loading at that moment may fail once. Without it, DNS activity and “using now” stay empty.</p>
       <div class="opts" role="radiogroup" aria-label="When to turn on query logging">${[['now', 'Now'], ['04:00', 'Tonight at 4 AM'], ['never', 'Not now']].map(([v, t]) => `<label class="opt${W.dnsWhen === v ? ' on' : ''}"><input type="radio" class="rb" name="dnsw" value="${v}" ${W.dnsWhen === v ? 'checked' : ''}><span class="ot"><b>${t}</b></span></label>`).join('')}</div>
       ${W.dnsWhen === 'never' ? '<p class="note">The DNS card will say “Query logging is off” and offer the same choice later.</p>' : ''}</div></section>` : ''}`;
   }
