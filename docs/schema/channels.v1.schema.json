@@ -151,6 +151,13 @@
           "$ref": "#/$defs/width",
           "description": "what the radio is set to; wider than width_mhz after radar (5 GHz) or neighbour coexistence (2.4 GHz)"
         },
+        "widths_mhz": {
+          "type": "array",
+          "description": "channel widths supported by this radio's hardware (from iw phy info; omitted when unknown)",
+          "items": {
+            "$ref": "#/$defs/width"
+          }
+        },
         "channel_set": {
           "anyOf": [
             {

@@ -9,7 +9,7 @@ Lookout organizes network telemetry into focused views. Use the **redact** butto
 
 ### Dashboard
 
-View router status, throughput history (`1H`, `1D`, `1W`, `1M`), top devices and apps, and Wi-Fi health. The router card shows live ping to Cloudflare, Google, and your ISP, with your active DNS provider placed first on the left. The page also tracks router health (CPU, memory, storage, kernel crashes) alongside DNS and ad-blocker stats.
+View router status, throughput history (`1H`, `1D`, `1W`, `1M`), top devices and apps, and Wi-Fi health. The Wi-Fi traffic series includes both the router's own radios and paired access points. The router card shows live ping to Cloudflare, Google, and your ISP (using the PPPoE peer or the WAN default gateway on static/DHCP IPv4), with your active DNS provider placed first on the left. The page also tracks router health (CPU, memory, storage free space on the active history drive, kernel crashes) alongside DNS and ad-blocker stats.
 
 **Fast link** counts devices linked at 24 Mbps or more on 2.4 GHz, or 100 Mbps or more on 5 and 6 GHz. These are Wi-Fi link rates, not internet speed tests. Devices with no reported band or speed are left out of this check. If none report both, the check shows a dash and does not affect Wi-Fi health.
 
@@ -55,7 +55,7 @@ Choose **Add room**, enter a name, then press Enter or tap outside the field to 
 
 ### Wi-Fi radios
 
-Inspect both bands with channel, width, transmit power, client count, average signal, and live traffic. Includes a channel map, signal distribution, per-device retries, and room coverage summaries.
+Inspect both bands with channel, hardware-supported channel widths, transmit power, client count, average signal, and live traffic. Includes a channel map, signal distribution, per-device retries, and room coverage summaries. Channel recommendations only suggest widths that the radio's hardware actually supports.
 
 ![Wi-Fi radios overview](/screens/radios.png)
 
@@ -99,8 +99,8 @@ Run `lookout doctor` over SSH to check which capabilities your router supports a
 | Feature | Requirement | Behavior if missing |
 | --- | --- | --- |
 | Wi-Fi devices and signal | Station data from `hostapd`, the `iwinfo` fallback, or `iw` | Wired view only |
-| Wired devices per port | Bridge with port info (DSA switches) | Listed without switch port |
-| Per-app and per-device bytes | Conntrack byte counters | Estimated from connection counts (`nlbwmon` helps with hardware offload) |
+| Wired devices per port | Bridge with port info (DSA) or supported `swconfig` switch (`ar8xxx` / QCA8337 with `ar8xxx_mib_poll_interval` enabled, or manual `device_ports` in `config network 'network'`) | Listed without switch port |
+| Per-app and per-device bytes | Conntrack byte counters, or per-port DSA/`swconfig` counters for wired devices (`wan_port` in `config network 'network'` for shared-CPU WAN ports) | Estimated from connection counts (`nlbwmon` helps with hardware offload) |
 | Apps, sites, "Using now" | `dnsmasq` query logging (enabled during setup) | Devices and traffic only |
 | Ad blocker | `dnsmasq` or a running AdGuard Home (read-only) | Disabled |
 | Block a device | `nftables` (`fw4`) or `iptables` | Button hidden |

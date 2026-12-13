@@ -424,6 +424,8 @@ local function sections_to_flat(secs)
     elseif s.type == "network" then
       if o.isp_name and o.isp_name ~= "" then f.isp_name = o.isp_name end
       if o.home_cc and o.home_cc ~= "" then f.home_cc = o.home_cc end
+      if o.wan_port and o.wan_port ~= "" then f.wan_port = o.wan_port end
+      if o.device_ports and o.device_ports ~= "" then f.device_ports = o.device_ports end
     elseif s.type == "interface" and o.name and o.name ~= "" then
       local dev = o.name
       if o.kind ~= "device" then f["logical_" .. (o.role or "")] = o.name end

@@ -165,6 +165,8 @@ local PR
 local function run_doctor()
   local ok, rep, probes = pcall(RUNTIME.doctor, RUNTIME, { coverage = COV.state() })
   if not ok then io.stderr:write("lookout: doctor: " .. tostring(rep) .. "\n"); return end
+  if rep.topology == "router" then L._doc_topo = "router"
+  elseif not AP and L._doc_topo == "router" and rep.topology == "ap" then rep.topology = "router" end
   L.report, L.caps = rep, CAPS.reduce(rep)
   ST.state.tier = rep.tier
   if not PR then PR = probes; L.probes = probes end
@@ -283,6 +285,21 @@ function L.fwd_step(t)
   for ip, mac in pairs(L.ip2mac or {}) do ip2mac[ip] = mac end
   L.fwd = PF.bymac(list, ip2mac)
 end
+function L.wifi_live(st)
+  if sys.replay or ONESHOT then return end
+  local want = sys.stat(RUN .. "/wifi.want")
+  if not want or sys.time() - want.mtime >= 15 then return end
+  local out = {}
+  for mac, s in pairs(st or {}) do
+    if not s.node and s.signal then
+      out[mac] = { sig = s.signal, avg = s.signal_avg, band = s.band or "2.4", ssid = s.ssid,
+                   link = s.tx_rate and s.tx_rate / 1e6, rx = s.rx_rate and s.rx_rate / 1e6,
+                   txp = s.tx_packets, txr = s.tx_retries, idle = s.inactive_ms }
+    end
+  end
+  writef(RUN .. "/wifi-live.json", json.stringify({ t = math.floor(sys.time()), sta = out }))
+end
+L.sw = require("lookout.switch").new(cfg)
 Days.init(L)
 DNS.init(L)
 US.init(L)
@@ -292,12 +309,20 @@ L.prev = { t = now() }
 L.rad, L.ip2name, L.v6map, L.mac2ip, L.ip2mac = {}, {}, {}, {}, {}
 L.lat = {}
 -- the first hop that is pinged: the ISP's end of the line, or an access point's main router
+local function valid_hop(ip)
+  return type(ip) == "string" and ip:match("^%d+%.%d+%.%d+%.%d+$") and ip ~= "0.0.0.0" and not ip:match("^127%.") and ip ~= cfg.lan_ip and ip or nil
+end
 local function first_hop()
   local tp = NP:topology() or {}
   -- a bridge reaches the internet only when it has a default route (through the router behind it)
   if BRIDGE then L.routed = CONFIG.parse_proc_route(sys.readf("/proc/net/route")) ~= nil end
   if AP then return (tp.uplink and tp.uplink.gateway) or cfg.gateway end
-  return (tp.wan or {}).peer
+  local w = tp.wan or {}
+  local hop = valid_hop(w.peer) or valid_hop(w.gateway)
+  if hop then return hop end
+  local r = CONFIG.parse_proc_route(sys.readf("/proc/net/route"))
+  if r and r.ifname ~= cfg.lan then return valid_hop(r.gateway) end
+  return nil
 end
 L.isp_peer = first_hop()
 L.uplink = AP and { gateway = L.isp_peer, port = cfg.uplink_port } or nil
@@ -564,7 +589,7 @@ local function step()
   -- after a reboot or Wi-Fi restart one radio can come up later than the collector; re-check every 3 cycles until both are there
   if tickn % 30 == 1 or #L.rad == 0 or (#L.rad < 2 and tickn % 3 == 0) then
     L.rad = WIFI:radios() or {}
-    if not L.isp_peer or AP then L.isp_peer = first_hop() or L.isp_peer end
+    L.isp_peer = first_hop() or L.isp_peer
     if tickn % 30 == 1 then local w = NP:topology().wan; pcall(G.sethome, w); pcall(L.find_isp, w); L.wan_phys = type(w) == "table" and w.phys_ifname or nil end
   end
   local mac2ip, ip2mac, mac2dev = {}, {}, {}
@@ -618,6 +643,7 @@ local function step()
   -- Wi-Fi ones. Every 5 cycles; nil on routers without one (hosts_neigh: no FDB)
   if tickn % 5 == 1 then
     L.ports, L.portmeta = HN:ports(); nlbw_rates(t)
+    if not AP and L.sw then pcall(L.sw.scan_arl, L.sw) end
     -- when each MAC was last in the table (an access point lists a host with a neighbour
     -- entry only while the bridge still sees it: the entry outlives a device that left)
     L.portseen = L.portseen or {}
@@ -636,6 +662,7 @@ local function step()
 
   local nd = NP:counters() or {}
   local st = WIFI:stations() or {}
+  if L.wifi_live then pcall(L.wifi_live, st) end
   -- access point: the devices seen here (on its Wi-Fi, in the bridge's table) with no address
   -- yet are asked for (analytics/sweep); a router knows them from its own leases
   if AP then
@@ -669,7 +696,10 @@ local function step()
   -- hardware flow offloading: the WAN port's own counters (the kernel's miss offloaded traffic;
   -- they include the Ethernet and PPPoE headers, a percent or two). A change of source skips one
   -- sample (prev.wan.src)
-  if not AP and L.wan_phys and NP.hw_bytes then
+  if not AP and cfg.wan_port and L.sw then
+    local ok, sw_wan = pcall(L.sw.sample_wan, L.sw)
+    if ok and sw_wan then wan = sw_wan end
+  elseif not AP and L.wan_phys and NP.hw_bytes then
     local ok, hw = pcall(NP.hw_bytes, NP, L.wan_phys)
     if ok and hw then wan = { rx = hw.rx, tx = hw.tx, src = "hw:" .. L.wan_phys } end
   end
@@ -708,7 +738,14 @@ local function step()
   -- (an access point that just found its uplink port starts counting there: no difference
   -- between two different counters)
   if prev.wan and dt > 0 and prev.wan.src == wan.src then
-    drx = math.max(0, wan.rx - prev.wan.rx); dtx = math.max(0, wan.tx - prev.wan.tx); dwl = math.max(0, wl - (prev.wl or wl))
+    if wan.wrap32 then
+      local SWM = require("lookout.switch")
+      local is64 = L.sw and L.sw.is64 or false
+      drx = SWM.delta(wan.rx, prev.wan.rx, dt, is64); dtx = SWM.delta(wan.tx, prev.wan.tx, dt, is64)
+    else
+      drx = math.max(0, wan.rx - prev.wan.rx); dtx = math.max(0, wan.tx - prev.wan.tx)
+    end
+    dwl = math.max(0, wl - (prev.wl or wl))
     P.today.rx = P.today.rx + drx; P.today.tx = P.today.tx + dtx
     if not AP then COV.wan(drx + dtx) end
   end
@@ -790,8 +827,19 @@ local function step()
   live.wanup = up_bps
   -- the stations of the connected access points join this router's own, one owner each (apfeed.lua)
   do local ok, m = pcall(APF.merge, nil, st, { mac2ip = mac2ip, v6only = L.v6only, now = t }); if ok then st = m else io.stderr:write("lookout: access point lists: " .. tostring(m) .. "\n") end end
+  if APF.take_wifi_bytes then H.add_wifi(APF.take_wifi_bytes()) end
   pcall(APF.lease_fill, st, mac2ip, ip2mac, L.lease4)   -- a quiet device on an access point: its address from its lease
-  local devs, offline, apps, retryhist = DV.step(t, dt, st)
+  local ports_eff = L.ports
+  if not AP and L.sw then
+    local ap_macs = {}
+    for _, x in ipairs(NODES.ubus_list(lk_) or {}) do
+      local m = x.addr and ip2mac[x.addr]
+      if m then ap_macs[m] = true end
+    end
+    local ok, sp = pcall(L.sw.step_lan, L.sw, dt, L.ports, st, prates, ap_macs)
+    if ok and sp then ports_eff = sp end
+  end
+  local devs, offline, apps, retryhist = DV.step(t, dt, st, ports_eff, prates, COV.good())
   L.here = st   -- the devices connected now (devices[]; the VPN Health count)
   local cpu_pct, up_s = RT.step(st, ctot, cidle, mt, ma, smp.uptime)
   if L.perf_tick then local ok, err = pcall(L.perf_tick, t); if not ok then io.stderr:write("lookout: performance: " .. tostring(err) .. "\n") end end
@@ -805,7 +853,7 @@ local function step()
                                down_bps = down_bps, up_bps = up_bps, devs = devs, offline = offline, apps = apps,
                                retryhist = retryhist, sync_state = sync_state, stations = st,
                                topo = NP:topology(), dns_status = L.probes.dns:status(), uplink = L.uplink,
-                               ports = L.ports, portmeta = L.portmeta, portseen = L.portseen, port_rates = prates,
+                               ports = ports_eff, portmeta = L.portmeta, portseen = L.portseen, port_rates = prates,
                                feeding = L.feed.doc(), lookouts = lk, nodes = (function() local ok, n = pcall(NODES.list, t, lk); return ok and n or nil end)(), lookouts_more = PE.more(t), lookouts_unlisted = PE.unlisted(t), lookouts_missing = PE.missing() })
     if ONESHOT then
       if prev.st then io.write(json.stringify(state)); if Q.SYNC then tail_step(t, devs) end; return true end
@@ -991,6 +1039,10 @@ while true do
     if SETUPD.restart_wanted then restart_self() end   -- "Run setup again" finished: start over with the new settings
     break
   end
-  if viewing() then sleep(TICK)
+  if viewing() then
+    local ww = not sys.replay and sys.stat(RUN .. "/wifi.want")
+    if ww and sys.time() - ww.mtime < 15 and TICK >= 2 then
+      sleep(1); pcall(function() L.wifi_live(WIFI:stations() or {}) end); sleep(TICK - 1)
+    else sleep(TICK) end
   else for _ = 1, IDLE do sleep(1); pcall(PE.pump, now()); if viewing() or sys.stat(RUN .. "/stop") then break end end end  -- wake within 1 s when someone opens it or a stop is asked (stop waits 8 s, a cycle is 10); another lookout's question is answered within that second too
 end

@@ -11,6 +11,16 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ## Unreleased
 
+### Fixed
+
+- **USB history free-space check** (#57): check storage space on the active history drive (`data_dir` / USB mount) instead of router flash, eliminating false "low space" warnings when history is stored on USB.
+- **ISP ping on Static/DHCP IPv4 WAN** (#57): fall back to the WAN default-route gateway when no PPPoE peer address exists.
+- **Wi-Fi coverage on the router's own Wi-Fi** (#57): serve 1-second local station readings from the root collector (`wifi-live.json`) so the unprivileged `lookout` web user no longer shows a blank gauge; normalize `::ffff:` IPv4-mapped IPv6 addresses, skip incomplete ARP entries, and resolve IPv6 clients.
+- **Wi-Fi hardware channel widths** (#57): detect actual HT/VHT/HE/EHT supported widths from `iw phy <phy> info` so unsupported widths (such as 160 MHz on 802.11ac Wave 1 / QCA9880 radios) are hidden from radio cards, excluded from channel suggestions, and rejected by `chan_set`.
+- **Dashboard Wi-Fi traffic with Access Points** (#57): include validated client Wi-Fi download bytes from wired-backhaul paired access points in the main dashboard's Wi-Fi traffic history and totals.
+- **Wired device speed & daily usage on `swconfig` routers with flow offloading** (#57): attribute single-MAC `swconfig` LAN switch ports via `arl_table` + MIB counters, support optional `wan_port` and `device_ports` in `config network 'network'`, and accumulate daily/minute/sparkline bytes for wired devices.
+- **Stale dashboard HTML after upgrade & transient topology guard** (#57): stamp build version into packaged HTML and emit `version` in `state.json` for a single cache-busting reload when an intermediate cache serves stale HTML; preserve configured router topology across transient missing WAN probes.
+
 ### Changed
 
 - **Using now** (device page and Home tiles): ranks apps and sites by live per-destination speed on

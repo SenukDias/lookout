@@ -292,7 +292,7 @@ function M.run(ctx)
 
   -- hardware tier and topology
   local tier = not router.ram_bytes and "standard" or (mb >= 256 and (router.cpus or 2) >= 2) and "full" or mb >= 128 and "standard" or "light"
-  local topology = ap and "ap" or (wan_ok or cfg.topology == "router") and "router" or (#segs > 0 and "ap") or "unknown"
+  local topology = ap and "ap" or (cfg.topology == "router" or wan_ok) and "router" or (#segs > 0 and "ap") or "unknown"
   if ap then
     for _, c in ipairs(checks) do
       if M.AP_OFF[c.id] and c.why ~= "ap_mode" and not (bridge and c.id:match("^wan%.")) then

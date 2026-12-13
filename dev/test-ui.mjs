@@ -1305,6 +1305,13 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   }
   ok("flows WHY covers conntrack_unreadable",
     M.load({ schema: 2, caps: { flows: { ok: false, why: "conntrack_unreadable" } } }).why("flows") !== "Not available on this router.");
+
+  // 10. version and hardware-supported radio widths_mhz pass through model.js
+  check("model: exposes state.version for stale-HTML detection",
+    M.load({ schema: 2, ts: 1, version: "1.0.5" }).version, "1.0.5");
+  check("model: preserves hardware-supported radio widths_mhz",
+    M.load({ schema: 2, ts: 1, radios: [{ id: "radio0", band: "5", channel: 36, width_mhz: 80, widths_mhz: [20, 40, 80] }] }).radios[0].widths_mhz,
+    [20, 40, 80]);
 }
 
 /* ---------- page addresses: the copies of app.js's SLUG ---------- */

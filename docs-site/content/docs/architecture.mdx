@@ -7,14 +7,14 @@ Lookout splits data collection and web serving into two lightweight components s
 
 ```text
 browser ──HTTP──▶ uhttpd (or tcpsvd + httpd.lua) ──┬──▶ www/      plain HTML, CSS, JS (no build step)
-                   as the lookout user             └──▶ api.lua ──reads──▶ /tmp/lookout/state.json
+                   as the lookout user             └──▶ api.lua ──reads──▶ /tmp/lookout/state.json (+ wifi-live.json)
                                                                                     ▲
 lookoutd.lua (one long-running process, root) ─────────────────────────────────────┘
-  probes: counters, Wi-Fi stations, conntrack, DNS log, neighbours, leases, bridge ports, pstore
+  probes: counters, Wi-Fi stations, conntrack, DNS log, neighbours, leases, bridge/switch ports, pstore
   ──▶ history in data dir (hist.json, days/*.json)   ──▶ optional cloud sync queue
 ```
 
-The Wi-Fi probe can use local `iwinfo` on ubus if `hostapd` is unavailable, before falling back to `iw`.
+The Wi-Fi probe can use local `iwinfo` on ubus if `hostapd` is unavailable, before falling back to `iw`. While the Wi-Fi coverage view is active, `lookoutd.lua` writes a 1-second local station snapshot (`wifi-live.json`) so the unprivileged web server can show live signal strength without extra `ubus` permissions. Packaged builds stamp each HTML page with its build version (`lookout-version`) and content hashes on every script and stylesheet; if a browser or reverse proxy serves a stale page after an upgrade, the dashboard reloads once to fetch the current assets.
 
 ## Resource footprint
 
