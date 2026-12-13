@@ -13,6 +13,8 @@ View router status, throughput history (`1H`, `1D`, `1W`, `1M`), top devices and
 
 **Fast link** counts devices linked at 24 Mbps or more on 2.4 GHz, or 100 Mbps or more on 5 and 6 GHz. These are Wi-Fi link rates, not internet speed tests. Devices with no reported band or speed are left out of this check. If none report both, the check shows a dash and does not affect Wi-Fi health.
 
+If setup reports that `dnsmasq` is not running after enabling query logging, check both DNS and DHCP. Lookout tries to start a previously running daemon once if it disappears during the restart. Another resolver can still answer DNS while new devices are unable to get an IP address.
+
 A DNS health warning appears when the resolver keeps answering lookups but no new lookups reach the query log, so app and site activity stops updating. It does not warn on quiet networks or when resolver counters are unavailable.
 
 ![Dashboard overview](/screens/dashboard.png)

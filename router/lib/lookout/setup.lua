@@ -742,14 +742,41 @@ function M.dns_logging_on(probes)
   local d = probes and probes.dns_setup
   if not d or not d.setup then return "failed", "dnsmasq's settings are not readable here." end
   local plan_, why = d:setup(true)
-  if not plan_ then return "ok", why == "nothing to change" and "Query logging was already on." or tostring(why) end
+  if not plan_ then
+    if why ~= "nothing to change" then return "failed", tostring(why) end
+    -- A failed restart can leave the UCI settings committed but DHCP offline.
+    if d.status and d:status().running == false then
+      return "failed", "dnsmasq is not running. Check DNS and DHCP before continuing."
+    end
+    return "ok", "Query logging was already on."
+  end
   for _, c in ipairs(plan_.changes or {}) do
     if not c:match("^uci [%w_%-%s%./@%[%]=']+$") then return "failed", "unexpected command" end
   end
-  local t0 = sys.now()
-  local r = sys.exec(table.concat(plan_.changes, " && ") .. (plan_.restart and (" && " .. plan_.restart .. " >/dev/null 2>&1") or ""))
+  local r = sys.exec(table.concat(plan_.changes, " && "))
   if not (r == 0 or r == true) then return "failed", "dnsmasq could not be reconfigured." end
-  return "ok", ("dnsmasq restarted; DNS was down for %.1f s."):format(sys.now() - t0)
+  if not plan_.restart then return "ok", "Query logging configured." end
+  local was_running = d.status and d:status().running
+  local t0 = sys.now()
+  r = sys.exec(plan_.restart .. " >/dev/null 2>&1")
+  -- procd can return before the new process appears. Recover a previously live
+  -- daemon with start, never a second stop/restart or a change to boot policy.
+  local function running()
+    for _ = 1, 10 do
+      if d:status().running then return true end
+      sys.sleep(0.2)
+    end
+    return d:status().running
+  end
+  if d.status and not running() then
+    if was_running then sys.exec("/etc/init.d/dnsmasq start >/dev/null 2>&1") end
+    if not was_running or not running() then
+      return "failed", "dnsmasq is not running after restart. Check DNS and DHCP immediately."
+    end
+    return "ok", "dnsmasq recovered after a failed restart."
+  end
+  if not (r == 0 or r == true) then return "failed", "dnsmasq restart reported an error." end
+  return "ok", ("dnsmasq restart took %.1f s."):format(sys.now() - t0)
 end
 function STEP.restart(ctx)
   local st = S.load(ctx.base)
