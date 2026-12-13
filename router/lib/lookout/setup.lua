@@ -397,7 +397,7 @@ function M.enrich(report, inv, settings, cfg)
     local p = FIXPKG[c.id]
     if c.id == "dns.source" and c.why == "logging_off" then
       c.fix = c.fix or {}; c.fix.consent = "dns_restart"
-      c.fix.text = "Turn on query logging. This restarts DNS (about 1 s without DNS). You choose when, on the Review step."
+      c.fix.text = "Turn on query logging. This restarts DNS (a few seconds without DNS). You choose when, on the Review step."
     end
     -- the map's location table: a download the user agrees to (needs the internet link and CA
     -- certificates; an access point leaves the map to the main router)
@@ -509,7 +509,7 @@ function M.plan(draft, report, inv, o)
   end
   local dsrc = by_id(report)["dns.source"]
   if f.dns and dsrc and dsrc.src == "dnsmasq" and dsrc.why == "logging_off" then
-    acts[#acts + 1] = { id = "dns_restart", text = "Turn on DNS query logging", impact = "DNS stops for about 1 second", consent = "dns_restart", when = { "now", "04:00", "never" } }
+    acts[#acts + 1] = { id = "dns_restart", text = "Turn on DNS query logging", impact = "DNS stops for a few seconds", consent = "dns_restart", when = { "now", "04:00", "never" } }
   end
   -- last: the collector restarts itself once everything else is done
   acts[#acts + 1] = { id = "restart", text = "Restart lookout (nothing else restarts)", impact = "the dashboard pauses for about 1 s", consent = M.NULL }
@@ -734,49 +734,113 @@ function STEP.dns_restart(ctx, _, s)
     sys.writef(ctx.sched_path, sys.json.stringify(j))
     return "scheduled", "Tonight at 4:00."
   end
-  return M.dns_logging_on(ctx.probes)
+  -- the CLI has no Retry (a second run is a new job), so it gets no step memory and no Retry wording
+  return M.dns_logging_on(ctx.probes, not ctx.cli and s or nil)
+end
+local DNS_START, DNS_RESTART = "/etc/init.d/dnsmasq start", "/etc/init.d/dnsmasq restart"
+-- the wizard's step can be retried; from the 04:00 schedule or the CLI the command ends the job.
+-- A failure with retry advice keeps its plain text in mem.dns_plain: "Continue without it"
+-- (M.skip) shows that, as there is no Retry after it.
+local function dns_fail(mem, retry, plain)
+  if mem then mem.dns_plain = plain; return "failed", retry end
+  return "failed", plain
+end
+-- "dnsmasq restarted in 3.6 s.", without the time when the clock jumped meanwhile (first-run setup
+-- is when a router's clock is set)
+local function dns_took(what, s) return (s < 0 or s > 600) and ("dnsmasq " .. what .. ".") or ("dnsmasq %s in %.1f s."):format(what, s) end
+local function has(l, v) for _, x in ipairs(l) do if x == v then return true end end end
+-- wait for a dnsmasq daemon (dnsmasq_uci:pids()) not in `seen` that is still there 0.5 s later:
+-- about 2 s of polling; when the time runs out during a settle wait, one more look (about 3 s at
+-- most). Returns when it was first seen.
+local function dns_fresh(d, seen)
+  local left, last = 20, false   -- tenths of a second; the one look after the time ran out
+  while true do
+    local settled
+    for _, p in ipairs(d:pids()) do
+      if not seen[p] then
+        seen[p], settled = true, true
+        local t = sys.now()
+        sys.sleep(0.5); left = left - 5
+        if has(d:pids(), p) then return t end
+      end
+    end
+    if left <= 0 then
+      if last or not settled then return nil end
+      last = true
+    elseif not settled then sys.sleep(0.2); left = left - 2 end
+  end
+end
+-- run cmd (the restart, or a start) and check that a new daemon came up. A restart that leaves
+-- no daemon where one ran before gets one start. mem (the wizard's step; nil at 04:00 and from the CLI) keeps
+-- what a Retry should redo: { restart = old pids } or { start = true }. before: the daemons; all:
+-- every pid pidof listed, none of which counts as new (a TCP child reparented after its daemon died).
+local function dns_run(d, mem, cmd, before, all)
+  local seen = {}
+  for _, p in ipairs(all or before) do seen[p] = true end
+  local t0 = sys.now()
+  sys.exec(cmd .. " >/dev/null 2>&1")
+  local t = dns_fresh(d, seen)
+  if t then return "ok", dns_took(cmd == DNS_START and "started" or "restarted", t - t0) end
+  local now, old = d:pids(), {}
+  for _, p in ipairs(before) do if has(now, p) then old[#old + 1] = p end end
+  local again = "Retry to run it again. If that fails too, run %s on the router, then retry."
+  if #old > 0 then
+    if mem then mem.dns_retry = { restart = old } end
+    local why = "dnsmasq did not restart and still runs with its previous settings, so query logging is not on yet. "
+    return dns_fail(mem, why .. again:format(DNS_RESTART), why .. "Run " .. DNS_RESTART .. " on the router.")
+  end
+  if cmd ~= DNS_START then
+    if #before == 0 then return "failed", "dnsmasq was not running before this step and is still stopped. To start it, run " .. DNS_START .. " on the router." end
+    sys.exec(DNS_START .. " >/dev/null 2>&1")
+    if dns_fresh(d, seen) then return "ok", "dnsmasq stopped during the restart and was started again." end
+  end
+  if mem then mem.dns_retry = { start = true } end
+  local why = "dnsmasq stopped and did not start again, so new devices cannot get an address. "
+  return dns_fail(mem, why .. again:format(DNS_START), why .. "Run " .. DNS_START .. " on the router.")
 end
 -- turn on dnsmasq query logging now: the commands dnsmasq_uci:setup(true) returns (fixed uci
--- settings, nothing from a request), then the restart. Used by apply and by the 04:00 schedule.
-function M.dns_logging_on(probes)
+-- settings, nothing from a request), then the restart, checked by dnsmasq_uci:pids(). Each call
+-- runs at most one restart and one start, starts only a daemon this step stopped, and never
+-- changes boot policy. Used by apply (mem = the step, so Retry redoes what failed) and by the
+-- 04:00 schedule (setupd.due, in the collector loop: a failed restart followed by a failed start
+-- holds it for two init script runs and two checks of up to 3 s, about 12 s on a JioRouter AX6000).
+function M.dns_logging_on(probes, mem)
+  if mem then mem.dns_plain = nil end
   local d = probes and probes.dns_setup
   if not d or not d.setup then return "failed", "dnsmasq's settings are not readable here." end
+  local todo = mem and mem.dns_retry
+  if mem then mem.dns_retry = nil end
   local plan_, why = d:setup(true)
   if not plan_ then
     if why ~= "nothing to change" then return "failed", tostring(why) end
-    -- A failed restart can leave the UCI settings committed but DHCP offline.
-    if d.status and d:status().running == false then
-      return "failed", "dnsmasq is not running. Check DNS and DHCP before continuing."
+    if not d.pids then return "ok", "Query logging was already on." end
+    local now, all = d:pids()
+    for _, p in ipairs(todo and todo.restart or {}) do
+      if has(now, p) then return dns_run(d, mem, DNS_RESTART, now, all) end
     end
-    return "ok", "Query logging was already on."
+    if #now > 0 then return "ok", "Query logging was already on." end
+    if todo and todo.start then return dns_run(d, mem, DNS_START, now, all) end
+    -- lookout cannot tell here who stopped it, so it does not start it
+    local why = "Query logging is on, but dnsmasq is not running, so new devices cannot get an address. Run " .. DNS_START .. " on the router"
+    return dns_fail(mem, why .. ", then retry.", why .. ".")
   end
   for _, c in ipairs(plan_.changes or {}) do
     if not c:match("^uci [%w_%-%s%./@%[%]=']+$") then return "failed", "unexpected command" end
   end
   local r = sys.exec(table.concat(plan_.changes, " && "))
-  if not (r == 0 or r == true) then return "failed", "dnsmasq could not be reconfigured." end
+  if not (r == 0 or r == true) then return "failed", "dnsmasq's settings could not be saved, so dnsmasq was not restarted or changed." end
   if not plan_.restart then return "ok", "Query logging configured." end
-  local was_running = d.status and d:status().running
+  if d.pids then
+    local before, all = d:pids()
+    return dns_run(d, mem, plan_.restart, before, all)
+  end
   local t0 = sys.now()
   r = sys.exec(plan_.restart .. " >/dev/null 2>&1")
-  -- procd can return before the new process appears. Recover a previously live
-  -- daemon with start, never a second stop/restart or a change to boot policy.
-  local function running()
-    for _ = 1, 10 do
-      if d:status().running then return true end
-      sys.sleep(0.2)
-    end
-    return d:status().running
+  if not (r == 0 or r == true) then
+    local why = "The dnsmasq restart reported an error. If dnsmasq is not running, new devices cannot get an address: run " .. DNS_START .. " on the router"
+    return dns_fail(mem, why .. ", then retry.", why .. ".")
   end
-  if d.status and not running() then
-    if was_running then sys.exec("/etc/init.d/dnsmasq start >/dev/null 2>&1") end
-    if not was_running or not running() then
-      return "failed", "dnsmasq is not running after restart. Check DNS and DHCP immediately."
-    end
-    return "ok", "dnsmasq recovered after a failed restart."
-  end
-  if not (r == 0 or r == true) then return "failed", "dnsmasq restart reported an error." end
-  return "ok", ("dnsmasq restart took %.1f s."):format(sys.now() - t0)
+  return "ok", dns_took("restarted", sys.now() - t0)
 end
 function STEP.restart(ctx)
   local st = S.load(ctx.base)
@@ -826,7 +890,8 @@ function M.skip(job)
     if s.status == "failed" and M.REQUIRED[s.id] then return nil, "required" end
   end
   for _, s in ipairs(job.steps) do
-    if s.status == "failed" then s.status, s.detail = "skipped", "Left out: " .. tostring(s.detail or "it failed")
+    -- the DNS step's plain text (dns_plain): its Retry advice would point at a button that is gone
+    if s.status == "failed" then s.status, s.detail, s.dns_retry, s.dns_plain = "skipped", "Left out: " .. tostring(s.dns_plain or s.detail or "it failed"), nil, nil
     elseif s.id == "restart" and s.status == "pending" then s.detail = nil end
   end
   job.done = false

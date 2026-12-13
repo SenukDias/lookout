@@ -20,16 +20,48 @@
 --                             port, adblock_listed }
 --        logging: query log to a file lookout can read; covers_all_clients: false when dnsmasq does not
 --        answer DNS on port 53 (port 0 / another port: another server, e.g. AdGuard Home, owns it)
+--     dnsmasq_p:pids() -> { pid, ... }, { every pid pidof listed } the main dnsmasq daemons (one
+--        `pidof`, /proc reads, no UCI read); see daemons()
 --     dnsmasq_p:setup(on) -> plan = { changes = { "uci set ...", ... }, needs_restart = bool, restart = cmd }
 --        nil, reason when there is nothing to change. Nothing is executed.
 --     dnsmasq_p:log_path() -> the file dnsmasq writes queries to, or nil (syslog / off)
 --     dnsmasq_p:wire_adblock() -> true when it named the ad block list in UCI (only for a list
 --        dnsmasq does not read already; see reads())
---   pure (tests): instances(uci_secs, ids) section_ids(uci_X_text) status_from(instances, want_log, adblock_file, running) plan(instances, on, want_log, adblock_file)
+--   pure (tests): daemons(pidof_text, readf)  instances(uci_secs, ids) section_ids(uci_X_text) status_from(instances, want_log, adblock_file, running) plan(instances, on, want_log, adblock_file)
 local sys = require "lookout.sys"
 local U = require "lookout.probes.putil"
 
 local M = { DOMAIN = "dns_setup", SRC = "uci" }
+
+-- the main dnsmasq daemons among what `pidof dnsmasq` lists: a process running the dnsmasq binary
+-- (argv[0] of /proc/<pid>/cmdline) whose parent does not. pidof also lists the procd jail wrapper
+-- (ujail names itself after the jail) and init script shells, which run other binaries, and the
+-- daemon's own children (one per open TCP DNS connection, the DHCP script helper). Fails closed: a
+-- pid whose own or parent's cmdline is missing or empty is left out (a TCP child whose daemon just
+-- exited must not count). Also returns every pid pidof listed. The jail's pidfile holds the pid in
+-- its own namespace, so it is no use.
+function M.daemons(text, readf)
+  local bin = {}
+  -- true / false, or nil when the cmdline is missing or empty (gone, a zombie): unknown, not counted
+  local function is_bin(pid)
+    if bin[pid] == nil then
+      local a0 = (readf("/proc/" .. pid .. "/cmdline") or ""):match("^[^%z]*")
+      if a0 ~= "" then bin[pid] = a0:match("([^/]*)$") == "dnsmasq" else bin[pid] = "?" end
+    end
+    if bin[pid] ~= "?" then return bin[pid] end
+  end
+  local out, all = {}, {}
+  for p in (text or ""):gmatch("%d+") do
+    local pid = tonumber(p)
+    all[#all + 1] = pid
+    if is_bin(pid) then
+      -- comm (field 2) may hold spaces and parentheses: the parent pid is the 2nd field after the last ")"
+      local ppid = tonumber(((readf("/proc/" .. pid .. "/stat") or ""):match(".*%)(.*)$") or ""):match("^%s*%S+%s+(%d+)") or "")
+      if ppid and is_bin(ppid) == false then out[#out + 1] = pid end
+    end
+  end
+  return out, all
+end
 
 -- the real ids of the dnsmasq sections, in order, from `uci -X show dhcp`
 function M.section_ids(text)
@@ -114,6 +146,7 @@ function M.new(ctx)
   local ab = cfg.adblock_hosts or ((cfg.run_dir or "/tmp/lookout") .. "/adblock.hosts")
   local o = {}
   function o:instances() return M.instances(U.uci(sys.uci_show("dhcp")), M.section_ids(sys.sh("uci -q -X show dhcp"))) end
+  function o:pids() return M.daemons(sys.sh("pidof dnsmasq"), sys.readf) end
   function o:status()
     local running = sys.sh("pidof dnsmasq"):match("%d") ~= nil
     return M.status_from(self:instances(), want, ab, running)

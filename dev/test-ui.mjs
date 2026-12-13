@@ -75,7 +75,7 @@ function router(routes) {
   return { fetch, log };
 }
 async function failure(p) { try { await p; return null; } catch (f) { return { kind: f.kind, code: f.code, status: f.status }; } }
-function wizard(routes, hash, saved, state = null) {
+function wizard(routes, hash, saved, state = null, tag = null) {
   const R = router(routes), timers = [], events = {}, els = new Map();
   const el = id => {
     if (!els.has(id)) els.set(id, { hidden: true, dataset: {}, style: {},
@@ -83,10 +83,11 @@ function wizard(routes, hash, saved, state = null) {
     return els.get(id);
   };
   const location = { hash, pathname: "/setup.html", search: "" };
-  let stored = JSON.stringify(saved);
+  // sessionStorage by key: lookout_setup (the saved run) and lookout_setup_code (the tag of the code last signed in with)
+  const store = new Map([["lookout_setup", JSON.stringify(saved)]]); if (tag) store.set("lookout_setup_code", tag);
   const P = page(["call.js"], {
     fetch: R.fetch, location, history: { state, replaceState(s, _t, url) { this.state = s; location.hash = url.includes("#") ? url.slice(url.indexOf("#")) : ""; } },
-    sessionStorage: { getItem: () => stored, setItem(_k, v) { stored = v; }, removeItem() { stored = null; } },
+    sessionStorage: { getItem: k => store.get(k) ?? null, setItem(k, v) { store.set(k, String(v)); }, removeItem(k) { store.delete(k); } },
     document: { documentElement: el("root"), querySelector: el, addEventListener(k, f) { events[k] = f; } },
     addEventListener() {}, setTimeout(f) { timers.push(f); return timers.length; }, clearTimeout() {},
     LOOKOUT_KIT: { $: el, esc: s => String(s), plural: (n, w) => `${n} ${w}`, SI: {}, toast() {}, setTheme() {},
@@ -94,7 +95,7 @@ function wizard(routes, hash, saved, state = null) {
   });
   vm.runInContext(read("router/www/setup.js").replace(/\bboot\(\);\s*\}\)\(\);\s*$/,
     "window.wizard = { W, boot, detect, render, actionBar, vStorage, vApply, vFirst }; })();"), P);
-  return { ...P.wizard, el, events, timers, log: R.log, location, stored: () => stored };
+  return { ...P.wizard, el, events, timers, log: R.log, location, stored: () => store.get("lookout_setup") ?? null, store };
 }
 {
   const status = { state: "complete", session: true, auth: {} };
@@ -190,6 +191,44 @@ function wizard(routes, hash, saved, state = null) {
     l.el("backDash").hidden,
     l.actionBar().includes("Back to dashboard"),
   ], [true, false]);
+
+  // `lookout setup --reset`: a new code, and the tab's saved run belongs to the old one
+  const tag = l.store.get("lookout_setup_code");
+  ok("setup: a claim records a tag of the code, not the code", typeof tag === "string" && tag.length > 0 && !tag.includes(code) && !code.toLowerCase().includes(tag));
+  const steps = [];
+  const claimR = (session = false) => [
+    ["api/setup/status", { body: { state: "new", session, auth: {} } }],
+    ["api/setup/claim", { body: { ok: true } }],
+    ["api/setup/detect", { body: report }],
+    ["api/setup/interfaces", { body: { lan: [], wan: [], wifi: [] } }],
+    ["api/setup/storage", { body: { candidates: [] } }],
+    ["api/setup/estimate", { body: { candidates: [] } }],
+    [/^api\/setup\/apply\?job=/, () => { steps.push("apply"); return { body: { done: false, ok: false, steps: [] } }; }],
+    ["api/setup/firstdata", () => { steps.push("firstdata"); return { status: 503, body: { error: "test" } }; }],
+  ];
+  const stale = { ...proposal, storage: { ...proposal.storage, data_dir: "/stale" } };
+  const fresh0 = w => [w.W.step, w.W.applied, w.W.job, w.W.draft.storage.data_dir, w.location.hash, steps.length];
+  for (const [what, saved] of [["a finished run", { v: 1, applied: true, step: "firstdata", job: "0123abcd", draft: stale, code: "old" }],
+                               ["a run that failed half-way", { v: 1, applied: false, step: "review", seen: 5, job: "0123abcd", draft: stale, code: "old" }],
+                               ["a run saved before code tags", { v: 1, applied: true, step: "firstdata", job: "0123abcd", draft: stale }]]) {
+    const w = wizard(claimR(), "#setup=" + code, saved, null, "old");
+    await w.boot(); await new Promise(setImmediate);
+    check(`setup: after a reset, the new code starts clean instead of ${what}`, fresh0(w), ["router", false, null, "/flash", "#step=router", 0]);
+    check(`setup: after a reset, ${what} is not saved again under the new code`, JSON.parse(w.stored()).code, tag);
+  }
+  // another tab signed in with the new code; this tab reloads with a valid session and no claim of its own
+  const other = wizard(claimR(true), "#step=firstdata", { v: 1, applied: true, step: "firstdata", job: "0123abcd", draft: stale, code: tag }, { lookoutSetup: true }, tag);
+  await other.boot(); await new Promise(setImmediate);
+  check("setup: a finished run is dropped while the router is back in setup mode", fresh0(other), ["router", false, null, "/flash", "#step=router", 0]);
+  // the setup session expired mid-wizard and the same code is typed again: the draft stays
+  const mine = { v: 1, step: "storage", seen: 3, draft: stale, code: tag };
+  const again = wizard(claimR(), "#setup=" + code, mine, null, tag);
+  await again.boot(); await new Promise(setImmediate);
+  check("setup: the same code again keeps the draft and the step", [again.W.step, again.W.draft.storage.data_dir], ["storage", "/stale"]);
+  // a reload while applying (no claim): the job is followed again
+  const applying = wizard(claimR(true), "#step=review", { ...mine, step: "review", seen: 5, job: "0123abcd" }, { lookoutSetup: true }, tag);
+  await applying.boot(); await new Promise(setImmediate);
+  check("setup: a reload while applying follows the job again", [applying.W.step, applying.W.job, steps], ["review", "0123abcd", ["apply"]]);
 }
 
 /* ---------- Live connections and daily usage ---------- */

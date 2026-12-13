@@ -41,6 +41,18 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ### Fixed
 
+- **Setup**: turning on DNS query logging now checks that a new dnsmasq is running after the
+  restart, instead of trusting the restart's exit code. If a running dnsmasq stops during the
+  restart, setup starts it once. **Retry failed step** now restarts or starts dnsmasq again
+  where the step left it, rather than reporting query logging as on while the old dnsmasq still
+  runs. Failure messages say what state dnsmasq is in and give the command to run on the router.
+- The wizard and the DNS check now say a dnsmasq restart stops DNS for a few seconds, not about
+  one second.
+- **Setup**: after **Continue without it**, a left-out DNS step now says what happened and the one
+  command to run on the router, instead of telling you to press a Retry button that is no longer
+  there.
+- **Setup**: after `lookout setup --reset`, opening the new setup link in the same browser tab now
+  starts setup from the first step, instead of showing the earlier run's result or First data.
 - **Using now** and **Insights**: idle background apps keeping control sockets open (such as
   Netflix or YouTube on a TV) no longer steal streaming attribution from active apps or mirror
   streams; major streaming and download apps now require an open media-delivery connection when
