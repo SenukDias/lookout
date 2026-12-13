@@ -7,6 +7,7 @@ local sys = require "lookout.sys"
 local U = require "lookout.util"
 local H = require "lookout.analytics.history"
 local SP = require "lookout.probes.system_proc"
+local ST = require "lookout.store"
 local json = sys.json
 local readf, writef = sys.readf, sys.writef
 local ring, r1 = U.ring, U.r1
@@ -15,17 +16,30 @@ local M = {}
 local L, rsys, BASE, RUN
 function M.init(L_) L, rsys = L_, L_.rsys; BASE, RUN = L.cfg.base, L.cfg.run_dir end
 
+local function data_path()
+  local s = ST.state
+  local p = (s and s.fallback and s.ram_dir)
+         or (s and s.mode == "ram" and s.snapshot_dir)
+         or (s and s.path)
+         or (L.cfg and L.cfg.data_dir)
+         or BASE
+  if not p or p == BASE or p:sub(1, #BASE + 1) == BASE .. "/" then return BASE end
+  return p
+end
+
 local function sys_step(st, ctot, cidle, mt, ma, up_s)
   local cpu_pct = 0
   if L.prev.ctot and ctot > L.prev.ctot then cpu_pct = 100 * (1 - (cidle - L.prev.cidle) / (ctot - L.prev.ctot)) end
   H.minute.cpu = H.minute.cpu + cpu_pct; H.minute.mem = H.minute.mem + (mt > 0 and (mt - ma) / mt * 100 or 0); H.minute.n = H.minute.n + 1
   local ncl = 0; for _ in pairs(st) do ncl = ncl + 1 end; H.minute.clients = math.max(H.minute.clients, ncl)
   ring(rsys.cpuh, r1(cpu_pct), 60); ring(rsys.memh, mt > 0 and r1((mt - ma) / mt * 100) or 0, 60)
+  local dp = data_path()
   if L.tickn % 30 == 1 then
-    rsys.storage = L.probes.system:storage({ BASE, "/tmp" })
+    local paths = dp == "/tmp" and { "/tmp" } or { dp, "/tmp" }
+    rsys.storage = L.probes.system:storage(paths)
     rsys.self_kb = SP.rss("self"); rsys.httpd_kb = SP.rss((readf(RUN .. "/httpd.pid") or ""):match("%d+"))
   end
-  if L.tickn % 150 == 1 then rsys.data_kb = sys.dirkb(BASE); rsys.tmp_kb = sys.dirkb(RUN) end
+  if L.tickn % 150 == 1 then rsys.data_kb = sys.dirkb(dp); rsys.tmp_kb = sys.dirkb(RUN) end
   -- flash writes so far today, per data-dir file (plan 9.3); RAM only, never in replay
   if L.tickn % 150 == 2 and not sys.replay then writef(RUN .. "/writes.json", json.stringify({ day = sys.writes_day, bytes = sys.written, files = sys.writes })) end
   return cpu_pct, up_s or 0

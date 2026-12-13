@@ -25,6 +25,13 @@
     "schema": {
       "const": 2
     },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Running lookout release version (X.Y.Z) read from VERSION when installed; absent in dev/replay."
+    },
     "ts": {
       "$ref": "#/$defs/ts"
     },
@@ -1607,6 +1614,19 @@
             "integer",
             "null"
           ]
+        },
+        "widths_mhz": {
+          "type": "array",
+          "description": "Channel widths supported by this radio's hardware (omitted when unknown).",
+          "items": {
+            "enum": [
+              20,
+              40,
+              80,
+              160,
+              320
+            ]
+          }
         },
         "txpower_dbm": {
           "type": [

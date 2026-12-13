@@ -396,3 +396,101 @@ T.test("wifienv: chan_set checks, applies once and reports the change", function
   package.loaded["test.wenv_src"], package.loaded["test.wenv_ro"] = nil, nil
   os.execute("rm -rf " .. tmp)
 end)
+
+T.test("iw wifienv: parse_phy_widths detects actual hardware widths and plan forbids unsupported 160 MHz", function()
+  -- Archer A7 v5 QCA9880 (802.11ac Wave 1: max 80 MHz, no 160 MHz)
+  local PHY_A7_5G = [[
+Wiphy phy0
+	Band 2:
+		Capabilities: 0x19ef
+			HT20/HT40
+		VHT Capabilities (0x338b79b2):
+			Supported Channel Width: neither 160 nor 80+80
+		Frequencies:
+			* 5180 MHz [36] (23.0 dBm)
+]]
+  T.same(IW.parse_phy_widths(PHY_A7_5G, "5"), { 20, 40, 80 })
+  T.eq(IW.parse_phy_widths(PHY_A7_5G, "2.4"), nil)
+
+  -- 2.4 GHz HT20/HT40
+  local PHY_24 = [[
+Wiphy phy1
+	Band 1:
+		Capabilities: 0x11ef
+			HT20/HT40
+		Frequencies:
+			* 2412 MHz [1] (20.0 dBm)
+]]
+  T.same(IW.parse_phy_widths(PHY_24, "2.4"), { 20, 40 })
+
+  -- Real iw phy Wi-Fi 6 160 MHz radio (HE40/HE80/5GHz + HE160/5GHz)
+  local PHY_AX160 = [[
+Wiphy phy0
+	Band 2:
+		Capabilities: 0x19ef
+			HT20/HT40
+		VHT Capabilities (0x339b79b2):
+			Supported Channel Width: 160 MHz
+		HE Iftypes: AP
+			HE PHY Capabilities: (0x6c7016580000200691b900):
+				HE40/HE80/5GHz
+				HE160/5GHz
+				242 tone RUs/5GHz
+		Frequencies:
+			* 5180 MHz [36] (23.0 dBm)
+]]
+  T.same(IW.parse_phy_widths(PHY_AX160, "5"), { 20, 40, 80, 160 })
+
+  -- Real iw phy Wi-Fi 6 80-MHz-only radio (HE40/HE80/5GHz, no HE160)
+  local PHY_AX80 = [[
+Wiphy phy0
+	Band 2:
+		Capabilities: 0x19ef
+			HT20/HT40
+		VHT Capabilities (0x338b79b2):
+			Supported Channel Width: neither 160 nor 80+80
+		HE Iftypes: AP
+			HE PHY Capabilities: (0x647016580000200691b900):
+				HE40/HE80/5GHz
+				242 tone RUs/5GHz
+		Frequencies:
+			* 5180 MHz [36] (23.0 dBm)
+]]
+  T.same(IW.parse_phy_widths(PHY_AX80, "5"), { 20, 40, 80 })
+
+  -- Undecoded raw-hex HE PHY Capabilities: fall back to nil rather than falsely capping
+  local PHY_AX_RAW = [[
+Wiphy phy0
+	Band 2:
+		Capabilities: 0x19ef
+			HT20/HT40
+		VHT Capabilities (0x338b79b2):
+			Supported Channel Width: neither 160 nor 80+80
+		HE PHY Capabilities: (0x0e00000000000000000000)
+		Frequencies:
+			* 5180 MHz [36] (23.0 dBm)
+]]
+  T.eq(IW.parse_phy_widths(PHY_AX_RAW, "5"), nil)
+
+  -- Wi-Fi 7 6 GHz 320 MHz
+  local PHY_6G = [[
+Wiphy phy2
+	Band 4:
+		HE PHY Capabilities:
+			HE40/HE80/5GHz
+			HE160/5GHz
+		EHT PHY Capabilities:
+			320MHz in 6GHz
+		Frequencies:
+			* 5955 MHz [1] (24.0 dBm)
+]]
+  T.same(IW.parse_phy_widths(PHY_6G, "6"), { 20, 40, 80, 160, 320 })
+
+  -- wifienv.plan rejects 160 MHz when radio widths_mhz caps at 80 MHz
+  local now = 1800000000
+  local d = doc5(now, now - 7200)
+  d.radios[1].widths_mhz = { 20, 40, 80 }
+  T.same({ W.plan(d, { band = "5", ch = 36, width = 160 }, now) }, { nil, "width" })
+  local okp = W.plan(d, { band = "5", ch = 36, width = 80 }, now)
+  T.ok(okp and okp.width == 80, "supported 80 MHz still allowed")
+end)

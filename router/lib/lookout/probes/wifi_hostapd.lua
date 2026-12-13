@@ -315,6 +315,21 @@ function M.new(ctx)
       if survey then surveys[ifn] = M.parse_survey(sys.sh("iw dev " .. ifn .. " survey dump")) end
     end
     local radios = M.build_radios(sys.ubus("network.wireless", "status"), statuses, iwinfo, surveys, objs)
+    if not sys.replay then
+      local W = require("lookout.probes.wifienv_iw")
+      o.phy_widths = o.phy_widths or {}
+      local phy_txt = {}
+      for _, r in ipairs(radios) do
+        if type(r.phy) == "string" and r.phy:match("^phy%d+$") and r.band then
+          local k = r.phy .. ":" .. r.band
+          if o.phy_widths[k] == nil then
+            if phy_txt[r.phy] == nil then phy_txt[r.phy] = sys.sh("iw phy " .. r.phy .. " info") or "" end
+            o.phy_widths[k] = W.parse_phy_widths(phy_txt[r.phy], r.band) or false
+          end
+          if o.phy_widths[k] then r.widths_mhz = o.phy_widths[k] end
+        end
+      end
+    end
     local map = {}
     for _, r in ipairs(radios) do
       for _, b in ipairs(r.bss) do map[b.ifname] = { radio = r.id, ssid = b.ssid, band = r.band, channel = r.channel, noise = r.noise_dbm } end

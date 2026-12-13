@@ -118,3 +118,35 @@ T.test("doctor: flows.offload is ok when offload is known to be off", function()
   T.eq(c.status, "ok"); T.eq(c.why, "measured_ok")
   T.eq(caps.reduce(r).flow_bytes.ok, true)
 end)
+
+T.test("doctor: transient nil topo.wan does not downgrade a configured router to topology=ap", function()
+  local DOC = require "lookout.doctor"
+  local tmp = T.tmpdir()
+  local stub_net = {
+    SRC = "ubus",
+    topology = function() return { mode = "router", wan = nil, segments = { { id = "lan", ifname = "br-lan", role = "lan" } } } end,
+    counters = function() return { eth0 = { rx_bytes = 1, tx_bytes = 1 } } end,
+  }
+  local stub_hosts = { SRC = "neigh", neighbours = function() return {} end, leases = function() return {} end, ports = function() return nil end }
+  local stub_wifi = { SRC = "none", radios = function() return {} end }
+  local stub_sys = { SRC = "proc", board = function() return { model = "Test", ram_bytes = 128 * 1048576, cpus = 1 } end }
+  local stub_none = { SRC = "none" }
+  local orig_select = caps.select
+  caps.select = function()
+    return { net = stub_net, hosts = stub_hosts, wifi = stub_wifi, system = stub_sys,
+             flows = stub_none, dns = stub_none, adblock = stub_none, fw = stub_none, crash = stub_none, storage = stub_none },
+           { { domain = "hosts", chosen = true, score = 10 }, { domain = "wifi", chosen = true, score = 0 },
+             { domain = "flows", chosen = true, score = 0 }, { domain = "dns", chosen = true, score = 0 },
+             { domain = "adblock", chosen = true, score = 0 }, { domain = "fw", chosen = true, score = 0 } },
+           {}
+  end
+  local ok, err = pcall(function()
+    local r = DOC.run({ cfg = { topology = "router", wan = "eth0", lan = "br-lan", data_dir = tmp, run_dir = tmp, base = tmp, src = { wan = "auto" }, P = {}, quirks = {} } })
+    T.eq(r.topology, "router", "configured router stays router even if topo.wan is momentarily nil")
+    local r2 = DOC.run({ cfg = { wan = "eth0", lan = "br-lan", data_dir = tmp, run_dir = tmp, base = tmp, src = { wan = "auto" }, P = {}, quirks = {} } })
+    T.eq(r2.topology, "ap", "dumb AP with unset topology and unused wan still reports ap")
+  end)
+  caps.select = orig_select
+  os.execute("rm -rf " .. tmp)
+  if not ok then error(err, 0) end
+end)

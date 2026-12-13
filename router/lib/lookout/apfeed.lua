@@ -420,6 +420,10 @@ local function rate_step(id, d)
       local at, p = n(s.read_at), R[mac]
       if at and n(s.rx_bytes) and n(s.tx_bytes) and not (p and same_read(p, s)) then
         local dn, upr, win = M.ap_rate(p, s)
+        if dn and dn > 0 and win and win > 0 then
+          st.wbytes_by = st.wbytes_by or {}
+          st.wbytes_by[id] = (st.wbytes_by[id] or 0) + dn * win / 8
+        end
         R[mac] = { at = at, ap = n(s.read_ap), rx = s.rx_bytes, tx = s.tx_bytes, ifn = s.ifname, aid = n(s.assoc_id),
                    txr = n(s.tx_rate), rxr = n(s.rx_rate), down = dn, up = upr, win = win }
       elseif not at then R[mac] = nil end
@@ -427,6 +431,21 @@ local function rate_step(id, d)
   end
 end
 M.rate_step = rate_step   -- for the unit tests
+-- Drain accumulated client Wi-Fi download bytes from wired-backhaul APs.
+-- APs linked to this router over wireless backhaul (WDS/repeater) are skipped so their traffic
+-- is not double-counted alongside this router's own Wi-Fi TX counters.
+function M.take_wifi_bytes()
+  local by = st.wbytes_by
+  if not by then return 0 end
+  st.wbytes_by = {}
+  local wback = {}
+  for _, u in pairs(st.up or {}) do if type(u) == "table" and u.node then wback[u.node] = true end end
+  local tot = 0
+  for id, b in pairs(by) do
+    if not wback[id] then tot = tot + b end
+  end
+  return tot
+end
 
 -- the speed kept for this station of that access point, while it is the answer this station
 -- comes from (a station the live feed changed since: none) and not older than RATE_STALE windows
@@ -477,7 +496,7 @@ function M.merge(up, local_st, ctx)
   local_st = local_st or {}
   local t = math.floor(ctx.now or sys.time())
   if not on or not next(st.aps) then
-    st.prev, st.last, st.up, st.gone, st.sig, st.left, st.rate = {}, {}, {}, {}, {}, {}, {}
+    st.prev, st.last, st.up, st.gone, st.sig, st.left, st.rate, st.wbytes = {}, {}, {}, {}, {}, {}, {}, 0
     -- (the moves kept still age out, and a run of moves still gets its Logs line)
     RM.keep_nodes({ [M.SELF] = true }); RM.tick(t)
     return local_st
@@ -897,7 +916,7 @@ function M.init(L, o)
   PASS = o.pass_dir or cfg.ap_pass_dir or "/etc/lookout"
   -- (this router's dashboard port: a feeder's one-line page links to it)
   DASH = tonumber(cfg.server_port) or 8080
-  st.aps, st.round, st.n, st.prev, st.last, st.gone, st.sig, st.up, st.at, st.left, st.rate = {}, nil, 0, {}, {}, {}, {}, {}, nil, {}, {}
+  st.aps, st.round, st.n, st.prev, st.last, st.gone, st.sig, st.up, st.at, st.left, st.rate, st.wbytes = {}, nil, 0, {}, {}, {}, {}, {}, nil, {}, {}, 0
   on = not sys.replay and not cfg.oneshot and cfg.topology ~= "ap"
   if o.on ~= nil then on = o.on end
   exec = o.exec or sys.exec

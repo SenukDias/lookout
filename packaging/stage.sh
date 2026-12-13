@@ -53,6 +53,10 @@ stamp() {
     b=${f##*/}; v=$(hash8 "$f"); r=$(printf '%s' "$b" | sed 's/[.]/[.]/g')
     printf 's|src="%s"|src="%s?v=%s"|g\ns|href="%s"|href="%s?v=%s"|g\n' "$r" "$b" "$v" "$r" "$b" "$v" >> "$_s"
   done
+  if [ -f "$HERE/VERSION" ]; then
+    ver=$(tr -d '\r\n ' < "$HERE/VERSION")
+    [ -n "$ver" ] && printf 's|<meta name="lookout-version" content="">|<meta name="lookout-version" content="%s">|g\n' "$ver" >> "$_s"
+  fi
   for h in "$1"/*.html; do
     [ -f "$h" ] || continue
     sed -f "$_s" "$h" > "$h.stage"
