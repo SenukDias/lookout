@@ -22,6 +22,7 @@
 local sys = require "lookout.sys"
 local json = sys.json
 local LS = require "lookout.sync.libsql"
+local HTTPS = require "lookout.sync.https"
 local LV = require "lookout.sync.levels"
 local SINKS = require "lookout.sync.sinks"
 
@@ -116,14 +117,16 @@ end
 
 function O:command()
   local base = self.ctx.base
-  if self.plain_cmd then return self.ctx.scriptenv .. base .. "/turso-send.sh </dev/null >/dev/null 2>&1 &" end
-  return self.ctx.scriptenv .. base .. "/turso-send.sh " .. shq(self.outbox) .. " " .. shq(self.s.token_file or "") .. " " ..
+  local env = self.ctx.scriptenv
+  if self.s.https_client and self.s.https_client ~= "auto" then env = env .. "LOOKOUT_HTTPS_CLIENT=" .. shq(self.s.https_client) .. " " end
+  if self.plain_cmd then return env .. base .. "/turso-send.sh </dev/null >/dev/null 2>&1 &" end
+  return env .. base .. "/turso-send.sh " .. shq(self.outbox) .. " " .. shq(self.s.token_file or "") .. " " ..
     shq(self.s.url) .. " " .. shq(self.id) .. " " .. shq(self.layout_file) .. " </dev/null >/dev/null 2>&1 &"
 end
 
 ------------------------------------------------------------------ test, read-back (API, CLI)
 local function conn(s, token, run)
-  return { url = s.url:gsub("^libsql://", "https://"):gsub("/+$", ""), token = token, run = run }
+  return { url = LS.http_url(s.url), token = token, run = run, https_client = s.https_client }
 end
 M.conn = conn
 
@@ -142,7 +145,10 @@ M.words = words
 function M.test(s, token, run)
   local c = conn(s, token, run)
   local rows, why = LS.execute(c, "SELECT 1")
-  if not rows then return { ok = false, detail = "Couldn't reach the database: " .. words(why) .. ". Check the address and the token." } end
+  if not rows then
+    local detail = HTTPS.problem(why, s.https_client) or ("Couldn't reach the database: " .. words(why) .. ". Check the address and the token.")
+    return { ok = false, detail = detail }
+  end
   local info, why2 = LS.inspect(c)
   if not info then return { ok = false, detail = "Connected, but couldn't list the tables: " .. tostring(why2) .. ". Check that the token can read the database." } end
   local layout = info.layout == 0 and "none" or info.layout >= 2 and "current" or "old"

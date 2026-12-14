@@ -7,6 +7,28 @@ queue. A slow or broken destination never holds the others back.
 
 Set it up in **Settings → Recording → Cloud sync → Manage**, or with `lookout sync`.
 
+Use the switch beside a saved destination to turn it on or off immediately. Turning it on
+saves the current form, including the data sharing level. For a database, lookout checks
+the connection first and asks before upgrading older tables. Turning it off keeps unfinished
+edits in the form. Use **Save changes** to edit a destination without switching it on or off.
+
+## HTTPS client
+
+Under **Cloud sync → Advanced**, choose the HTTPS client for all databases and webhooks on
+this router. The choice saves immediately, independently of the destination form. The page
+shows which client the next HTTPS request will use.
+
+- **Automatic** (default) uses curl with HTTPS support when available, otherwise OpenSSL.
+- **curl** requires an HTTPS-capable `curl`. You can use Turso without installing `openssl-util`.
+- **OpenSSL** uses `openssl s_client`, provided by `openssl-util` on OpenWrt.
+
+If OpenSSL is missing on OpenWrt, select **OpenSSL** and click **Install and use OpenSSL**.
+The router installs `openssl-util` and checks it before switching. The same option is
+available for curl. If installation fails, the previous choice stays in effect. On firmware
+without a supported package manager, only installed clients are available.
+This choice also applies to connection tests, database setup and history reads. Local HTTP
+and Prometheus are unchanged.
+
 ## Privacy levels
 
 The level decides which tables, and which parts of them, go to a destination. The page calls
@@ -35,8 +57,8 @@ In short:
 
 `/metrics` is always `totals`, whatever its level says.
 
-The page's **Exactly what will be sent** section shows real rows from this router (a five-row
-sample per table from the last minute), filtered for the level you pick, the tables that are
+The page's **Data preview** section shows real rows from this router (up to three
+rows per table from the last minute), filtered for the level you pick, the tables that are
 never sent at that level, and the raw batch as the destination will receive it.
 
 ## Volume
@@ -59,6 +81,7 @@ on standalone installs, in the same syntax:
 
 ```
 config sync 'sync'
+	option https_client 'auto'         # auto | curl | openssl
 	option queue_mb '4'               # rows kept in memory for destinations that are behind
 	option queue_persist '0'          # 1: outboxes on flash (survive a reboot; more writes)
 	option history_source 'auto'      # auto | router | worker | off (below)
@@ -80,7 +103,7 @@ the label and shows it only under Advanced. Without a `label`, a destination is 
 of mode 600 (`/etc/lookout/sink-<id>.token`, or `<data>/sink-<id>.token` on a standalone install).
 The page and `lookout sync` write them; no answer from the router ever contains one.
 
-Addresses must be `https://` or `libsql://`. Plain `http://` is accepted only for addresses on
+Paste a `turso://`, `libsql://` or `https://` database URL directly. Lookout connects over HTTPS for all three. Use `https://` for webhooks. Plain `http://` is accepted only for addresses on
 your own network (RFC 1918, loopback, link-local, `.lan`, `.local`, `.home.arpa`, `.internal`).
 
 ### libSQL: Turso or your own server

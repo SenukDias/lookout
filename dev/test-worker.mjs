@@ -23,7 +23,9 @@ const TOKEN = `${head}.${body}.${b64u(sig)}`;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (url, init) => String(url) === `https://${TEAM}/cdn-cgi/access/certs`
   ? Promise.resolve(new Response(JSON.stringify({ keys: [jwk] })))
-  : realFetch(url, init);
+  : ["https://db.test.turso.io/v2/pipeline", "https://db.test.turso.io:8443/db/v2/pipeline"].includes(String(url)) ? realFetch(BASE + "/v2/pipeline", init)
+  : String(url).startsWith(BASE + "/") ? realFetch(url, init)
+  : Promise.reject(new Error("Unexpected test URL: " + url));
 
 let n = 0, failed = 0;
 function check(what, got, want) {
@@ -50,6 +52,12 @@ let w = await worker();
 check("no Access token: 403", (await get(w, "/lt/hello", {}, false))[0], 403);
 check("layout 1 hello", await get(w, "/lt/hello"), [200, { n: 2, first: "2026-12-01", last: "2026-12-02", router: null, routers: [] }]);
 check("layout 1 days", await get(w, "/lt/days?from=2026-12-02"), [200, { days: { "2026-12-02": { rx: 2 } }, out: [] }]);
+
+check("Turso dashboard URL over HTTPS", (await get(await worker(), "/lt/hello", { TURSO_URL: "turso://db.test.turso.io" }))[1].n, 2);
+
+for (const url of ["turso://db.test.turso.io/", "turso://db.test.turso.io:8443/db/", "libsql://db.test.turso.io:8443/db///", "https://db.test.turso.io:8443/db/"]) {
+  check("pipeline path for " + url, (await get(await worker(), "/lt/hello", { TURSO_URL: url }))[1].n, 2);
+}
 
 // layout 2: two routers; ?router= and LOOKOUT_ROUTER pick; with neither the Worker refuses (409)
 // rather than guess (phase 9); with one router that one is used
