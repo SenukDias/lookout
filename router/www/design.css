@@ -37,6 +37,10 @@
 
 /* surfaces: cards are a 1 px border on the card tone, 12 px corners */
 [data-redesign] .card,[data-redesign] :is(#v-clients,#v-topo,#v-flows) .card,[data-redesign] .keycard,[data-redesign] .dlgc{border-radius:12px}
+:root[data-redesign] svg.brand{flex:none}
+:root[data-redesign] img.bimg{object-fit:contain}
+:root[data-redesign][data-theme="dark"] .bimg.wiz{filter:brightness(0) invert(1)}
+:root[data-redesign] #v-clients .dtitle p{margin-top:4px;line-height:1.4;overflow-wrap:anywhere}
 [data-redesign] :is(#v-clients,#v-topo,#v-flows) .card{box-shadow:0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.04)}
 [data-redesign][data-theme="dark"] :is(#v-clients,#v-topo,#v-flows) .card{box-shadow:0 0 0 1px var(--line)}
 [data-redesign] .nv .kv > div,[data-redesign] .nv .hb2 > div{border-top:0}
@@ -350,7 +354,7 @@
 :root[data-redesign] #v-clients .icbtn:disabled{opacity:.64; cursor:default}
 :root[data-redesign] #v-clients .listtools :is(.search,.field){height:32px; margin:0}
 :root[data-redesign] #v-clients .listtools .search{flex:1; min-width:0}
-:root[data-redesign] #v-clients .listtools .field{width:auto; max-width:50%; padding-inline:8px; font:inherit}
+:root[data-redesign] #v-clients .listtools .field{width:auto; max-width:50%; padding-inline-start:8px; font:inherit}
 :root[data-redesign] #v-clients .deviceempty:not([hidden]){display:grid; justify-items:center; gap:var(--s2, 8px); text-align:center; color:var(--t2); padding:var(--s8, 32px) var(--s4, 16px)}
 :root[data-redesign] #v-clients .deviceempty b{color:var(--t1)}
 :root[data-redesign] #v-clients .deviceempty .btn{min-height:32px}
@@ -358,7 +362,7 @@
 :root[data-redesign] #v-flows .flowfilters{display:flex; gap:var(--s2, 8px); align-items:center}
 :root[data-redesign] #v-flows .flowfilters :is(.search,.field){height:32px; margin:0}
 :root[data-redesign] #v-flows .flowfilters .search{flex:1; min-width:0; max-width:264px}
-:root[data-redesign] #v-flows .flowfilters .field{width:auto; max-width:45%; padding-inline:8px; font:inherit}
+:root[data-redesign] #v-flows .flowfilters .field{width:auto; max-width:45%; padding-inline-start:8px; font:inherit}
 :root[data-redesign] #v-flows .flowempty{display:grid; justify-items:center; gap:var(--s2, 8px)}
 :root[data-redesign] #v-flows .flowempty b{color:var(--t1)}
 :root[data-redesign] #v-flows .flowempty .btn{min-height:32px}
@@ -422,6 +426,28 @@
 [data-redesign] #updDlg .dlgc > .updn{flex:0 1 auto; max-height:28rem; min-height:4.5rem}
 @media (max-width:600px){ [data-redesign] #updDlg{margin-top:16px} }
 
+/* Keep the arrow inside the field and leave space for the selected value. */
+:root[data-redesign] select:is(.field,.ssel,.vsel,.xsel,#v-sync .xin){
+  appearance:none; -webkit-appearance:none; text-overflow:ellipsis; padding-right:32px;
+  background-repeat:no-repeat; background-position:right 12px center; background-size:10px 6px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23878790' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+[data-redesign] select:enabled{cursor:pointer}
+@media (forced-colors:active){
+  :root[data-redesign] select:is(.field,.ssel,.vsel,.xsel,#v-sync .xin){appearance:auto; -webkit-appearance:auto; background-image:none}
+}
+
+/* Device editor */
+[data-redesign] #dlg.device-edit{margin:auto}
+[data-redesign] #dlg.device-edit .dlgc{grid-template-columns:minmax(0,1fr); max-height:calc(100dvh - 32px); overflow:auto}
+[data-redesign] #dlgIcon{display:grid; gap:6px}
+[data-redesign] #dlgIcon .icon-row{display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+[data-redesign] #iconPreview{display:grid; place-items:center; width:44px; height:44px; background:var(--soft); border-radius:10px}
+[data-redesign] img.user-icon{border-radius:20%; flex:none}
+[data-redesign] #dlg.device-edit .btn{height:36px}
+[data-redesign] #dlgTypeNote:empty,[data-redesign] #iconStatus:empty{display:none}
+[data-redesign] #iconRemove{min-height:36px; color:var(--t2)}
+[data-redesign] #iconRemove:hover{color:var(--red-t)}
+
 /* the confirm dialog's list of what a choice changes (ask({ list })) */
 [data-redesign] .dlgl{display:grid; grid-template-columns:auto 1fr; gap:8px 16px; margin:0; font-size:13px; line-height:1.4}
 [data-redesign] .dlgl[hidden]{display:none}
@@ -465,8 +491,7 @@
 [data-redesign] #v-logs .tagx{background:none; box-shadow:none; padding:0 4px 0 0; font-weight:600; font-size:12px}
 [data-redesign] #v-logs .nod .linkbtn.blue{color:var(--blue); font-weight:500}
 /* Settings: native select control matching the shared 8px / 32px (36px phone) control tokens */
-:root[data-redesign] #v-settings .ssel{height:32px; min-width:190px; max-width:260px; padding:0 30px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); text-overflow:ellipsis;
-  appearance:none; -webkit-appearance:none; cursor:pointer; background:var(--card) no-repeat right 10px center / 10px 6px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2371717A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+:root[data-redesign] #v-settings .ssel{height:32px; min-width:190px; max-width:260px; padding:0 32px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); background-color:var(--card)}
 :root[data-redesign][data-theme="dark"] #v-settings .ssel{background-color:rgba(255,255,255,.035)}
 :root[data-redesign] #v-settings .ssel:hover{background-color:var(--soft)}
 :root[data-redesign] #v-settings .ssel:focus-visible{outline:2px solid var(--blue); outline-offset:1px}
@@ -474,4 +499,3 @@
 @media (max-width:760px){
   :root[data-redesign] #v-settings .ssel{height:36px; font-size:16px; width:100%; max-width:100%}
 }
-

@@ -47,10 +47,16 @@ end
 
 local function state(L, mac, private, erase, set)
   local p = L.cfg.run_dir .. "/state.json"
+  -- Do not serve a pre-toggle snapshot to clients reusing the previous event list.
+  sys.remove(L.cfg.run_dir .. "/state.ev")
+  sys.remove(L.cfg.run_dir .. "/state-slim.json")
   local doc = sys.loadjson(p, nil)
   if not doc then return true end
+  -- Match the next normalized document immediately, without deleting the user's setting.
+  local choice = not private and L.names and L.names["type:" .. mac] or nil
   for _, d in ipairs(doc.devices or {}) do
     if d.mac == mac then
+      d.device_type = choice
       d.private = private or nil
       if private or erase then
         d.first_seen, d.last_seen, d.roams, d.roams_today, d.roam_sig = nil, nil, nil, nil, nil
@@ -62,6 +68,7 @@ local function state(L, mac, private, erase, set)
   for i = #(doc.offline or {}), 1, -1 do
     local d = doc.offline[i]
     if d.mac == mac then
+      d.device_type = choice
       if erase then table.remove(doc.offline, i)
       elseif private then
         d.private, d.last_seen, d.left_at, d.left_why = true, nil, nil, nil
@@ -91,7 +98,10 @@ function M.set(L, mac, enabled)
     L.privacy[mac] = old
     return nil, "Could not save privacy mode."
   end
-  if enabled then clear_live(mac, set) end
+  if enabled then
+    clear_live(mac, set)
+    require("lookout.analytics.identity").forget(L, mac)
+  end
   if old and not enabled then US.resume(mac) end
   if S.state.snapshot_dir and not S.snapshot(sys.now(), true) then return nil, "Could not save privacy mode to history storage." end
   if not state(L, mac, enabled, false, set) then return nil, "Could not refresh device state." end
@@ -105,6 +115,7 @@ function M.erase(L, mac)
   if not ok then return nil, err end
   local P = L.P
   P.dev[mac], P.seen[mac] = nil, nil
+  require("lookout.analytics.identity").forget(L, mac)
   events(P.events, mac)
   Roam.erase(mac)
   clear_live(mac, set)

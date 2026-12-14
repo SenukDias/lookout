@@ -24,6 +24,7 @@ T.test("validate: the fixed list, argument kinds, optional and dropped arguments
   T.eq(select(2, validate("block", "02:00:5e:00:00:0a")), "args")
   T.same(validate("rename", { mac = "02:00:5e:00:00:0a", name = 'TV <"living">\n' }), { mac = "02:00:5e:00:00:0a", name = "TV living" })
   T.same(validate("rename", { mac = "02:00:5e:00:00:0a" }), { mac = "02:00:5e:00:00:0a" })
+  T.eq(select(2, validate("rename", { mac = "02:00:5e:00:00:0a", device_type = "bogus" })), "device_type")
   T.same(validate("capture", { mac = "02:00:5e:00:00:0a", ip = "10.0.0.7" }), { mac = "02:00:5e:00:00:0a", ip = "10.0.0.7" })
   for _, ip in ipairs({ "10.0.0.256", "10.0.0", "010.0.0.1", "10.0.0.1; reboot" }) do
     T.eq(select(2, validate("capture", { mac = "02:00:5e:00:00:0a", ip = ip })), "ip", ip)
@@ -369,6 +370,18 @@ local function fakes(log, ro)
                                                       allow = function(_, d, yes) log[#log + 1] = "allow " .. d .. " " .. tostring(yes); return d ~= "bad" end } }
 end
 
+T.test("actions: a full icon store refuses a new icon without changing the name", function()
+  local _, run, data = fresh()
+  local H = actions.new({ cfg = {}, base = "/nonexistent", data = data, run = run })
+  local mac, path = "02:00:5e:00:00:01", data .. "/names.json"
+  local full = { [mac] = "Old", ["icon:02:00:5e:00:00:02"] = string.rep("a", 256 * 1024) }
+  T.writef(path, sys.json.stringify(full))
+  T.eq(select(2, H.rename({ mac = mac, name = "New", icon = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAZElEQVR4nO3PMQ0AIADAMCQhC_0YABEcDcmO_d2Ya5-fGxrQgAY0oAENaEADGtCABjSgAQ1oQAMa0IAGNKABDWhAAxrQgAY0oAENaEADGtCABjSgAQ1oQAMa0IAGNKABDWjAaxeV0NJLd7ddhAAAAABJRU5ErkJggg==" })), "icons_full")
+  T.eq(sys.loadjson(path)[mac], "Old")
+  H.rename({ mac = "02:00:5e:00:00:02", icon = "" })
+  T.same(sys.loadjson(path), { [mac] = "Old" })
+end)
+
 T.test("actions: names, blocks and kicks through the chosen probes, ad block, Wi-Fi rooms, capture", function()
   local _, run, data = fresh()
   local ran = {}
@@ -377,6 +390,12 @@ T.test("actions: names, blocks and kicks through the chosen probes, ad block, Wi
                           probe = function(dom) return P[dom] end })
   T.same(H.rename({ mac = "02:00:5e:00:00:0a", name = "Phone" }), { ok = true, name = "Phone" })
   T.same(sys.loadjson(data .. "/names.json"), { ["02:00:5e:00:00:0a"] = "Phone" })
+  local mac = "02:00:5e:00:00:0a"
+  H.rename({ mac = mac, device_type = "light" })
+  H.rename({ mac = mac, name = "Desk" })
+  T.same(sys.loadjson(data .. "/names.json"), { [mac] = "Desk", ["type:" .. mac] = "light" })
+  H.rename({ mac = mac, name = "Desk", device_type = "auto" })
+  T.same(sys.loadjson(data .. "/names.json"), { [mac] = "Desk" })
   T.ok(sys.exists(run .. "/reload"), "reload requested")
   H.rename({ mac = "02:00:5e:00:00:0a" })
   T.same(sys.loadjson(data .. "/names.json"), {})

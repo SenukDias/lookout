@@ -56,6 +56,7 @@ T.test("privacy: a previously seen offline device stays manageable without expos
   local now = math.floor(sys.now())
   L.P.seen[A] = now - 60
   L.names[A] = "Offline device"
+  L.names["type:" .. A] = "printer"
   local function state(offline)
     return require("lookout.normalize").build(L, { t = now, up_s = 100, cpu_pct = 1, down_bps = 0, up_bps = 0,
       devs = {}, stations = {}, apps = {}, retryhist = {}, offline = offline })
@@ -63,18 +64,42 @@ T.test("privacy: a previously seen offline device stays manageable without expos
   local _, offline = D.step(now, 1, {})
   local doc = state(offline)
   T.eq(doc.offline[1].last_seen, now - 60)
+  T.eq(doc.offline[1].device_type, "printer")
   local path = L.cfg.run_dir .. "/state.json"
   T.ok(sys.writef(path, sys.json.stringify(doc)))
   T.ok(Privacy.set(L, A, true))
   for _, d in ipairs({ sys.loadjson(path, {}).offline[1], state(offline).offline[1] }) do
     T.eq(d.mac, A); T.eq(d.name, "Offline device"); T.eq(d.private, true)
-    T.eq(d.last_seen, nil); T.eq(d.roams, nil)
+    T.eq(d.last_seen, nil); T.eq(d.roams, nil); T.eq(d.device_type, nil)
   end
   T.ok(Privacy.set(L, A, false))
   T.eq(sys.loadjson(path, {}).offline[1].last_seen, now - 60)
   T.eq(state(offline).offline[1].last_seen, now - 60)
+  T.eq(sys.loadjson(path, {}).offline[1].device_type, "printer")
   T.ok(Privacy.erase(L, A))
   T.eq(#sys.loadjson(path, {}).offline, 0)
+end)
+
+T.test("privacy: hide manual type in the immediate and rebuilt live state, restore on resume", function()
+  local L = start(T.tmpdir())
+  L.rsys, L.lat, L.rad, L.vcall = {}, {}, {}, function() end
+  L.names["type:" .. A] = "light"
+  local function state()
+    return require("lookout.normalize").build(L, { t = sys.time(), up_s = 100, cpu_pct = 1, down_bps = 0, up_bps = 0,
+      devs = { { mac = A, ip = IP1, band = 5, using = {} } }, stations = {}, apps = {}, retryhist = {}, offline = {} })
+  end
+  local path = L.cfg.run_dir .. "/state.json"
+  T.ok(sys.writef(path, sys.json.stringify(state())))
+  T.eq(state().devices[1].device_type, "light")
+  local slim, rev = L.cfg.run_dir .. "/state-slim.json", L.cfg.run_dir .. "/state.ev"
+  T.ok(sys.writef(slim, sys.readf(path))); T.ok(sys.writef(rev, "old"))
+  T.ok(Privacy.set(L, A, true))
+  T.eq(sys.readf(slim), nil); T.eq(sys.readf(rev), nil)
+  T.eq(sys.loadjson(path).devices[1].device_type, nil)
+  T.eq(state().devices[1].device_type, nil)
+  T.ok(Privacy.set(L, A, false))
+  T.eq(sys.loadjson(path).devices[1].device_type, "light")
+  T.eq(state().devices[1].device_type, "light")
 end)
 
 T.test("privacy: resumed flows exclude paused bytes and do not log existing connections as new", function()
@@ -198,4 +223,64 @@ T.test("erase: removes device rows from unsent SQL and webhook files, not networ
   end
   local sample = sys.loadjson(run .. "/sync.json", {}).sample.devices
   T.eq(#sample, 1); T.eq(sample[1].v[1], B)
+end)
+
+T.test("identity: fresh fields survive a restart and IP change without being renewed by reads", function()
+  local ID = require "lookout.analytics.identity"
+  local dir, now = T.tmpdir(), sys.time()
+  local L = start(dir)
+  ID.leases(L, { { mac = A, ip = "2001:db8::1", hostname = "Office-iPad" },
+    { mac = A, ip = IP1 }, { ip = IP2, hostname = "Unknown" } }, now)
+  ID.announce(L, A, { name = "Office tablet", services = { "airplay" } }, now)
+  ID.announce(L, A, { model = "iPad14,3", services = { "companion" } }, now + 60)
+  T.ok(sys.writef(dir .. "/data/hist.json", sys.json.stringify(L.P)))
+  L = start(dir)
+  ID.leases(L, {}, now + 90)
+  local d = { mac = A, ip4 = IP2, name = "My tablet" }
+  ID.fill(L, d, now + 90)
+  T.eq(d.name, "My tablet"); T.eq(d.host, "Office-iPad")
+  T.same(d.mdns, { name = "Office tablet", model = "iPad14,3", services = { "airplay", "companion" } })
+  local changed = { mac = A, host = "New host", mdns = { name = "New name", services = {} } }
+  ID.fill(L, changed, now + 91)
+  T.eq(changed.host, "New host"); T.eq(changed.mdns.name, "New name"); T.eq(changed.mdns.model, nil)
+  d = { mac = A }; ID.fill(L, d, now + 86400)
+  T.eq(d.host, nil); T.same(d.mdns, { model = "iPad14,3", services = { "companion" } })
+  ID.prune(L, now + 86460)
+  T.eq(L.P.device_meta[A], nil)
+end)
+
+T.test("identity: prefer current DHCPv4, skip expired and private data, erase remembered metadata", function()
+  local ID = require "lookout.analytics.identity"
+  local L, now = start(T.tmpdir()), sys.time()
+  local hosts, _, addresses = ID.leases(L, { { mac = A, hostname = "Office", ip = IP1 }, { mac = A, hostname = "Other", ip = "2001:db8::2" },
+    { mac = B, hostname = "Expired", ip = IP2, expires = now - 10 } }, now)
+  T.eq(hosts[IP2], nil); T.eq(addresses[B], nil)
+  local d = { mac = A }; ID.fill(L, d, now); T.eq(d.host, "Office")
+  local other = { mac = B, ip4 = IP1, host = "Office" }
+  ID.fill(L, other, now); T.eq(other.host, nil)
+  T.ok(Privacy.set(L, A, true)); T.eq(L.P.device_meta[A], nil)
+  ID.announce(L, A, { name = "Private" }, now); T.eq(L.P.device_meta[A], nil)
+  ID.announce(L, B, { name = "Bedroom" }, now); T.ok(L.P.device_meta[B])
+  T.ok(Privacy.erase(L, B)); T.eq(L.P.device_meta[B], nil)
+  T.eq(sys.loadjson(L.cfg.data_dir .. "/hist.json", {}).device_meta[B], nil)
+end)
+
+T.test("identity: conflicting device details retire old services at the same MAC", function()
+  local ID = require "lookout.analytics.identity"
+  local L, now = start(T.tmpdir()), sys.time()
+  local function lease(host, ip)
+    ID.leases(L, { { mac = A, hostname = host, ip = ip } }, now)
+    local d = { mac = A, ip4 = ip }
+    ID.fill(L, d, now)
+    return d
+  end
+  lease("Office", IP1)
+  ID.announce(L, A, { model = "Printer", services = { "printer" } }, now)
+  T.eq(lease("office", IP2).mdns.model, "Printer")
+  T.eq(lease("iPhone", IP2).mdns, nil)
+  ID.announce(L, A, { model = "Printer", services = { "printer" } }, now)
+  ID.announce(L, A, { model = "iPhone15,2" }, now)
+  local d = { mac = A }
+  ID.fill(L, d, now)
+  T.same(d.mdns, { model = "iPhone15,2", services = {} })
 end)

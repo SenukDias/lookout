@@ -23,6 +23,11 @@ def name(v):
 def room(v):
     n = re.sub(r'[\x00-\x1f\x7f<>"]', '', str(v if v is not None else '')).strip()[:32]
     return (n, None) if n else (None, 'room')
+def device_icon(v):
+    if v == '' or (isinstance(v, str) and 80 <= len(v) <= 13312 and len(v) % 4 == 0 and
+                   re.fullmatch(r'iVBORw0KGgoAAAANSUhEUgAAADAAAAAw[A-Za-z0-9_-]+={0,2}', v)):
+        return v, None
+    return None, 'device_icon'
 def domain(v):
     d = v.lower().strip() if isinstance(v, str) else ''
     return (d, None) if len(d) <= 253 and re.fullmatch(r'[a-z0-9][a-z0-9.\-_]*', d) else (None, 'domain')
@@ -32,6 +37,12 @@ def peer_id(v): return (v.lower(), None) if isinstance(v, str) and re.fullmatch(
 def band(v):
     v = '' if v is None else str(v)
     return (v, None) if v in ('2.4', '5', '6') else (None, 'band')
+def device_type(v):
+    choices = ('auto', 'pc', 'laptop', 'phone', 'tablet', 'tv', 'light', 'camera', 'speaker', 'plug',
+               'climate', 'console', 'printer', 'server', 'gw', 'iot', 'wearable', 'vacuum', 'appliance',
+               'media', 'hub', 'sensor', 'lock', 'network', 'storage', 'board', 'vehicle', 'energy', 'audio', 'reader')
+    return (v, None) if v in choices else (None, 'device_type')
+
 def dns_provider(v):
     return (v, None) if isinstance(v, str) and v in ('google', 'cloudflare', 'isp') else (None, 'provider')
 def num(v):
@@ -195,7 +206,7 @@ def vpn_conf(v):
 
 # spool.lua ACTIONS, the dashboard's part ("?": optional)
 ACTIONS = {
-    'block': {'mac': mac}, 'unblock': {'mac': mac}, 'rename': {'mac': mac, 'name?': name}, 'capture': {'mac': mac, 'ip?': ip4},
+    'block': {'mac': mac}, 'unblock': {'mac': mac}, 'rename': {'mac': mac, 'icon?': device_icon, 'name?': name, 'device_type?': device_type}, 'capture': {'mac': mac, 'ip?': ip4},
     'device_privacy': {'mac': mac, 'enabled': boolean}, 'erase_history': {'mac': mac},
     'adblock': {'on': boolean}, 'adblock_update': {}, 'adblock_allow': {'domain': domain, 'allow?': boolean},
     'geo_update': {}, 'update_check': {}, 'update_install': {}, 'adguard_install': {}, 'adguard_remove': {}, 'adguard_login': {}, 'adguard_drop_list': {}, 'dns_provider': {'provider': dns_provider},

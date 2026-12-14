@@ -174,6 +174,53 @@ file is at most 10 min older than the reboot.
 - `caps.<feature>.ok/why` decide what the UI shows; `devices[].link.type` can be `unknown`.
 - Lazy-loaded view scripts: `router/www/index.html` keeps core scripts eager and declares view-only scripts (`aps.js`, `vpn.js`, `world.js`, `map.js`, `wifi.js`, `channels.js`, `perf.js`, `sync.js`, `remote.js`) inside `<template id="lkLazy">` with space-separated `data-for` view names (so `packaging/stage.sh` still version-stamps every `src="..."`). `needScripts(view)` in `router/www/app.js` loads a view's scripts in order on first navigation, re-renders once loaded, and toasts once while allowing retry on error. `poll()` skips model rebuild and DOM repaint when `stateSig(raw)` (`ts`, `router.uptime_s`, device/event counts, `you.mac`) has not changed since the last completed render.
 
+### Device recognition
+
+`router/www/identity.js` classifies the view model in the browser. `device-rules.js` holds
+the versioned local data, shipped by the `router/www` tree and stamped separately by
+`packaging/stage.sh`. The router also asks unnamed neighbours for their local hostname over mDNS. `analytics/mdns.lua` reads `ci` only from
+accessory TXT records. `normalize.lua` exposes it as optional `mdns.category`.
+
+Manual type wins for classification. Automatic evidence ranks explicit model and accessory category first,
+then model words, type-specific services, specialist maker hints, hostname and advertised
+name, custom name, and generic words. Independent sources break ties within a rank.
+An unresolved tie stays unknown. A tab remembers only identified types, up to 256 entries
+for 24 hours. Only an offline row without a type clue can use the remembered type.
+A new live row missing evidence or contradicting that type evicts it. Offline rows cannot
+extend the time. A changed DHCP hostname, local hostname, model or maker clears the router's
+old observations for that MAC and its in-memory mDNS records. IP changes alone do not.
+Privacy mode and sign-out clear tab entries. Privacy mode hides the manual type in the
+live and offline state while retaining the choice in `names.json`. Private edits omit
+`device_type` so a rename cannot reset the hidden choice.
+
+Brand and type are independent. `device-rules.js` maps product families and brand names
+to bundled `LOOKOUT_BRAND` keys in `icons.js`. An automatic device uses the brand mark
+when available; otherwise `devIcon` uses the type or question mark. Manual type selection
+suppresses the mark without changing maker or model. Topology uses the same renderer
+with `inSvg` for embedded PNGs. Uploaded icons take precedence in both views.
+The signed-in dashboard loads them once from `device_icons`, separately from live state.
+After a failure the next poll at least 30 seconds later retries. Opening the editor can
+retry sooner. A late response cannot replace an icon edited during the request.
+
+To contribute a rule:
+
+1. Add an anonymized `[input, expectedType, optionalConfidence]` case in
+   `tests/fixtures/device-types.json`. Include a near miss for ambiguous words. Use a
+   synthetic suffix, never someone's full MAC, hostname or traffic history.
+2. Edit `router/www/device-rules.js`. Use six lowercase hex digits per IEEE MA-L prefix.
+   Set the type hint to `null` for makers of several kinds of devices. Names match lowercase
+   words separated by spaces; model patterns see the original model string.
+3. Bump `version` when recognition changes so tabs discard stale matches. For a new type,
+   add its label in `identity.js`, SVG in `app.js`, and choices in `actions.lua`,
+   `dev/mock_spool.py` and `docs/schema/state.v2.schema.json`.
+4. Run `node dev/test-ui.mjs`, `python3 dev/check-schema.py` and `dev/test.sh spool parsers golden packaging`.
+   Submit the rule, fixtures and source of the mapping together in a pull request.
+
+For an expanded maker list, set `LOOKOUT_OUI_FILE=/absolute/path/to/oui.txt` when
+running `packaging/stage.sh`. `packaging/makers.py` reads a local IEEE MA-L text registry
+and appends labels to the staged rules before hashing. The source tree stays unchanged.
+No download at build or runtime. Curated prefixes take priority over the optional list.
+
 ### Phase 5: generic probes
 
 Done and integrated; see "Phase 5 probes" and "Integration notes" below. Still to write:
@@ -2528,7 +2575,7 @@ refuses a handler for a name its feature is not listed for):
 | Action | Arguments (kinds) | Handler |
 |---|---|---|
 | `block`, `unblock`, `kick` | `mac` | chosen `fw` probe `:block/:unblock`, `wifi` probe `:kick`; `blocked.json` |
-| `rename` | `mac`, `name?` (no control chars, `<>"`, 40) | `names.json` |
+| `rename` | `mac`, `name?` (no control chars, `<>"`, 40), `device_type?` (auto clears), `icon?` (48 × 48 PNG as URL-safe base64, empty clears, omitted preserves) | `names.json` stores `type:<mac>` and `icon:<mac>` alongside names. Signed-in `GET op=device_icons` returns just the icons outside the state feed. Limit 13 KiB encoded per icon and 256 KiB total. |
 | `capture` | `mac`, `ip` (dotted quad, inside `lan4`; checked as root) | tcpdump 30 s into `<run>/cap-<mac>.pcap` |
 | `adblock`, `adblock_update`, `adblock_allow` | `on` bool; -; `domain` (`[a-z0-9.-_]`), `allow?` | chosen `adblock` probe (AdGuard Home: refused) |
 | `wifi_save`, `wifi_del` | `room`, `band?` 2.4/5/6, `sig? link? rt?` numbers, `dev?` mac, `only?` | `wifi.json` |
@@ -2969,6 +3016,20 @@ typed habit, an old copy of `start.sh` restored by a rollback, notes in the READ
 `stop.sh` and `rename-from-netdash.sh` both look for it. `tests/unit/golden_test.lua` runs the shim
 against the golden oneshot output, so it cannot rot. Delete it (and drop it from `build.sh` and
 `install.sh`'s chmod line) one release after the Airtel rename has been deployed.
+
+## Remembering device metadata
+
+`analytics/identity.lua` keeps up to 256 MACs in `P.device_meta` in the normal local
+`hist.json` save cycle. Each field expires 24 hours after observation. IPv4 and IPv6
+leases with a MAC can supply a hostname. The mDNS parser records each fresh answer before
+combining live service records, and drops IP associations when the neighbour changes.
+The regular mDNS query rotates through up to eight unnamed main-LAN neighbours for reverse
+PTR records. Private devices are excluded from these questions and from the saved cache.
+Only address records matching the reply source can supply a local hostname.
+
+`normalize.build` fills missing fields on online and offline dashboard rows. The original
+samples used by cloud sync stay unchanged. Manual names take priority on the dashboard.
+Erasing history clears both the MAC entry and any live mDNS entry for it.
 
 ## Per-device privacy
 

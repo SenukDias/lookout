@@ -19,7 +19,7 @@ A DNS health warning appears when the resolver keeps answering lookups but no ne
 
 ### Devices
 
-Filter devices by status, Wi-Fi band, or type, and search by name, IP, MAC, or active app. Choose **Most traffic**, **Name A–Z**, or **Last seen** to sort the list. Open the Devices options menu and choose **Download shown devices (CSV)** to export the filtered list in the displayed order. Your current device carries a **You** badge.
+Filter devices by status, Wi-Fi band, or type. Search by name, manufacturer, model, type, IP, MAC, or active app. Choose **Most traffic**, **Name A–Z**, or **Last seen** to sort the list. Open the Devices options menu and choose **Download shown devices (CSV)** to export the filtered list in the displayed order. Your current device carries a **You** badge.
 
 Open any device to see:
 
@@ -27,9 +27,26 @@ Open any device to see:
 - A 24-hour signal and activity chart, connectivity logs, and active connections
 - Controls to rename the device, block its internet access, route it through a [per-device VPN](/docs/per-device-vpn), or capture 30 seconds of traffic as a `.pcap` file
 
-Devices advertising over mDNS (AirPlay, Google Cast, HomeKit) appear by name instead of MAC address.
+Devices show a brand logo when Lookout recognizes the brand and has its logo. Otherwise, they show a device type icon or a question mark if the type is unknown. The device header shows the type and manufacturer when known. Select **Daily usage** to open **Logs** filtered to that device.
 
-![Devices list with live bandwidth and active apps](/screens/devices.png)
+Lookout uses names from DHCPv4 and DHCPv6 leases and local announcements such as AirPlay, Google Cast and HomeKit. It also asks unnamed neighbours on the main LAN for their local hostname. When a device sleeps, changes IP address or stops announcing its name, Lookout can reuse details it learned for the same MAC address in the last 24 hours. A different reported hostname, manufacturer or model clears earlier details. Two devices using the same MAC address can still look alike when neither reports anything distinctive.
+
+If a device still has no name, open Lookout on that device over your home Wi-Fi and find the **You** badge. Rename it from the device page. Your name takes priority. A device that changes its private Wi-Fi address can appear as a new device.
+
+Select the pencil beside the type to open **Name and type**. The dialog shows the model and advertised services when available and explains how Lookout chose the type.
+
+- **Confirmed by you** means you chose the type.
+- **Identified** means the device reported a recognizable model, accessory category or service, such as printing.
+- **Likely** means clues such as the hostname or manufacturer suggest a type. For example, Lookout can recognize "Downlight TV left" as a light.
+- **Unknown device** means the clues are missing or conflict. A manufacturer can be known even when the type is not.
+
+To use a type icon, choose a **Device type** and select **Save**. The router remembers your choice by MAC address, even while the device is offline. Choose **Automatic** to restore type detection. Privacy mode hides your saved type until you turn privacy mode off. Leave the name blank to keep automatic naming. Renaming a device does not hide its original hostname from detection.
+
+To use your own image, choose **Upload icon** in **Name and type**. Pick a PNG, JPEG or WebP up to 5 MB, check the preview and select **Save**. The image replaces the logo or type icon without changing the type. Select **Change icon** to replace it or **Remove** and **Save** to restore the default icon. If saved icons fail to load, Lookout retries automatically. You can still edit the name and type while it retries.
+
+![Downlight TV left with its editable Light and WiZ label and Daily usage shortcut](/screens/device-recognition.png)
+
+[Wide desktop](/screens/device-wide.png) · [Phone](/screens/device-phone.png) · [Name and type](/screens/device-type.png) · [Custom icon preview](/screens/device-icon.png) · [Active apps](/screens/devices.png)
 
 ### Insights
 

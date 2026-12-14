@@ -318,11 +318,38 @@ T.test("api: distinguish missing history, unreadable history and failed room wri
   os.execute("rm -rf " .. S.tmp)
 end)
 
+T.test("api: a device icon stays through a rename and clears separately through the spool", function()
+  local S, json = site(), require("lookout.sys").json
+  local mac, png = "02:00:5e:00:00:01", "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAZElEQVR4nO3PMQ0AIADAMCQhC_0YABEcDcmO_d2Ya5-fGxrQgAY0oAENaEADGtCABjSgAQ1oQAMa0IAGNKABDWhAAxrQgAY0oAENaEADGtCABjSgAQ1oQAMa0IAGNKABDWjAaxeV0NJLd7ddhAAAAABJRU5ErkJggg=="
+  local function icons()
+    local _, status, body = S.call("device_icons")
+    T.eq(status, "200")
+    return json.parse(body).icons
+  end
+  T.eq(select(2, S.call("device_icons", nil, { HTTP_COOKIE = "" })), "401")
+  T.eq(select(2, S.call("rename", json.stringify({ mac = mac, name = "TV", icon = png }))), "200")
+  T.same(icons(), { [mac] = png })
+  S.call("rename", json.stringify({ mac = mac, name = "Screen" }))
+  T.same(icons(), { [mac] = png })
+  for _, bad in ipairs({ "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8_9hAAAAGUlEQVR4nGMwyPj0nxLMMGrAqAGjBgwXAwAdu4kfOp2sAAAAAABJRU5ErkJggg==", png .. "!!!!", png .. string.rep("a", 13312), true }) do
+    T.eq(select(2, S.call("rename", json.stringify({ mac = mac, icon = bad }))), "400")
+  end
+  T.same(icons(), { [mac] = png })
+  T.eq(select(2, S.spooled("rename", json.stringify({ mac = mac, name = "Screen", icon = "" }))), "202")
+  S.collector()
+  T.same(icons(), {})
+  T.same(json.parse(T.readf(S.data .. "/names.json")), { [mac] = "Screen" })
+  os.execute("rm -rf " .. S.tmp)
+end)
+
 T.test("api: write actions as root run in the request (tarball path)", function()
   local S = site()
   local _, st, body = S.call("rename", '{"mac":"02:00:5E:00:00:01","name":"TV <x>"}')
   T.eq(st, "200"); T.same(require("lookout.sys").json.parse(body), { ok = true, name = "TV x" })
   T.same(require("lookout.sys").loadjson(S.data .. "/names.json"), { ["02:00:5e:00:00:01"] = "TV x" })
+  _, st = S.call("rename", '{"mac":"02:00:5E:00:00:01","name":"","device_type":"camera"}')
+  T.eq(st, "200")
+  T.same(require("lookout.sys").loadjson(S.data .. "/names.json"), { ["type:02:00:5e:00:00:01"] = "camera" })
   T.eq(S.pending(), 0, "nothing queued")
   _, st, body = S.call("wifi_save", '{"room":"Hall","only":true,"band":"5","sig":-50}')
   T.eq(st, "200"); T.match(body, '"n":"Hall"')

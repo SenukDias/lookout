@@ -3,6 +3,37 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## 1.0.6
+
+### Changed
+
+- **Devices** (#28, #69, #75) uses local names, models and advertised services to
+  identify devices. Search by manufacturer or model and open **Name and type** to
+  see why a device matched, choose a different type or upload a custom icon.
+- **Daily usage** opens logs filtered to the selected device.
+- **Privacy mode** hides the saved device type until you turn it off. Renaming a
+  private device preserves that choice.
+- **Cloud sync** (#70, #80) lets you choose Automatic, curl or OpenSSL for databases
+  and webhooks. Automatic prefers curl with HTTPS support and falls back to OpenSSL.
+  On supported routers, you can install a missing client directly from **Advanced**.
+- Destination switches take effect immediately. Turning a destination on saves the
+  current form, including the data sharing level. Turning it off stops uploads and
+  keeps unfinished edits in the form.
+
+### Fixed
+
+- Lookout keeps complete records from partial device announcements and can still
+  identify a device when it reports a blank manufacturer.
+- Only offline devices with a valid MAC address and no current type clues can use a
+  remembered type. Failed icon loads retry automatically without blocking edits.
+- Dropdown arrows have consistent spacing across the dashboard and setup.
+- **Turso** URLs starting with `turso://` work on the router and in the Worker,
+  including URLs with a trailing slash. **Test connection** reports invalid addresses
+  before asking you to re-enter a saved token.
+- **Cloud sync** refreshes status during saves and installs and avoids repeated HTTPS
+  client checks. Clicking the status text no longer toggles a destination. The editor
+  locks while removing a destination.
+
 ## 1.0.5
 
 - **USB history free-space check** (#57): check storage space on the active history drive (`data_dir` / USB mount) instead of router flash, eliminating false "low space" warnings when history is stored on USB.
@@ -24,12 +55,6 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ### Changed
 
-- **Cloud sync** (#70, #80) now lets you choose Automatic, curl or OpenSSL for databases
-  and webhooks. Automatic prefers curl with HTTPS support and falls back to OpenSSL.
-  On supported routers, you can install a missing client directly from **Advanced**.
-- **Cloud sync** switches now take effect without a separate save. Turning a destination
-  on saves the current form, including the data sharing level. Turning it off stops uploads
-  and leaves unfinished edits in the form.
 - **Using now** (device page and Home tiles): ranks apps and sites by live per-destination speed on
   routers where connection byte counters are complete (`caps.flow_bytes.ok`), showing live Mbps on
   each active chip and attributing heavy downloads to whichever app or mirror site actually carries
@@ -58,12 +83,6 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ### Fixed
 
-- **Turso** database URLs beginning with `turso://` now work directly on the router and in
-  the Worker, including URLs with a trailing slash. **Test connection** reports invalid
-  addresses before asking you to re-enter a saved token.
-- **Cloud sync** keeps destination status up to date during saves and installs without
-  checking for installed HTTPS clients on every refresh. Clicking the status text no
-  longer toggles a destination. The editor locks while removing a destination.
 - **Setup**: turning on DNS query logging now checks that a new dnsmasq is running after the
   restart, instead of trusting the restart's exit code. If a running dnsmasq stops during the
   restart, setup starts it once. **Retry failed step** now restarts or starts dnsmasq again

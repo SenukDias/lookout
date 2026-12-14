@@ -561,13 +561,7 @@ local function step()
   Days.roll()
 
   if tickn % 30 == 1 then
-    local ip2name, v6, lease4 = {}, {}, {}
-    for _, h in ipairs(HN:leases() or {}) do
-      if h.hostname and h.ip then if h.ip:find(":") then v6[h.ip] = h.hostname else ip2name[h.ip] = h.hostname end end
-      -- (a device on an access point that has not talked to this router lately has no neighbour
-      -- entry: its lease is this router's own record of its address, apfeed.lease_fill)
-      if h.mac and h.ip and not h.ip:find(":") then lease4[h.mac] = h.ip end
-    end
+    local ip2name, v6, lease4 = require("lookout.analytics.identity").leases(L, HN:leases() or {}, math.floor(t))
     L.lease4 = not AP and lease4 or nil
     -- access point: nobody leases addresses here; names the main router gave for the addresses
     -- found (analytics/sweep) fill in where there is none

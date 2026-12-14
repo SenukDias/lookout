@@ -39,7 +39,7 @@
             blocked offline me link('wifi'|'wired'|'unknown') band ssid channel radio sig noise
             tx_bps rx_bps retry inactive_ms connected_s standard port speed_mbps down_bps up_bps
             rate_src spark act sig_hist apps domains(null = site lists off) blocked_today flows
-            using mdns{name model maker services} node age_s held roams[]}: node is the id of the access point a
+            using mdns{name model maker category services} device_type node age_s held roams[]}: node is the id of the access point a
             Wi-Fi device is on, or a wired one is behind (one that runs lookout lists its ports' devices; null: this box); age_s how old that access point's reading is; held: the last
             link of a device on an access point that stopped answering ("link unknown"); roams
             [[ts, from, to, band, dBm, dBm before]] its moves between access points in the last 24 h (from/to: 'self'
@@ -915,7 +915,7 @@ const roamRuns = (moves, gap = 60, max = 600) => {
 function device(x, online, you) {
   const k = obj(x.link), type = k.type === 'wifi' || k.type === 'wired' ? k.type : 'unknown', wifi = type === 'wifi', dns = obj(x.dns), md = x.mdns && typeof x.mdns === 'object' ? x.mdns : null;
   const d = {
-    mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), segment: str(x.segment),
+    mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), device_type: x.private === true ? null : str(x.device_type), segment: str(x.segment),
     first_seen: num(x.first_seen), last_seen: num(x.last_seen), blocked: !!x.blocked, offline: !online, private: x.private === true,
     link: online ? type : 'unknown', band: wifi ? band(k.band) : null, ssid: wifi ? str(k.ssid) : null, channel: wifi ? num(k.channel) : null, radio: wifi ? str(k.radio) : null,
     node: online && type !== 'unknown' && AP_ID.test(str(k.node) || '') ? k.node : null, age_s: wifi ? num(k.age_s) : null, held: wifi && k.held === true,
@@ -932,7 +932,7 @@ function device(x, online, you) {
     spark: nums(x.spark_down_mbps), act: nums(x.act), sig_hist: arr(x.sig_hist),
     apps: arr(dns.apps), domains: 'domains' in dns ? arr(dns.domains) : null, blocked_today: num(dns.blocked_today),
     flows: arr(x.flows), using: x.using && typeof x.using === 'object' ? x.using : null,
-    mdns: md ? { name: str(md.name), model: str(md.model), maker: str(md.maker), services: arr(md.services) } : null,
+    mdns: md ? { name: str(md.name), model: str(md.model), maker: str(md.maker), category: num(md.category), services: arr(md.services) } : null,
     vpn: devVpn(x.vpn), fwd: devFwd(x.fwd)
   };
   if (online && d.rate_src == null && x.rate_src === undefined && (d.down_bps != null || d.up_bps != null)) d.rate_src = 'unknown';
@@ -956,12 +956,13 @@ function evText(t, who, ap, bridge) { return ap && who === 'router' ? t.replace(
 function series(x) { x = obj(x); return { d: nums(x.d), u: nums(x.u), w: nums(x.w), c: nums(x.c) }; }
 function filterDevices(devices, query, sort, byTraffic) {
   const q = query.trim().toLowerCase();
-  const name = (a, b) => a._c.label.localeCompare(b._c.label) || a.mac.localeCompare(b.mac);
+  const label = d => d._c?.label || d.name || d.host || d.mac;
+  const name = (a, b) => label(a).localeCompare(label(b)) || a.mac.localeCompare(b.mac);
   const order = sort === 'name' ? name : sort === 'seen'
     ? (a, b) => a.offline ? ((b.last_seen ?? 0) - (a.last_seen ?? 0)) || name(a, b) : byTraffic(a, b)
     : byTraffic;
   return devices.filter(d => !q ||
-    [d._c.label, d.ip, ...d.ip6, d.mac, d._c.kind, d.host, d.port, ...d.apps.map(x => x[0]), ...(d.domains || []).map(x => x[0])]
+    [label(d), d.ip, ...d.ip6, d.mac, d._c?.kind, d._c?.maker, d._c?.model, d._c?.family, d.host, d.port, ...d.apps.map(x => x[0]), ...(d.domains || []).map(x => x[0])]
       .some(v => String(v ?? '').toLowerCase().includes(q)))
     .sort((a, b) => (a.offline - b.offline) || order(a, b));
 }

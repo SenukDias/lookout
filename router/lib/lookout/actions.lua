@@ -37,12 +37,32 @@ function K.name(v)   -- a device name; empty clears it (no control chars, <, > o
   if type(v) ~= "string" and type(v) ~= "number" then return nil, "name" end
   return (tostring(v):gsub("[%c<>\"]", ""):sub(1, 40))
 end
+-- The browser rasterizes into a 48 x 48 PNG. Check the signature, IHDR dimensions
+-- and base64 envelope without decoding user images on the router. The URL-safe
+-- alphabet avoids expanding slashes when the spool serializes the request.
+function K.device_icon(v)
+  if v == "" then return v end
+  if type(v) ~= "string" or #v < 80 or #v > 13312 or #v % 4 ~= 0
+    or not v:match("^iVBORw0KGgoAAAANSUhEUgAAADAAAAAw[%w_%-]+=?=?$") then
+    return nil, "device_icon"
+  end
+  return v
+end
 function M.read_rooms(data)
   local w, why = sys.loadjson_checked(data .. "/wifi.json")
   if not w then return nil, why end
   if w.rooms ~= nil and type(w.rooms) ~= "table" then return nil, "storage_read" end
   if w.rooms == nil then w.rooms = {} end
   return w
+end
+local device_types = { auto = true, pc = true, laptop = true, phone = true, tablet = true, tv = true,
+  light = true, camera = true, speaker = true, plug = true, climate = true, console = true,
+  printer = true, server = true, gw = true, iot = true, wearable = true, vacuum = true, appliance = true,
+  media = true, hub = true, sensor = true, lock = true, network = true, storage = true, board = true,
+  vehicle = true, energy = true, audio = true, reader = true }
+function K.device_type(v)
+  if not device_types[v] then return nil, "device_type" end
+  return v
 end
 function K.room(v)   -- a Wi-Fi coverage room name
   local n = tostring(v or ""):gsub("[%c<>\"]", ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 32)
@@ -122,7 +142,7 @@ M.COMMANDS = {
   block = { args = { mac = "mac" } },
   unblock = { args = { mac = "mac" } },
   kick = { args = { mac = "mac" } },
-  rename = { args = { mac = "mac", name = "name?" } },
+  rename = { args = { mac = "mac", icon = "device_icon?", name = "name?", device_type = "device_type?" } },
   device_privacy = { args = { mac = "mac", enabled = "bool" }, queue = true },
   erase_history = { args = { mac = "mac" }, queue = true },
   capture = { args = { mac = "mac", ip = "ip4?" } },   -- no ip: a device with IPv6 addresses only
@@ -267,6 +287,18 @@ function M.new(ctx)
     local names, why = sys.loadjson_checked(DATA .. "/names.json"); if not names then return nil, why end
     local name = a.name or ""
     if name == "" then names[a.mac] = nil else names[a.mac] = name end
+    -- Keep plain MAC keys readable by older releases. Save all edits in one write.
+    if a.device_type then names["type:" .. a.mac] = a.device_type ~= "auto" and a.device_type or nil end
+    if a.icon ~= nil then
+      names["icon:" .. a.mac] = a.icon ~= "" and a.icon or nil
+      if a.icon ~= "" then
+        local bytes = 0
+        for k, v in pairs(names) do
+          if type(k) == "string" and k:match("^icon:") and type(v) == "string" then bytes = bytes + #v end
+        end
+        if bytes > 256 * 1024 then return nil, "icons_full" end
+      end
+    end
     if not sys.writef(DATA .. "/names.json", json.stringify(names)) then return nil, "storage_write" end
     touch()
     return { ok = true, name = name }

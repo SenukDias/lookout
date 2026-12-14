@@ -76,6 +76,36 @@ check "a device row names its network" "$(js "document.querySelector('li[data-de
 check "capture: a device on another network (IPv4)" "$(capture 44:65:0d:2a:71:c3)" '"Capturing 30 seconds of traffic | 200"'
 check "capture: a device seen over IPv6 only (by MAC)" "$(capture 00:55:da:61:4f:20)" '"Capturing 30 seconds of traffic | 200"'
 check "the device page names its network" "$(js "document.querySelector('#detail .dtitle p').textContent.includes('IoT network')")" true
+# Device name, type and custom icon use one Save. Exercise a real image file in the browser.
+js "document.querySelector('#detail [data-act=rename]').click()" >/dev/null
+until_js "document.getElementById('dlg').open"
+check "select arrows leave room for text" "$(js "[...document.querySelectorAll('select.field')].every(el => { const css = getComputedStyle(el); return css.appearance === 'none' && css.backgroundImage.includes('svg') && parseFloat(css.paddingRight) >= 30; })")" true
+js "(async () => {
+  const canvas = document.createElement('canvas'), input = document.getElementById('iconFile'), files = new DataTransfer();
+  canvas.width = 120; canvas.height = 80;
+  canvas.getContext('2d').fillRect(0, 0, 120, 80);
+  files.items.add(new File([await new Promise(resolve => canvas.toBlob(resolve))], 'icon.png', {type:'image/png'}));
+  input.files = files.files; input.dispatchEvent(new Event('change'));
+})()" >/dev/null
+until_js "document.querySelector('#iconPreview img')?.naturalWidth === 48"
+js "document.getElementById('dlgType').value = 'console'; document.getElementById('dlgOk').click()" >/dev/null
+until_js "!!document.querySelector('#detail .bigico img.user-icon')"
+check "saved device icon is available separately from state" "$(js "(async () => Object.keys((await (await fetch('api/x?op=device_icons')).json()).icons).length)()")" 1
+js "document.querySelector('#detail [data-act=rename]').click()" >/dev/null
+until_js "document.getElementById('dlg').open"
+js "document.getElementById('iconRemove').click(); document.getElementById('dlgOk').click()" >/dev/null
+until_js "!document.querySelector('#detail .bigico img.user-icon')"
+check "removing an icon preserves the type" "$(js "document.querySelector('#detail .dtitle p').textContent.includes('Game console')")" true
+js "document.getElementById('devPrivacy').click()" >/dev/null
+until_js "document.getElementById('devPrivacy')?.checked && !document.getElementById('devPrivacy').disabled"
+js "document.querySelector('#detail [data-act=rename]').click()" >/dev/null
+until_js "document.getElementById('dlg').open"
+check "privacy hides the saved type and keeps the name editable" "$(js "document.getElementById('dlgType').disabled && document.getElementById('dlgType').value === 'auto' && !document.getElementById('dlgI').disabled")" true
+js "document.getElementById('dlgI').value = 'Private room'; document.getElementById('dlgOk').click()" >/dev/null
+until_js "document.querySelector('#detail .dtitle').textContent.includes('Private room')"
+js "document.getElementById('devPrivacy').click()" >/dev/null
+until_js "!document.getElementById('devPrivacy')?.checked && !document.getElementById('devPrivacy').disabled"
+check "editing a private name preserves the type for when privacy ends" "$(js "document.querySelector('#detail .dtitle p').textContent.includes('Game console')")" true
 check "no page errors" "$(errs)" '"[]"'
 
 echo "test-browser: one network, stock firmware (--device generic)"

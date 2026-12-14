@@ -113,6 +113,17 @@ def mock_states():
     spec = importlib.util.spec_from_file_location('lookout_mock', os.path.join(HERE, 'mock.py'))
     mock = importlib.util.module_from_spec(spec); spec.loader.exec_module(mock)
     sw = list(mock.SWITCHES)
+    mock.configure([])
+    state = mock.state()
+    for group in ('devices', 'offline'):
+        mac = state[group][0]['mac']
+        for choice in ('light', 'auto'):
+            args, why = mock.mock_spool.validate('rename', {'mac': mac, 'device_type': choice})
+            assert not why and mock.write('rename', args)[0] == 200
+            state = mock.state()
+            device = next(d for d in state[group] if d['mac'] == mac)
+            assert device.get('device_type') == ('light' if choice == 'light' else None)
+            yield 'mock.py rename ' + group + ' ' + choice, state
     for dev in ('airtel', 'generic'):
         for combo in [()] + [(s,) for s in sw] + [tuple(sw)]:
             argv = ['--device', dev] + [f'--{s}' for s in combo]
