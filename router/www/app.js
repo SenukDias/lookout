@@ -125,12 +125,7 @@ const ispGlyph = (s, inSvg) => { const k = ispKey(), a = k && APPS[k];
 
 /* ---------- device identity ---------- */
 const OUI = { '38:9b:73': 'tcl', 'd8:d6:68': 'tuya', '60:32:b1': 'tplink', '3c:f7:5d': 'airtel' };
-// IEEE MA-L registrations for Sony Interactive Entertainment. The prefix
-// identifies a maker, not a console generation. Keep lookups on this device.
-for (const prefix of '00041f 001315 0015c1 0019c5 001d0d 001fa7 00248d 00d9d1 00e421 04f778 0c7043 0cfe45 280dfc 2840dd 2c9e00 2ccc44 50b03b 54e6fd 5c843c 5c9666 68286c 70662a 709e29 78c881 78e04d 84e657 904748 98fa2e 9c37cb a8e3ee b40ad8 b41f4d bc3329 bc60a7 c0151b c84aa0 c863f1 d4f7d5 e86e3a ec748c f46412 f8461c f8d0ac fc0fe6 fcca40'.split(' ')) {
-  OUI[prefix.match(/../g).join(':')] = 'playstation';
-}
-const MAKER = { tcl: 'TCL', tuya: 'Tuya', tplink: 'TP-Link', playstation: 'Sony' };   // a device with no name is called by its maker
+const MAKER = { tcl: 'TCL', tuya: 'Tuya', tplink: 'TP-Link' };   // a device with no name is called by its maker
 // hostnames read better with spaces: MacBookPro -> MacBook Pro, Family-room-TV -> Family room TV
 const prettyHost = h => h ? h.replace(/^(MacBook)(Pro|Air)/i, '$1 $2').replace(/^(iPhone|iPad|iMac)(?=[A-Z0-9])/, '$1 ').replace(/[-_]+/g, ' ').trim() : h;
 // what a device says about itself over mDNS (name, model, services) beats any guess
@@ -172,7 +167,6 @@ function classify(d) {
   else if (/zhimi|xiaomi|mi-|yeelink|lumi/.test(h)) { ic = 'iot'; brand = 'xiaomi'; kind = 'Xiaomi device'; }
   else if (/^ps[345]|playstation/.test(h) || apps.has('PlayStation') || /playstation\.(net|com)/.test(doms)) { ic = 'tv'; brand = 'playstation'; kind = /ps5/.test(h + ' ' + doms) ? 'PlayStation 5' : /ps4/.test(h + ' ' + doms) ? 'PlayStation 4' : 'PlayStation'; byDom = !h; }
   else if (/(^|[^a-z])nas([^a-z]|$)|diskstation|synology|qnap/.test(h)) { ic = 'pc'; kind = 'Network storage'; }
-  else if (brand === 'playstation') { ic = 'tv'; kind = 'Likely PlayStation hardware'; }
   else if (brand === 'tuya') { ic = 'iot'; kind = 'Tuya smart device'; }
   else if (brand === 'tcl') { ic = 'tv'; kind = 'TCL TV'; }
   else if (brand === 'tplink') { ic = 'gw'; kind = 'TP-Link router'; }

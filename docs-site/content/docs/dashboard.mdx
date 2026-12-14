@@ -27,9 +27,7 @@ Open any device to see:
 - A 24-hour signal and activity chart, connectivity logs, and active connections
 - Controls to rename the device, block its internet access, route it through a [per-device VPN](/docs/per-device-vpn), or capture 30 seconds of traffic as a `.pcap` file
 
-Lookout uses names from DHCPv4 and DHCPv6 leases and local announcements such as AirPlay, Google Cast and HomeKit. It also asks unnamed neighbours on the main LAN for their local hostname. When a device sleeps, changes IP address or stops announcing its name, Lookout can reuse details it learned for the same MAC address in the last 24 hours.
-
-If a device still has no name, open Lookout on that device over your home Wi-Fi and find the **You** badge. Rename it from the device page. Your name takes priority. A device that changes its private Wi-Fi address can appear as a new device.
+Devices advertising over mDNS (AirPlay, Google Cast, HomeKit) appear by name instead of MAC address.
 
 ![Devices list with live bandwidth and active apps](/screens/devices.png)
 

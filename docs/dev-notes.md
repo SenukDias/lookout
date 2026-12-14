@@ -2966,20 +2966,6 @@ typed habit, an old copy of `start.sh` restored by a rollback, notes in the READ
 against the golden oneshot output, so it cannot rot. Delete it (and drop it from `build.sh` and
 `install.sh`'s chmod line) one release after the Airtel rename has been deployed.
 
-## Remembering device metadata
-
-`analytics/identity.lua` keeps up to 256 MACs in `P.device_meta` in the normal local
-`hist.json` save cycle. Each field expires 24 hours after observation. IPv4 and IPv6
-leases with a MAC can supply a hostname. The mDNS parser records each fresh answer before
-combining live service records, and drops IP associations when the neighbour changes.
-The regular mDNS query rotates through up to eight unnamed main-LAN neighbours for reverse
-PTR records. Private devices are excluded from these questions and from the saved cache.
-Only address records matching the reply source can supply a local hostname.
-
-`normalize.build` fills missing fields on online and offline dashboard rows. The original
-samples used by cloud sync stay unchanged. Manual names take priority on the dashboard.
-Erasing history clears both the MAC entry and any live mDNS entry for it.
-
 ## Per-device privacy
 
 Device privacy uses a MAC-keyed `<data>/privacy.json` map (`true` entries only). The

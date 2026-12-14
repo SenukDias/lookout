@@ -91,10 +91,7 @@ function M.set(L, mac, enabled)
     L.privacy[mac] = old
     return nil, "Could not save privacy mode."
   end
-  if enabled then
-    clear_live(mac, set)
-    require("lookout.analytics.identity").forget(L, mac)
-  end
+  if enabled then clear_live(mac, set) end
   if old and not enabled then US.resume(mac) end
   if S.state.snapshot_dir and not S.snapshot(sys.now(), true) then return nil, "Could not save privacy mode to history storage." end
   if not state(L, mac, enabled, false, set) then return nil, "Could not refresh device state." end
@@ -108,7 +105,6 @@ function M.erase(L, mac)
   if not ok then return nil, err end
   local P = L.P
   P.dev[mac], P.seen[mac] = nil, nil
-  require("lookout.analytics.identity").forget(L, mac)
   events(P.events, mac)
   Roam.erase(mac)
   clear_live(mac, set)
