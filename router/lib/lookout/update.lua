@@ -28,12 +28,10 @@
 --   failed(o, why) -> doc            a check that could not start (no download program)
 local M = {}
 
-M.REPO = "rvcool5/Lookout-Mxv"
-M.API = "https://api.github.com/repos/rvcool5/Lookout-Mxv/releases/latest"
-M.SITE = M.API
-M.RAW = "https://github.com/rvcool5/Lookout-Mxv/releases/latest"
-M.LINK = "https://github.com/rvcool5/Lookout-Mxv/releases"
-M.COMMAND = "wget -O /tmp/lookout-mxv.ipk https://github.com/rvcool5/Lookout-Mxv/releases/latest/download/lookout-mxv_1.0.5-vr1_all.ipk && opkg install /tmp/lookout-mxv.ipk"
+M.SITE = "https://lookout.rohitm.dev"
+M.RAW = "https://raw.githubusercontent.com/TheRohit/lookout/dist"
+M.LINK = "https://github.com/TheRohit/lookout/releases"
+M.COMMAND = "wget -qO- https://lookout.rohitm.dev/install.sh | sh"
 M.MAX_NOTES = 262144
 M.RELEASES, M.ITEMS, M.CHARS = 6, 12, 400
 M.FIRST_MIN, M.FIRST_MAX = 600, 1200   -- 10 to 20 minutes after the collector starts
@@ -41,26 +39,22 @@ M.EVERY, M.RETRY = 21600, 3600          -- then every 6 hours; an hour after a f
 M.SANE = 1700000000                     -- a clock before this (no NTP yet) never checks
 
 function M.ver(s)
-  local a, b, c, d = tostring(s or ""):match("^%s*v?(%d+)%.(%d+)%.(%d+)%.?(%d*)")
+  local a, b, c = tostring(s or ""):match("^%s*v?(%d+)%.(%d+)%.(%d+)%-?r?%d*%s*$")
   if not a then return nil end
-  return { tonumber(a), tonumber(b), tonumber(c), tonumber(d) or 0 }
+  return { tonumber(a), tonumber(b), tonumber(c) }
 end
 
 function M.cmp(a, b)
   local x, y = M.ver(a), M.ver(b)
   if not x or not y then return nil end
-  for i = 1, 4 do
+  for i = 1, 3 do
     if x[i] ~= y[i] then return x[i] < y[i] and -1 or 1 end
   end
   return 0
 end
 local function newer(a, b) local c = M.cmp(a, b); return c ~= nil and c > 0 end
 
-local function short(v)
-  local a, b, c, d = tostring(v or ""):match("^%s*v?(%d+)%.(%d+)%.(%d+)%.?(%d*)")
-  if not a then return nil end
-  return d ~= "" and (a .. "." .. b .. "." .. c .. "." .. d) or (a .. "." .. b .. "." .. c)
-end
+local function short(v) return tostring(v or ""):match("^%s*v?(%d+%.%d+%.%d+)") end
 
 -- one line of text: links as their text, spaces collapsed, cut at CHARS (on a character boundary)
 local function clean(s)
@@ -99,7 +93,7 @@ function M.parse(text, current, latest)
   end
   for line in (text .. "\n"):gmatch("([^\n]*)\n") do
     line = line:gsub("\r$", "")
-    local v, title = line:match("^## v?(%d+%.%d+%.%d+%.?%d*):?%s*(.-)%s*$")
+    local v, title = line:match("^## v?(%d+%.%d+%.%d+):?%s*(.-)%s*$")
     if v then
       close()
       if (not current or newer(v, current)) and (not latest or not newer(v, latest)) then
@@ -133,15 +127,7 @@ end
 
 -- the version file's one line, or nil (a captive portal's page, an error page)
 local function version_of(text)
-  return type(text) == "string" and #text < 64 and text:match("^%s*v?(%d+%.%d+%.%d+%.?%d*)%s*$") or nil
-end
-
-local function parse_json(text)
-  local ok, jc = pcall(require, "luci.jsonc")
-  if ok and jc and jc.parse then return jc.parse(text or "") end
-  local ok2, sys = pcall(require, "lookout.sys")
-  if ok2 and sys and sys.json and sys.json.parse then return sys.json.parse(text or "") end
-  return nil
+  return type(text) == "string" and #text < 64 and text:match("^%s*(%d+%.%d+%.%d+)%s*$") or nil
 end
 
 local function has(notes, v)
@@ -156,52 +142,24 @@ end
 function M.check(o)
   local site, raw, now = o.site or M.SITE, o.raw or M.RAW, o.now
   local prev = type(o.prev) == "table" and o.prev or {}
-  local cur = short(o.current) or o.current
+  local cur = M.ver(o.current) and o.current:match("^%s*v?(%d+%.%d+%.%d+)") or o.current
   local doc = { v = 1, tried = now, current = o.current, was = prev.was }
-
-  -- Primary: query GitHub Releases API (https://api.github.com/repos/rvcool5/Lookout-Mxv/releases/latest)
-  if not o.site or o.site == M.API then
-    local raw_json = o.get(o.site or M.API)
-    local rel = type(raw_json) == "string" and parse_json(raw_json) or nil
-    local tag = type(rel) == "table" and type(rel.tag_name) == "string" and rel.tag_name or nil
-    local latest = tag and short(tag) or nil
-    if latest then
-      doc.status, doc.checked, doc.latest, doc.tag = "ok", now, latest, tag
-      doc.link = type(rel.html_url) == "string" and rel.html_url or (M.LINK .. "/tag/" .. tag)
-      if type(rel.assets) == "table" then
-        for _, a in ipairs(rel.assets) do
-          if type(a) == "table" and type(a.name) == "string" and a.name:match("%.ipk$") then
-            doc.asset_name = a.name
-            doc.asset_url = type(a.browser_download_url) == "string" and a.browser_download_url or nil
-            doc.asset_api = type(a.url) == "string" and a.url or nil
-            break
-          end
-        end
-      end
-      local body = type(rel.body) == "string" and rel.body or ""
-      local md = "## " .. latest .. (type(rel.name) == "string" and rel.name ~= "" and (": " .. rel.name) or "") .. "\n" .. body .. "\n"
-      doc.notes, doc.more = M.parse(md, o.current, latest)
-      if newer(latest, o.current) and #doc.notes == 0 then doc.notes_missing = true end
-      return doc
-    end
-    doc.status, doc.error = "error", "unreachable"
-    doc.checked, doc.latest, doc.tag, doc.link = prev.checked, prev.latest, prev.tag, prev.link
-    doc.asset_name, doc.asset_url, doc.asset_api = prev.asset_name, prev.asset_url, prev.asset_api
-    doc.notes, doc.more, doc.notes_missing = prev.notes, prev.more, prev.notes_missing
-    return doc
-  end
-
   local latest, rawv = version_of(o.get(site .. "/latest/VERSION")), nil
   if not latest then rawv = version_of(o.get(raw .. "/VERSION")); latest = rawv end
   if not latest then
+    -- keep what the last good check found, so a day offline does not hide an update
     doc.status, doc.error = "error", "unreachable"
     doc.checked, doc.latest, doc.notes, doc.more, doc.notes_missing = prev.checked, prev.latest, prev.notes, prev.more, prev.notes_missing
     return doc
   end
   doc.status, doc.checked, doc.latest, doc.notes, doc.more = "ok", now, latest, {}, 0
+  -- what changed in the update this install now runs, when the last check had no notes for it
   local w = type(doc.was) == "table" and doc.was or nil
   local fill = w and w.to == cur and M.ver(w.from) and not has(w.notes, cur)
   if not newer(latest, o.current) and not fill then return doc end
+  -- the changelog of the newest release holds every older one. The dist branch's when its VERSION
+  -- answered (the site did not: don't wait for it twice), else the site's, else the branch's when
+  -- it holds that release.
   local t
   if rawv then t = o.get(raw .. "/CHANGELOG.md")
   else
@@ -275,10 +233,7 @@ function M.view(doc, current, o)
     v.latest = doc.latest
     v.newer = newer(doc.latest, cur)
     if v.newer then
-      v.link = type(doc.link) == "string" and doc.link or (M.LINK .. "/tag/v" .. doc.latest)
-      if type(doc.asset_url) == "string" and type(doc.asset_name) == "string" then
-        v.command = "wget -O /tmp/" .. doc.asset_name .. " " .. doc.asset_url .. " && opkg install /tmp/" .. doc.asset_name
-      end
+      v.link = M.LINK .. "/tag/v" .. doc.latest
       for _, r in ipairs(type(doc.notes) == "table" and doc.notes or {}) do
         if type(r) == "table" and newer(r.version, cur) then v.notes[#v.notes + 1] = r end
       end

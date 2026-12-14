@@ -1129,11 +1129,11 @@ function update(raw, ui) {
   const status = current === 'dev' ? 'dev' : ['ok', 'error', 'never'].includes(d.status) ? d.status : 'never';
   const latest = VER.test(d.latest || '') ? d.latest : null, newer = !!(d.newer && latest && current !== 'dev' && vcmp(latest, current) > 0);
   const notes = newer ? rels(d.notes).filter(r => vcmp(r.version, current) > 0) : [];
-  const link = typeof d.link === 'string' && /^https:\/\/github\.com\/(rvcool5\/Lookout-Mxv|TheRohit\/lookout)\/releases(\/tag\/v[\d.]+(?:-[a-z0-9]+)?)?$/i.test(d.link) ? d.link : 'https://github.com/rvcool5/Lookout-Mxv/releases';
+  const link = typeof d.link === 'string' && /^https:\/\/github\.com\/TheRohit\/lookout\/releases(\/tag\/v\d+\.\d+\.\d+)?$/.test(d.link) ? d.link : 'https://github.com/TheRohit/lookout/releases';
   const seenOk = VER.test(u.updSeen || ''), moved = current !== 'dev' && seenOk && vcmp(current, u.updSeen) > 0;
   const was = obj(d.was);
   return { status, current, latest, newer, auto: d.auto !== false, notes, more: newer && num(d.more) && d.more > 0 ? Math.floor(d.more) : 0,
-    command: typeof d.command === 'string' && d.command.length < 300 ? d.command : 'opkg install /tmp/lookout-mxv.ipk', link,
+    command: typeof d.command === 'string' && d.command.length < 300 ? d.command : 'wget -qO- https://lookout.rohitm.dev/install.sh | sh', link,
     checked: num(d.checked) ? d.checked : null, tried: num(d.tried) ? d.tried : null, missing: newer && !notes.length,
     badge: newer && u.updSkip !== latest,
     updated: moved ? { from: u.updSeen, notes: rels(was.notes).filter(r => vcmp(r.version, current) <= 0 && vcmp(r.version, u.updSeen) > 0) } : null,

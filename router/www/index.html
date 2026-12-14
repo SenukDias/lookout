@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#FFFFFF">
 <meta name="lookout-version" content="">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%276%27%20fill=%27%23000%27/%3E%3Ctext%20x=%2716%27%20y=%2721%27%20text-anchor=%27middle%27%20font-family=%27ui-monospace,SFMono-Regular,Menlo,Consolas,monospace%27%20font-weight=%27700%27%20font-size=%2715%27%20fill=%27%23fff%27%3E%5Bl%5D%3C/text%3E%3C/svg%3E">
-<title>Lookout Mxv</title>
+<title>lookout</title>
 <script>/* a page address with more after it (/devices/, /settings/x) would load the scripts and styles from the wrong folder: open the page itself. Page names: SLUG in app.js */{const m=location.pathname.match(/^(.*?\/)(home|insights|map|wifi|channels|performance|topology|radios|access-points|devices|vpn|live|logs|settings|sync|remote)\/.*$/);if(m)location.replace(m[1]+m[2]+location.search+location.hash)}</script>
 <script>/* rename-shim (one release): move the old nd_* settings to lookout_* */try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.indexOf('nd_')===0){const n='lookout_'+k.slice(3);if(localStorage.getItem(n)===null)localStorage.setItem(n,localStorage.getItem(k));localStorage.removeItem(k)}}}catch(e){}</script>
 <script>try{const u=JSON.parse(localStorage.getItem('lookout_ui')||'{}');document.documentElement.dataset.theme=u.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
@@ -530,8 +530,8 @@ dialog::backdrop{background:var(--shade)}
 <body>
 <div class="app" id="app">
   <header class="top">
-    <div class="logo" role="img" aria-label="Lookout Mxv"><span class="l-nm">Lookout Mxv</span></div>
-    <div class="logo mark" role="img" aria-label="Lookout Mxv">Mxv</div>
+    <div class="logo" role="img" aria-label="lookout"><span class="l-nm">lookout</span></div>
+    <div class="logo mark" role="img" aria-label="lookout">l</div>
     <div class="brand" id="brandTitle"></div>
     <div class="tright">
       <button class="updbtn" id="upd" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5v-9M8 11l4-4 4 4"/></svg><span aria-hidden="true">Update available</span></button>
@@ -909,10 +909,10 @@ dialog::backdrop{background:var(--shade)}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="keybox" id="keybox" role="dialog" aria-modal="true" aria-labelledby="keyT" hidden>
   <form class="card pad keycard" id="keyform">
-    <div class="logo big" role="img" aria-label="Lookout Mxv"><span class="l-nm">Lookout Mxv</span></div>
+    <div class="logo big" role="img" aria-label="lookout"><span class="l-nm">lookout</span></div>
     <h2 id="keyT" style="text-align:center">Enter access key</h2>
     <p class="kwho" id="keyWho" hidden></p>
-    <p class="muted small">Run <code>lookout key</code> on the router to see it (or read the file <code>key</code> in Lookout Mxv's data folder). With LuCI, <b>Status → lookout</b> signs you in without the key. You only need it once per browser.</p>
+    <p class="muted small">Run <code>lookout key</code> on the router to see it (or read the file <code>key</code> in lookout's data folder). With LuCI, <b>Status → lookout</b> signs you in without the key. You only need it once per browser.</p>
     <input class="field" id="keyin" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-label="Access key" aria-describedby="keyerr" placeholder="Access key">
     <p class="red small" id="keyerr" role="alert"></p>
     <button class="btn pri" type="submit">Sign in</button>

@@ -3237,9 +3237,9 @@ function drawSettings(force) {
       'Server that looks up site names for your network.', 'dnsprov')
     : sRow('DNS provider', `<span>${esc(dnsName(dp))}</span>`, 'Set outside lookout. Change it in AdGuard Home or on the router.', 'dnsprov');
   if (!HELLO_META && !helloTried) loadHelloMeta();
-  const mxvVer = (HELLO_META && HELLO_META.version) || D.version || (document.querySelector('meta[name="lookout-version"]') || {}).content || '';
+  const lkVer = (HELLO_META && HELLO_META.version) || D.version || (document.querySelector('meta[name="lookout-version"]') || {}).content || '';
   const skv = $('sKv');
-  if (force || !(skv.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) put(skv, (r.hostname ? sRow('Name', `<span>${esc(r.hostname)}</span>`) : '') + sRow('Model', `<span>${esc(r.model || '—')}</span>`) + sRow('Chip', `<span>${esc(r.soc || '—')}</span>`) + sRow('Firmware', `<span>${esc(r.firmware || '—')}</span>`) + (mxvVer ? sRow('Version', `<span>Lookout Mxv ${esc(mxvVer)}</span>`) : '')
+  if (force || !(skv.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) put(skv, (r.hostname ? sRow('Name', `<span>${esc(r.hostname)}</span>`) : '') + sRow('Model', `<span>${esc(r.model || '—')}</span>`) + sRow('Chip', `<span>${esc(r.soc || '—')}</span>`) + sRow('Firmware', `<span>${esc(r.firmware || '—')}</span>`) + (lkVer ? sRow('Version', `<span>lookout ${esc(lkVer)}</span>`) : '')
     + sRow('Uptime', `<span>${durH(r.uptime_s || 0)}</span>`)
     + dnsRow
     + (D.bridge ? sRow('Works as', '<span>Bridge mode</span>', `The internet line passes through this modem to the router behind it${D.uplink && D.uplink.gateway_ip4 ? ' at ' + esc(D.uplink.gateway_ip4) : ''}, which connects and hands out addresses. Connections, apps, the map, the ad blocker and device blocking live there. Install lookout on it to get them.`, 'mode')
@@ -3368,7 +3368,7 @@ function render() {
     if (!lazyErr.has(viewAt)) { lazyErr.add(viewAt); toast('Could not load this page. Trying again.', 'bad'); }
   });
   const VT = { dash: 'Dashboard', ins: 'Insights', map: 'Map', wifi: 'Wi-Fi', channels: 'Wi-Fi', topo: 'Topology', radios: 'Wi-Fi', clients: 'Client Devices', vpn: 'Virtual Private Network', flows: 'Live Connections', perf: 'Performance', logs: 'Usage', settings: 'Settings', sync: 'Cloud Sync', remote: 'Remote Access' };
-  if (VT[S.view] !== undefined) document.title = `${VT[S.view]} · Lookout Mxv`;
+  if (VT[S.view] !== undefined) document.title = `${VT[S.view]} · lookout`;
   keep({ dash: drawDash, clients: () => { drawFilters(); drawList(); drawDetail(); }, topo: drawTopo, radios: drawRadios, flows: drawFlows, logs: () => { drawEvents(); drawDays(); }, settings: drawSettings, aps: () => window.LK_APS && window.LK_APS.draw(), vpn: () => window.LK_VPN && window.LK_VPN.draw(), ins: () => window.LK_INS && window.LK_INS.draw(), map: () => window.LK_MAP && window.LK_MAP.draw(), wifi: () => window.LK_WIFI && window.LK_WIFI.draw(), channels: () => window.LK_CHAN && window.LK_CHAN.draw(), perf: () => window.LK_PERF && window.LK_PERF.draw(), sync: () => window.LK_SYNC && window.LK_SYNC.draw(), remote: () => window.LK_REMOTE && window.LK_REMOTE.draw() }[S.view]);
 }
 /* ---------- health banner: state.health[] (regressions since setup, plan 16.8). Dismissed items stay hidden until they clear and come back. ---------- */
@@ -3694,7 +3694,7 @@ window.LK = { ask, appTile, svgI, devIcon, drawBanner, D: () => D, DAYC: () => D
 // its devices show (its main router's address and dashboard port, when the access point knows them: PM.feederLine)
 function feederPage(main, port) {
   const l = PM.feederLine(main, port);
-  document.title = 'Lookout Mxv';
+  document.title = 'lookout';
   document.body.innerHTML = `<main class="feeder"><p>${esc(l.t)}${l.href ? ` <a href="${esc(l.href)}">${esc(l.a)}</a>.` : ''}</p></main>`;
   return 'feeder';
 }

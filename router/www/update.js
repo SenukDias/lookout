@@ -128,7 +128,7 @@ function openDlg(mode) {
     const w = v.updated || { from: '', notes: [] };
     $('updT').textContent = `What changed in lookout ${v.current}`;
     $('updSub').textContent = w.from ? `Updated from ${w.from}.` : '';
-    $('updNotes').innerHTML = notesHtml(w.notes, 0, `https://github.com/rvcool5/Lookout-Mxv/releases/tag/v${v.current}`, !w.notes.length);
+    $('updNotes').innerHTML = notesHtml(w.notes, 0, `https://github.com/TheRohit/lookout/releases/tag/v${v.current}`, !w.notes.length);
     $('updHow').hidden = $('updSkip').hidden = $('updGo').hidden = $('updAsk').hidden = $('updRun').hidden = true;
     $('updNotes').hidden = false;
     seen();
@@ -156,7 +156,7 @@ function settings(v) {
     : ph === 'fail' ? ['slow', `The update to ${j.to} didn't finish`, j.reason ? cap(j.reason) : '']
     : U.checking ? ['off', 'Checking…', '']
     : v.newer ? ['', `${v.latest} available`, v.checked ? `Checked ${ago(v.checked)}.` : '']
-    : v.status === 'error' ? ['slow', "Couldn't check", `The ${box} couldn't reach GitHub Releases (rvcool5/Lookout-Mxv)${v.tried ? ` ${ago(v.tried)}` : ''}.${retry}${v.latest ? ` The last check found ${v.latest}.` : ''}`]
+    : v.status === 'error' ? ['slow', "Couldn't check", `The ${box} couldn't reach lookout.rohitm.dev${v.tried ? ` ${ago(v.tried)}` : ''}.${retry}${v.latest ? ` The last check found ${v.latest}.` : ''}`]
     : v.status === 'never' ? ['off', 'Not checked yet', on ? `The ${box} checks every 6 hours.` : 'Automatic checks are off.']
     : ['ok', 'Up to date', v.checked ? `Checked ${ago(v.checked)}.` : ''];
   // aria-disabled, not disabled: a disabled button drops the keyboard focus
@@ -166,8 +166,8 @@ function settings(v) {
     : (v.newer ? '<button class="btn2 ghost" data-upd="open">See what changed</button>' : '')
       + (v.install.can && !ph ? '<button class="btn2 ghost" data-upd="go">Update now</button>' : '')
       + `<button class="btn2 ghost" data-upd="check"${U.checking ? ' aria-disabled="true"' : ''}>Check now</button>`;
-  const tip = `Every 6 hours the ${box} checks rvcool5/Lookout-Mxv on GitHub Releases for a newer .ipk release. Nothing about your network is sent.`;
-  const html = `<div${st[2] ? ` tabindex="0" data-k="updv" data-tip="${esc(st[2])}"` : ''}><span class="k">Lookout Mxv ${esc(v.current === 'dev' ? '' : v.current)}</span><span class="v">${st[0] ? SI(st[0]) : ''}<span>${esc(st[1])}</span>${btn}</span></div>`
+  const tip = `Every 6 hours the ${box} asks lookout.rohitm.dev for the newest version number. Nothing about your network is sent.`;
+  const html = `<div${st[2] ? ` tabindex="0" data-k="updv" data-tip="${esc(st[2])}"` : ''}><span class="k">lookout ${esc(v.current === 'dev' ? '' : v.current)}</span><span class="v">${st[0] ? SI(st[0]) : ''}<span>${esc(st[1])}</span>${btn}</span></div>`
     + (U.state === 'loading' || v.status === 'dev' ? '' : `<div tabindex="0" data-k="updauto" data-tip="${esc(tip)}"><span class="k">Check automatically</span><span class="v"><span class="swst${on ? '' : ' dimv'}">${on ? 'On' : 'Off'}</span><label class="sw"><input type="checkbox" id="updAuto" role="switch" aria-label="Check for updates automatically"${on ? ' checked' : ''}><i aria-hidden="true"></i></label></span></div>`);
   if (kv.__h === html) return;
   // re-rendering replaces the nodes: give the focus back to the same control or row
@@ -231,7 +231,7 @@ async function check() {
   try {
     U.raw = await call('x', 'update_check', {}, null, { long: true }); U.at = Date.now(); U.state = 'ok';
     const v = vm();
-    if (v.status === 'error') toast(`Couldn't reach GitHub Releases.${v.auto ? ` The ${L.box()} tries again in an hour.` : ''}`, 'bad');
+    if (v.status === 'error') toast(`Couldn't reach lookout.rohitm.dev.${v.auto ? ` The ${L.box()} tries again in an hour.` : ''}`, 'bad');
     else toast(v.newer ? `lookout ${v.latest} is available` : 'lookout is up to date');
   } catch (f) { const t = say(f, { busy: 'A check is already running. Try again in a minute.', update_failed: "Couldn't check for updates." }); if (t) toast(t, 'bad'); }
   U.checking = false; paint();
