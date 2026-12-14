@@ -10,6 +10,41 @@
 Every device, what it's doing, Wi-Fi health, DNS, an ad blocker and a month of history.<br>
 Served by the router itself. No extra hardware, no cloud account, no telemetry.</p>
 
+## Lookout-Mxv (`v1.0.5-mxv`)
+
+**Lookout-Mxv** is a custom OpenWrt fork/overlay of [TheRohit/lookout](https://github.com/TheRohit/lookout) synced with upstream **`v1.0.5`**.
+
+### What's included in `v1.0.5-mxv` (`lookout-mxv_1.0.5-vr1_all.ipk`)
+
+- **Upstream `v1.0.5` universal backend support**: full `router/api.lua`, `router/lookoutd.lua`, and `router/lib/lookout/` universal router detection, switch port mapping (`switch.lua`), and probe updates.
+- **30-day history & flow retention**: 30-day `P.seen` scan and extended per-device daily flow tracking (`Days.rec_flow` in `analytics/days.lua` and `analytics/using.lua`), plus `store.days() * 86400` offline device retention (`analytics/devices.lua`).
+- **Insights & Live Activity**: enhanced daily/device Insights reconciliation (`insights.js`) and Live Activity monitoring view (`app.js`).
+- **Manual Home Country selector**: `Home country` selector (`map.js` / `home_cc`) for overriding or pinning your home location on the globe map.
+- **`reset_all` / Erase Data hooks**: full history & device-data reset endpoint (`POST /api/x?op=reset_all` via `api.lua`, `actions.lua`, `commands.lua`, `analytics/privacy.lua`, and `skip_save_on_restart` / `reset_restart` in `lookoutd.lua`) wired to the **Erase all data** control in Settings.
+
+### OpenWrt `opkg` install (`lookout-mxv_1.0.5-vr1_all.ipk`)
+
+Prerequisite: install the base `lookout` package on OpenWrt 24.10 first, then install the `lookout-mxv` overlay package:
+
+```sh
+# Download from GitHub Releases (or scp the .ipk to /tmp on the router)
+wget -O /tmp/lookout-mxv_1.0.5-vr1_all.ipk \
+  https://github.com/rvcool5/Lookout-Mxv/releases/download/v1.0.5-mxv/lookout-mxv_1.0.5-vr1_all.ipk
+
+opkg install /tmp/lookout-mxv_1.0.5-vr1_all.ipk
+```
+
+- Existing `/etc/config/lookout` settings and `/srv/lookout/lookout` history data remain untouched.
+- Stock files in `/usr/share/lookout/www` and `/usr/lib/lookout` are backed up automatically on install (`www-stock-bak` / `backend-stock-bak`) and restored cleanly if you run `opkg remove lookout-mxv`.
+- Check service status and logs after install:
+
+```sh
+lookout status
+logread -e lookout
+```
+
+---
+
 ![lookout dashboard](docs/screens/hero.png)
 
 <p align="center"><b><a href="https://try-lookout.rohitm.dev/">Try the live demo</a></b>: the real dashboard with made-up example data, nothing to install.</p>
