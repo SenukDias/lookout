@@ -126,8 +126,8 @@ You need about 1 MB of flash for the program, 5 MB for the data map's location t
 Copy the files to the router and install (one file fits every router):
 
 ```sh
-apk add --allow-untrusted ./lookout-1.0.5-r1.apk     # OpenWrt 25.12
-opkg update && opkg install ./lookout_1.0.5-r1_all.ipk   # OpenWrt 24.10
+apk add --allow-untrusted ./lookout-1.0.6-r1.apk     # OpenWrt 25.12
+opkg update && opkg install ./lookout_1.0.6-r1_all.ipk   # OpenWrt 24.10
 ```
 
 The package pulls in `lua`, `luci-lib-jsonc`, `luci-lib-nixio`, `iw` and `uhttpd`, so the router
@@ -143,10 +143,10 @@ setup; history in `/srv/lookout` is lost unless it is on a USB stick.
 
 For firmware without OpenWrt 24.10+ packages. The router needs Lua 5.1, `luci-lib-jsonc`,
 `luci-lib-nixio`, and `uhttpd` or busybox `tcpsvd` already installed. Download
-`lookout-1.0.5-generic.tgz` and unpack it in a folder that survives a reboot:
+`lookout-1.0.6-generic.tgz` and unpack it in a folder that survives a reboot:
 
 ```sh
-mkdir -p /opt/lookout && { [ ! -x /opt/lookout/stop.sh ] || /opt/lookout/stop.sh; true; } && tar xzf lookout-1.0.5-generic.tgz -C /opt/lookout && /opt/lookout/install.sh
+mkdir -p /opt/lookout && { [ ! -x /opt/lookout/stop.sh ] || /opt/lookout/stop.sh; true; } && tar xzf lookout-1.0.6-generic.tgz -C /opt/lookout && /opt/lookout/install.sh
 ```
 
 The archive already includes the data map's location table. To build it yourself instead:
