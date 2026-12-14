@@ -28,6 +28,11 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
   routers where connection byte counters are complete (`caps.flow_bytes.ok`), showing live Mbps on
   each active chip and attributing heavy downloads to whichever app or mirror site actually carries
   the traffic.
+- **Devices** (#28, #69, #75) uses local names, models and advertised services to identify
+  devices. Search by manufacturer or model, check the match in **Name and type**, choose
+  a type or upload a custom icon. **Daily usage** opens logs for the selected device.
+- **Privacy mode** hides the saved device type until you turn it off. Renaming a private
+  device keeps that choice.
 - Added domain recognition for `netflix.net`, `ggpht.com` (YouTube), `pvp.net` (Riot Games),
   `claudeusercontent.com`, `t3coderelay.com`, `t.co` (X), `steampipe.akamaized.net` (Steam), TCL TV
   system domains (`leiniao.com`, `tcllauncher.com`, `cedock.com`), and debrid CDNs (TorBox,
@@ -64,6 +69,9 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
   there.
 - **Setup**: after `lookout setup --reset`, opening the new setup link in the same browser tab now
   starts setup from the first step, instead of showing the earlier run's result or First data.
+- **Devices** retries failed icon loads without blocking edits. A remembered type can
+  fill in an offline device, but cannot override new clues when a MAC address is reused.
+- Dropdown arrows have consistent spacing across the dashboard and setup.
 - **Using now** and **Insights**: idle background apps keeping control sockets open (such as
   Netflix or YouTube on a TV) no longer steal streaming attribution from active apps or mirror
   streams; major streaming and download apps now require an open media-delivery connection when

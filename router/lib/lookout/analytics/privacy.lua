@@ -47,10 +47,16 @@ end
 
 local function state(L, mac, private, erase, set)
   local p = L.cfg.run_dir .. "/state.json"
+  -- Do not serve a pre-toggle snapshot to clients reusing the previous event list.
+  sys.remove(L.cfg.run_dir .. "/state.ev")
+  sys.remove(L.cfg.run_dir .. "/state-slim.json")
   local doc = sys.loadjson(p, nil)
   if not doc then return true end
+  -- Match the next normalized document immediately, without deleting the user's setting.
+  local choice = not private and L.names and L.names["type:" .. mac] or nil
   for _, d in ipairs(doc.devices or {}) do
     if d.mac == mac then
+      d.device_type = choice
       d.private = private or nil
       if private or erase then
         d.first_seen, d.last_seen, d.roams, d.roams_today, d.roam_sig = nil, nil, nil, nil, nil
@@ -62,6 +68,7 @@ local function state(L, mac, private, erase, set)
   for i = #(doc.offline or {}), 1, -1 do
     local d = doc.offline[i]
     if d.mac == mac then
+      d.device_type = choice
       if erase then table.remove(doc.offline, i)
       elseif private then
         d.private, d.last_seen, d.left_at, d.left_why = true, nil, nil, nil

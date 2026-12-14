@@ -96,6 +96,16 @@ until_js "document.getElementById('dlg').open"
 js "document.getElementById('iconRemove').click(); document.getElementById('dlgOk').click()" >/dev/null
 until_js "!document.querySelector('#detail .bigico img.user-icon')"
 check "removing an icon preserves the type" "$(js "document.querySelector('#detail .dtitle p').textContent.includes('Game console')")" true
+js "document.getElementById('devPrivacy').click()" >/dev/null
+until_js "document.getElementById('devPrivacy')?.checked && !document.getElementById('devPrivacy').disabled"
+js "document.querySelector('#detail [data-act=rename]').click()" >/dev/null
+until_js "document.getElementById('dlg').open"
+check "privacy hides the saved type and keeps the name editable" "$(js "document.getElementById('dlgType').disabled && document.getElementById('dlgType').value === 'auto' && !document.getElementById('dlgI').disabled")" true
+js "document.getElementById('dlgI').value = 'Private room'; document.getElementById('dlgOk').click()" >/dev/null
+until_js "document.querySelector('#detail .dtitle').textContent.includes('Private room')"
+js "document.getElementById('devPrivacy').click()" >/dev/null
+until_js "!document.getElementById('devPrivacy')?.checked && !document.getElementById('devPrivacy').disabled"
+check "editing a private name preserves the type for when privacy ends" "$(js "document.querySelector('#detail .dtitle p').textContent.includes('Game console')")" true
 check "no page errors" "$(errs)" '"[]"'
 
 echo "test-browser: one network, stock firmware (--device generic)"

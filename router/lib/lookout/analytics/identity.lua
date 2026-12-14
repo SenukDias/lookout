@@ -6,10 +6,21 @@ local function fresh(t, now)
   return type(t) == "number" and t <= now and now - t < M.TTL
 end
 
-local function entry(L, mac, now)
+-- A MAC can be reused. Compare like sources only: a DHCP name and a local
+-- hostname can legitimately differ, and changing IP alone is not a conflict.
+local function changed(pair, value)
+  return pair and value and value ~= "" and tostring(pair[2]):lower() ~= tostring(value):lower()
+end
+
+local function entry(L, mac, now, info)
   if not mac or not L.P or (L.privacy and L.privacy[mac]) then return end
   local all = L.P.device_meta or {}
   L.P.device_meta = all
+  local old = all[mac]
+  if old and (changed(old.host, info.host) or changed(old.local_host, info.local_host)
+      or changed(old.model, info.model) or changed(old.maker, info.maker)) then
+    M.forget(L, mac)
+  end
   if not all[mac] then
     local count, oldest = 0, nil
     for k, v in pairs(all) do
@@ -61,7 +72,7 @@ function M.leases(L, rows, now)
   end
   L.lease_names, L.lease_owners = names, owners
   for mac, name in pairs(names) do
-    local r = entry(L, mac, now)
+    local r = entry(L, mac, now, { host = name })
     if r then r.host = { now, name } end
   end
   return ip2name, v6, lease4
@@ -69,7 +80,7 @@ end
 
 -- Each field ages independently. A service-only answer cannot keep an old name alive.
 function M.announce(L, mac, info, now)
-  local r = entry(L, mac, now)
+  local r = entry(L, mac, now, info)
   if not r then return end
   for k, v in pairs(info) do
     if k == "services" then
@@ -86,6 +97,7 @@ function M.fill(L, d, now)
   d.host = d.host or (L.lease_names and L.lease_names[mac])
   local r = L.P and L.P.device_meta and L.P.device_meta[mac]
   if not r or (L.privacy and L.privacy[mac]) then return end
+  if changed(r.host, d.host) or (d.mdns and (changed(r.model, d.mdns.model) or changed(r.maker, d.mdns.maker))) then return end
   local function get(k)
     local p = r[k]
     if p and fresh(p[1], now) then return p[2] end

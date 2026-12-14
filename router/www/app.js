@@ -189,21 +189,27 @@ if (!root.dataset.theme) root.dataset.theme = 'light';
 const saveUI = () => saveKit({ range: S.range, deviceSort: S.deviceSort });
 
 // Device icons are private to this router. Load them separately from the live feed.
-let deviceIcons = new Map(), iconRequest, iconEdit, iconLoadFailed = false;
-function loadDeviceIcons() {
-  if (!iconRequest) {
-    const target = deviceIcons;
-    iconRequest = call('x', 'device_icons').then(({ icons }) => {
-      if (target !== deviceIcons) return;
-      for (const [mac, png] of Object.entries(icons || {})) target.set(mac, png);
-      if (target.size && D) render();
-    }).catch(f => {
-      if (target === deviceIcons) iconRequest = null;
-      throw f;
-    });
-  }
-  return iconRequest;
+let deviceIcons = new Map(), iconEdit, iconRequest, iconRetryAt = 0;
+function loadDeviceIcons(retry = false) {
+  if (iconRequest || (!retry && Date.now() < iconRetryAt)) return;
+  const target = deviceIcons;
+  iconRequest = call('x', 'device_icons').then(({ icons }) => {
+    if (target !== deviceIcons) return;
+    // A save can finish before this read. Keep local replacements and removals.
+    for (const [mac, png] of Object.entries(icons || {})) if (!target.has(mac)) target.set(mac, png);
+    if (iconEdit && iconEdit.value === undefined) {
+      previewIcon();
+      if ($('iconStatus').textContent === iconWarning) $('iconStatus').textContent = '';
+    }
+    if (target.size && D) render();
+  }, () => {
+    if (target !== deviceIcons) return;
+    iconRequest = null;
+    iconRetryAt = Date.now() + 30000;
+    if (iconEdit && iconEdit.value === undefined && !$('iconStatus').textContent) $('iconStatus').textContent = iconWarning;
+  });
 }
+const iconWarning = 'Couldn’t load saved icons. You can still edit this device.';
 function customIcon(png, size, inSvg) {
   if (!png) return '';
   const src = 'data:image/png;base64,' + esc(png.replace(/-/g, '+').replace(/_/g, '/'));
@@ -284,10 +290,11 @@ function ask(o) {
       const d = o.device, current = d.device_type || 'auto';
       const auto = d.device_type ? window.LOOKOUT_IDENTITY.classify({ ...d, device_type: null }) : d._c;
       type.innerHTML = `<option value="auto">Automatic (${esc(auto.kind)})</option>` + Object.entries(TYPES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+      type.disabled = !!d.private;
       type.value = current;
       if (!type.value) type.value = 'auto';
       const explain = () => {
-        note.textContent = typeNote(d, auto, type.value);
+        note.textContent = d.private ? 'Privacy mode hides your saved type. Turn it off to change the type.' : typeNote(d, auto, type.value);
         iconEdit.device = { ...d, _c: type.value === 'auto' ? auto : window.LOOKOUT_IDENTITY.classify({ ...d, device_type: type.value }) };
         previewIcon();
       };
@@ -310,7 +317,7 @@ $('dlgF').addEventListener('submit', e => {
   e.preventDefault();
   if ($('dlgOk').disabled) return;
   const input = $('dlgI');
-  if (iconEdit) fin({ name: input.value, device_type: $('dlgType').value, icon: iconEdit.value });
+  if (iconEdit) fin({ name: input.value, device_type: iconEdit.device.private ? undefined : $('dlgType').value, icon: iconEdit.value });
   else fin(input.hidden ? true : input.value);
 });
 $('dlgX').addEventListener('click', () => fin(null));
@@ -324,7 +331,7 @@ dlg.addEventListener('mousedown', e => { if (e.target === dlg) fin(null); });
 function showKey(err) {
   deviceIcons = new Map();
   iconRequest = null;
-  iconLoadFailed = false;
+  iconRetryAt = 0;
   $('iconPreview').textContent = '';
   identity.clear();
   fin(null);
@@ -437,7 +444,7 @@ async function poll(force) {
     }
     setLive(false, 'Live');
     loadBg(staleFast);
-    if (!iconRequest && !iconLoadFailed) loadDeviceIcons().catch(() => { iconLoadFailed = true; });
+    loadDeviceIcons();
   } catch (f) {
     if (f.status === 403 && f.code === 'setup') { busy = false; location.replace('setup.html' + location.hash); return; }
     if (f.status === 403 && f.code === 'feeder') { feederStopped = true; busy = false; feederPage(f.body && f.body.main, f.body && f.body.port); return; }
@@ -2212,18 +2219,16 @@ async function act(kind) {
     return window.LK_APS && window.LK_APS.add({ mac, name: d.name || d._c.label, back: () => back(kind) }); }
   try {
     if (kind === 'rename') {
-      await loadDeviceIcons();
-      if (S.view !== 'clients' || S.sel !== mac) return;
+      loadDeviceIcons(true);
       const result = await ask({ title: 'Name and type', body: `${mac}${d.ip ? ' · ' + d.ip : ''}. Leave the name blank to use the automatic name.`, input: true, label: 'Device name', hint: d.host || d._c.label, value: d.name || '', device: d, ok: 'Save' });
       if (result === null) return back(kind);
       const { name, icon, device_type } = typeof result === 'string' ? { name: result } : result;
       const n = name.replace(/[\x00-\x1f<>"]/g, '').trim().slice(0, 40);
       await call('x', 'rename', { mac, name: n, icon, device_type });
-      if (icon) deviceIcons.set(mac, icon);
-      else if (icon === '') deviceIcons.delete(mac);
+      if (icon !== undefined) deviceIcons.set(mac, icon);
       const current = D.byMac[mac] || d;
       current.name = n || null;
-      if (device_type) current.device_type = device_type === 'auto' ? null : device_type;
+      if (device_type && !current.private) current.device_type = device_type === 'auto' ? null : device_type;
       toast('Device updated');
     } else if ((kind === 'block' && !D.has('block')) || (kind === 'capture' && !D.has('capture'))) {
       return toast(D.why(kind), 'bad');

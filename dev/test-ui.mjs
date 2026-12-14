@@ -33,6 +33,9 @@ const ok = (what, v) => check(what, !!v, true);
     check(`device ${JSON.stringify(input)}`, c.ic, want);
     if (confidence) check(`confidence ${JSON.stringify(input)}`, c.confidence, confidence);
   }
+  const withoutMakers = { ...rules }; delete withoutMakers.makers;
+  const minimal = page(["identity.js"], { LOOKOUT_DEVICE_RULES: withoutMakers }).LOOKOUT_IDENTITY;
+  check("no maker table still detects devices by service", minimal.classify({ mdns: { services: ["printer"] } }).ic, "printer");
   const prefixes = new Set();
   for (const [maker, hint, list] of rules.makers) for (const p of list.split(" ")) {
     ok(`unique universal prefix: ${p}`, /^[a-f0-9][048c][a-f0-9]{4}$/.test(p) && !prefixes.has(p));
@@ -114,6 +117,52 @@ const ok = (what, v) => check(what, !!v, true);
   check("privacy removes remembered type", saved, null);
   memory(store).apply([{ mac, host: "tv" }], 2);
   check("never remember guesses", saved, null);
+  for (const [detail, expected] of [[{}, "unknown"], [{ host: "iPhone" }, "phone"], [{ mdns: { model: "iPad14,3" } }, "tablet"]]) {
+    memory(store).apply([online], 10);
+    const live = { mac, ...detail };
+    memory(store).apply([live], 11);
+    check("live evidence at a reused MAC: " + expected, live._c.ic, expected);
+    memory(store).apply([gone], 12);
+    check("the old type cannot reappear offline: " + expected, gone._c.ic, expected === "tablet" ? "tablet" : "unknown");
+  }
+  check("offline evidence beats a remembered type", classify({ mac, offline: true, host: "iPhone" }, "printer").ic, "phone");
+}
+
+{
+  const app = read("router/www/app.js");
+  const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+  let now = 0, reads = 0, resolveRead, saved;
+  const status = { textContent: "" };
+  const ctx = page([], {
+    Date: { now: () => now }, $: () => status, S: { sel: "m" }, D: { byMac: { m: { mac: "m", _c: { label: "Device" } } } },
+    document: { querySelector: () => null }, prep() {}, render() {}, toast() {}, failed(e) { throw e; },
+    ask: async () => ({ name: "Office", device_type: "printer", icon: "local" }),
+    call: async (_, op, body) => {
+      if (op === "rename") { saved = body; return; }
+      if (++reads === 1) throw Error("network");
+      return new Promise(resolve => { resolveRead = resolve; });
+    }
+  });
+  const api = vm.runInContext(part("let deviceIcons =", "function customIcon(") +
+    part("async function act(kind)", "document.addEventListener('click'") +
+    "({ loadDeviceIcons, act, deviceIcons, pending: () => iconRequest })", ctx);
+  await api.act("rename");
+  check("a failed icon request cannot block a rename", saved?.name, "Office");
+  saved = null;
+  api.deviceIcons.clear();
+  now = 29000; api.loadDeviceIcons();
+  check("failed icon reads back off", reads, 1);
+  now = 30000; api.loadDeviceIcons();
+  check("the next eligible poll retries without sign-in", reads, 2);
+  const edit = api.act("rename");
+  await new Promise(resolve => setImmediate(resolve));
+  check("a pending icon fetch cannot block a rename", saved?.name, "Office");
+  check("opening the editor shares an in-flight read", reads, 2);
+  resolveRead({ icons: { m: "old", other: "saved" } });
+  await edit; await api.pending();
+  check("a late response preserves new uploads", [...api.deviceIcons], [["m", "local"], ["other", "saved"]]);
+  now += 60000; api.loadDeviceIcons();
+  check("successful icon loads stay cached", reads, 2);
 }
 
 // a page-like context: window is the global; fetch is whatever the test sets
@@ -372,6 +421,10 @@ function wizard(routes, hash, saved, state = null, tag = null) {
   const M = page(["model.js"]).LOOKOUT_MODEL;
   const D = M.load(json("tests/golden/airtel-v2/loop/run/state.json"));
   const [a, b] = D.devices;
+  check("search and name sort before classification", M.filterDevices([a, b], ":", "name").length, 2);
+  const raw = json("tests/golden/airtel-v2/loop/run/state.json");
+  Object.assign(raw.devices[0], { private: true, device_type: "camera" });
+  check("private devices ignore type overrides from earlier firmware", M.load(raw).devices[0].device_type, null);
   a._c = { label: "Zebra", kind: "Computer" };
   b._c = { label: "Apple", kind: "Phone" };
   a.last_seen = 100; b.last_seen = 50;

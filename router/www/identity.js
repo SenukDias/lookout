@@ -12,7 +12,7 @@ const types = {
 const valid = id => Object.prototype.hasOwnProperty.call(types, id);
 const makers = new Map();
 // A local registry can fill in maker labels, never replace curated type hints.
-for (const row of [...(rules.extra || []), ...rules.makers]) {
+for (const row of [...(rules.extra || []), ...(rules.makers || [])]) {
   for (const prefix of row[2].split(' ')) makers.set(prefix, row);
 }
 const prettyHost = h => h && h.replace(/^(MacBook)(Pro|Air)/i, '$1 $2').replace(/^(iPhone|iPad|iMac)(?=[A-Z0-9])/, '$1 ').replace(/[-_]+/g, ' ').trim();
@@ -98,7 +98,8 @@ function classify(d, remembered) {
   const score = v => v.rank * 10 + v.sources.size;
   const [best, next] = [...votes.values()].sort((a, b) => score(b) - score(a));
   if (next && score(best) === score(next)) return result('unknown', 'Unknown', 'Conflicting device details');
-  if (valid(remembered) && (!best || best.rank < 5) && best?.ic !== remembered)
+  // A live station can inherit a MAC. Only fill an otherwise unknown offline row.
+  if (!best && d.offline && !d.private && valid(remembered))
     return result(remembered, 'Likely', 'Previously identified in this tab');
   if (!best) return result('unknown', 'Unknown', 'Not enough device details');
   const sources = [...best.sources].slice(0, best.rank >= 5 ? 1 : 2).join(' and ');
@@ -128,11 +129,13 @@ function memory(storage) {
     }
     for (const d of devices) {
       const old = entries.get(d.mac);
-      d._c = classify(d, d.private ? null : old?.ic);
-      if (d.private || d.device_type || d._c.confidence === 'Unknown') {
-        if (entries.delete(d.mac)) dirty = true;
-      } else if (!d.offline && d._c.confidence === 'Identified' && (old?.ic !== d._c.ic || now - old.time >= hour)) {
-        entries.set(d.mac, { ic: d._c.ic, time: now }); dirty = true;
+      d._c = classify(d, old?.ic);
+      if (!d.private && !d.offline && d._c.confidence === 'Identified') {
+        if (old?.ic !== d._c.ic || now - old.time >= hour) {
+          entries.set(d.mac, { ic: d._c.ic, time: now }); dirty = true;
+        }
+      } else if (old && (d.private || d.device_type || old.ic !== d._c.ic)) {
+        entries.delete(d.mac); dirty = true;
       }
     }
     if (dirty) save();

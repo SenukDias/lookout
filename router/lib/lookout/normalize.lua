@@ -442,7 +442,7 @@ function M.build(L, x)
     for _, list in ipairs({ devices, offline }) do
       for _, d in ipairs(list) do
         local choice = L.names["type:" .. d.mac]
-        if choice then d.device_type = choice end
+        if choice and not d.private then d.device_type = choice end
       end
     end
   end

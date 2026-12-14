@@ -1211,7 +1211,8 @@ def state():
             for k in ('first_seen', 'last_seen', 'left_at', 'left_why', 'act', 'sig_hist', 'spark_down_mbps', 'dns', 'flows', 'using', 'app_bytes', 'roams', 'roams_today', 'roam_sig'):
                 d.pop(k, None)
     for d in s['devices'] + s['offline']:
-        if d['mac'] in device_types: d['device_type'] = device_types[d['mac']]
+        if d.get('private'): d.pop('device_type', None)
+        elif d['mac'] in device_types: d['device_type'] = device_types[d['mac']]
     return s
 def live_feed(s):
     """--live: what the live join/leave feed adds besides nodes[].live (aplive.lua): a short drop-out on the first

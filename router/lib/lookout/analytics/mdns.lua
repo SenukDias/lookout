@@ -105,8 +105,6 @@ local function mdns_parse(d, ip, owner, now)
   end
   if not (next(e.s) or e.m or e.md or e.fn or e.host or e.mf or e.category) then return end
   now = now or sys.time()
-  local old = mdns.byip[ip]
-  if old and old.mac ~= owner then old = nil end
   if owner and context then
     local info = describe(e)
     identity.announce(context, owner, { name = info.n,
@@ -114,7 +112,9 @@ local function mdns_parse(d, ip, owner, now)
   end
   -- Live service records can arrive in separate packets. Age the entire set
   -- from its first packet so unrelated traffic cannot extend it indefinitely.
-  if old and now - old.ts < identity.TTL then
+  -- A conflicting announcement may have cleared the previous owner's records.
+  local old = mdns.byip[ip]
+  if old and old.mac == owner and now - old.ts < identity.TTL then
     for k, v in pairs(old.s) do if not e.s[k] then e.s[k], e.nm[k] = v, old.nm[k] end end
     for k, v in pairs(old) do if e[k] == nil then e[k] = v end end
   end

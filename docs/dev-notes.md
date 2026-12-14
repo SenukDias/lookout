@@ -185,7 +185,13 @@ Manual type wins for classification. Automatic evidence ranks explicit model and
 then model words, type-specific services, specialist maker hints, hostname and advertised
 name, custom name, and generic words. Independent sources break ties within a rank.
 An unresolved tie stays unknown. A tab remembers only identified types, up to 256 entries
-for 24 hours. Offline rows cannot extend the time. Privacy mode and sign-out clear entries.
+for 24 hours. Only an offline row without a type clue can use the remembered type.
+A new live row missing evidence or contradicting that type evicts it. Offline rows cannot
+extend the time. A changed DHCP hostname, local hostname, model or maker clears the router's
+old observations for that MAC and its in-memory mDNS records. IP changes alone do not.
+Privacy mode and sign-out clear tab entries. Privacy mode hides the manual type in the
+live and offline state while retaining the choice in `names.json`. Private edits omit
+`device_type` so a rename cannot reset the hidden choice.
 
 Brand and type are independent. `device-rules.js` maps product families and brand names
 to bundled `LOOKOUT_BRAND` keys in `icons.js`. An automatic device uses the brand mark
@@ -193,6 +199,8 @@ when available; otherwise `devIcon` uses the type or question mark. Manual type 
 suppresses the mark without changing maker or model. Topology uses the same renderer
 with `inSvg` for embedded PNGs. Uploaded icons take precedence in both views.
 The signed-in dashboard loads them once from `device_icons`, separately from live state.
+After a failure the next poll at least 30 seconds later retries. Opening the editor can
+retry sooner. A late response cannot replace an icon edited during the request.
 
 To contribute a rule:
 

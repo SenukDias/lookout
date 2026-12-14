@@ -378,6 +378,12 @@ T.test("mDNS: only matching local address records supply a name, never another h
   local d = { mac = other, ip4 = ip }; ID.fill(L, d, 101)
   T.eq(d.mdns, nil); T.eq(d.host, nil)
   T.eq(read().mdns.name, "Living Room")
+  MD.parse(packet("_ipp._tcp.local", 12, name("Office._ipp._tcp.local")), ip, mac, 102)
+  T.same(MD.info(ip).s, { "printer" })
+  MD.parse(packet("New._airplay._tcp.local", 16, "\16model=iPhone15,2"), ip, mac, 103)
+  T.eq(MD.info(ip).m, "iPhone15,2")
+  T.same(MD.info(ip).s, {}, "a model change cannot import services from the previous live record")
+  ID.forget(L, mac)
 end)
 
 T.test("mDNS: bounded reverse questions rotate only through unnamed neighbours on the main LAN", function()
