@@ -386,8 +386,8 @@ end
 local function perf(req)
   sys.touch(RUN .. "/viewer"); sys.touch(RUN .. "/perf.want")
   local st = sys.stat(RUN .. "/perf.json")
-  if not st or sys.time() - st.mtime > 6 then   -- none yet, or from an earlier visit: wait for a fresh one
-    for _ = 1, 25 do sys.sleep(0.1); local n = sys.stat(RUN .. "/perf.json"); if n and (not st or n.mtime ~= st.mtime) then st = n; break end end
+  if not st or sys.time() - st.mtime > 30 then   -- none yet, or from an earlier visit: wait for a fresh one
+    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/perf.json"); if n and (not st or n.mtime ~= st.mtime) then st = n; break end end
   end
   -- none, or one from long ago (the collector stopped): say the numbers are on their way
   local n = sys.stat(RUN .. "/perf.json")

@@ -18,6 +18,13 @@ def strip_js(src: str) -> str:
     brace_stack = []
     prev_tok_type = "op"  # 'op' | 'id' | 'num' | 'close'
     prev_kw = ""
+    pending_ws = ""
+
+    def flush_ws() -> None:
+        nonlocal pending_ws
+        if out and pending_ws:
+            out.append(pending_ws)
+        pending_ws = ""
 
     def can_regex() -> bool:
         if prev_tok_type == "op":
@@ -28,10 +35,19 @@ def strip_js(src: str) -> str:
 
     while i < n:
         c = src[i]
-        # Whitespace
+        # Whitespace: compress only between tokens (never inside strings/regexes/template literals)
         if c in " \t\r\n":
-            out.append(c)
-            i += 1
+            j = i + 1
+            has_nl = c == "\n"
+            while j < n and src[j] in " \t\r\n":
+                if src[j] == "\n":
+                    has_nl = True
+                j += 1
+            if has_nl:
+                pending_ws = "\n"
+            elif not pending_ws:
+                pending_ws = " "
+            i = j
             continue
         # Comments
         if c == "/" and i + 1 < n:
@@ -43,15 +59,20 @@ def strip_js(src: str) -> str:
                 continue
             if nxt == "*":
                 i += 2
+                has_nl = False
                 while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
                     if src[i] == "\n":
-                        out.append("\n")
+                        has_nl = True
                     i += 1
                 i += 2
-                out.append(" ")
+                if has_nl:
+                    pending_ws = "\n"
+                elif not pending_ws:
+                    pending_ws = " "
                 continue
             if can_regex():
                 # Regex literal
+                flush_ws()
                 j = i + 1
                 in_cls = False
                 while j < n:
@@ -78,6 +99,7 @@ def strip_js(src: str) -> str:
                 continue
         # Strings
         if c in "'\"":
+            flush_ws()
             q = c
             j = i + 1
             while j < n:
@@ -96,6 +118,7 @@ def strip_js(src: str) -> str:
             continue
         # Template literal start
         if c == "`":
+            flush_ws()
             j = i + 1
             while j < n:
                 tc = src[j]
@@ -124,6 +147,7 @@ def strip_js(src: str) -> str:
             continue
         # Braces inside template interpolation
         if c == "{" and brace_stack:
+            flush_ws()
             kind, depth = brace_stack[-1]
             brace_stack[-1] = (kind, depth + 1)
             out.append(c)
@@ -132,6 +156,7 @@ def strip_js(src: str) -> str:
             prev_kw = ""
             continue
         if c == "}" and brace_stack:
+            flush_ws()
             kind, depth = brace_stack[-1]
             if depth > 1:
                 brace_stack[-1] = (kind, depth - 1)
@@ -171,6 +196,7 @@ def strip_js(src: str) -> str:
             continue
         # Identifiers / keywords
         if c.isalpha() or c in "_$":
+            flush_ws()
             j = i + 1
             while j < n and (src[j].isalnum() or src[j] in "_$"):
                 j += 1
@@ -186,6 +212,7 @@ def strip_js(src: str) -> str:
             continue
         # Numbers
         if c.isdigit():
+            flush_ws()
             j = i + 1
             while j < n and (src[j].isalnum() or src[j] in "._"):
                 j += 1
@@ -196,29 +223,28 @@ def strip_js(src: str) -> str:
             continue
         # ++ / -- postfix vs operators
         if c in "+-" and i + 1 < n and src[i + 1] == c:
+            flush_ws()
             out.append(c + c)
             i += 2
             prev_tok_type = "close" if prev_tok_type in ("id", "close") else "op"
             prev_kw = ""
             continue
         if c in ")]":
+            flush_ws()
             out.append(c)
             i += 1
             prev_tok_type = "close"
             prev_kw = ""
             continue
+        flush_ws()
         out.append(c)
         i += 1
         prev_tok_type = "op" if c in REGEX_PREV_CH or c == "/" else "close"
         prev_kw = ""
 
-    cleaned = "".join(out)
-    lines = []
-    for line in cleaned.splitlines():
-        s = line.strip()
-        if s:
-            lines.append(s)
-    return "\n".join(lines) + "\n"
+    if out and not out[-1].endswith("\n"):
+        out.append("\n")
+    return "".join(out)
 
 
 def strip_css(src: str) -> str:

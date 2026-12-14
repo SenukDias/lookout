@@ -40,7 +40,7 @@ local json = sys.json
 local r1 = U.r1
 local floor, max, min = math.floor, math.max, math.min
 
-local M = { SCAN_LIVE = 5, SCAN_IDLE = 30, SVC_EVERY = 120, SAVE_EVERY = 60, PAGE = 4096, TOP = 8 }
+local M = { SCAN_LIVE = 10, SCAN_IDLE = 30, SVC_EVERY = 120, SAVE_EVERY = 60, PAGE = 4096, TOP = 8 }
 -- the two histories: the last hour by minute, the last 24 hours by 5 minutes
 M.SPECS = { { k = "h", sec = 60, n = 60 }, { k = "d", sec = 300, n = 288 } }
 

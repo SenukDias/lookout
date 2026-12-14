@@ -777,26 +777,14 @@ function drawChartHead() {
   $('cTab').hidden = [...$('cTab').children].filter(b => !b.hidden).length < 2;   // one choice is no choice
   $('cH2').textContent = wifiOnly ? 'Wi-Fi traffic' : 'Traffic';
   const [N, step, name] = HR[S.range], rawTt = D.history.totals[S.range], tt = (() => {
-    if (!rawTt || S.range !== 'm1') return rawTt;
-    const tW = D.history.totals.w1 || {}, tD = D.history.totals.d1 || {}, tH = D.history.totals.h1 || {};
-    let dayRx = 0, dayTx = 0;
-    if (typeof DAYC === 'object' && DAYC) {
-      for (const j of Object.values(DAYC)) {
-        if (!j || j._err || !j.dev || Array.isArray(j.dev)) continue;
-        for (const dv of Object.values(j.dev)) {
-          if (!dv || typeof dv !== 'object') continue;
-          dayRx += +(dv.rx || 0);
-          dayTx += +(dv.tx || 0);
-        }
-      }
+    if (S.range !== 'm1') return rawTt;
+    const hasTot = t => t && ((t.rx_bytes || 0) > 0 || (t.tx_bytes || 0) > 0 || (t.wifi_bytes || 0) > 0);
+    if (hasTot(rawTt)) return rawTt;
+    for (const k of ['w1', 'd1', 'h1']) {
+      const fb = D.history.totals[k];
+      if (hasTot(fb)) return fb;
     }
-    return {
-      ...rawTt,
-      rx_bytes: Math.max(rawTt.rx_bytes || 0, tW.rx_bytes || 0, tD.rx_bytes || 0, tH.rx_bytes || 0, dayRx),
-      tx_bytes: Math.max(rawTt.tx_bytes || 0, tW.tx_bytes || 0, tD.tx_bytes || 0, tH.tx_bytes || 0, dayTx),
-      wifi_bytes: Math.max(rawTt.wifi_bytes || 0, tW.wifi_bytes || 0, tD.wifi_bytes || 0, tH.wifi_bytes || 0),
-      span_s: Math.max(rawTt.span_s || 0, tW.span_s || 0, tD.span_s || 0)
-    };
+    return rawTt;
   })(), ser = hser(), a = ser[0].a, r = D.router, w = D.wan, ct = r.conntrack;
   $('cRange').children[1].textContent = name;
   setOn('#cTab .chip', b => b.dataset.s === S.series);

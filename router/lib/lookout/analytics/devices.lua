@@ -66,9 +66,9 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   local bbs = {}
   live.lastband = live.lastband or {}
   live.seeded = live.seeded or {}
-  local existing_event_macs = {}
+  local existing_join_macs = {}
   for _, ev in ipairs(P.events or {}) do
-    if ev and ev[2] then existing_event_macs[tostring(ev[2]):lower()] = true end
+    if ev and ev[3] == "join" and ev[2] then existing_join_macs[tostring(ev[2]):lower()] = true end
   end
   for mac, s in pairs(st) do
     local p = L.prev.st and L.prev.st[mac]
@@ -163,9 +163,11 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
       if (not live.present[mac] or fresh_join) and L.prev.st and not (s.node and not (live.nodeseen or {})[s.node]) then
         E.event(mac, "join", string.format("Connected to %s%s%s%s.", tostring(s.ssid or "Wi-Fi"), where, (sig or not s.node) and (" at " .. (sig or "?") .. " dBm") or "", s.channel and (" on channel " .. math.floor(s.channel)) or ""))
       elseif not live.present[mac] and not live.seeded[mac] and not (s.node and not (live.nodeseen or {})[s.node]) then
-        if not existing_event_macs[tostring(mac or ""):lower()] then
+        local ml = tostring(mac or ""):lower()
+        if not existing_join_macs[ml] then
           local at = s.connected_s and math.floor(t - math.min(s.connected_s, 86400 * 7)) or (pd.first or math.floor(t))
           E.event(mac, "join", string.format("Connected to %s%s%s%s.", tostring(s.ssid or "Wi-Fi"), where, (sig or not s.node) and (" at " .. (sig or "?") .. " dBm") or "", s.channel and (" on channel " .. math.floor(s.channel)) or ""), at)
+          existing_join_macs[ml] = true
         end
       end
       live.seeded[mac] = true
@@ -256,15 +258,11 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
       local port = ports and ports[mac]
       if not live.w_present[mac] then
         if not live.seeded[mac] then
-          local found = false
           local ml = tostring(mac or ""):lower()
-          for i = #(P.events or {}), 1, -1 do
-            local ev = P.events[i]
-            if ev and tostring(ev[2] or ""):lower() == ml then found = true; break end
-          end
-          if not found then
+          if not existing_join_macs[ml] then
             local at = (P.dev[mac] and P.dev[mac].first) or math.floor(t)
             E.event(mac, "join", string.format("Connected via Wired LAN%s%s.", port and (" (" .. tostring(port) .. ")") or "", ip and (" · " .. ip) or ""), at)
+            existing_join_macs[ml] = true
           end
           live.seeded[mac] = true
         elseif L.prev.st then
