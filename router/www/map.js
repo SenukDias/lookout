@@ -65,7 +65,10 @@ function pick() {
     Object.entries(obj(g.ca)).forEach(([cc, a]) => { ca[cc] = add(ca[cc] || {}, a); }); };
   if (M.when === 'now') { take(X.now); label = 'right now'; }
   else { const n = WN[M.when] || 1, now = new Date();
-    for (let i = 0; i < n; i++) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); const x = days[dkey(d)]; if (x) take(x.geo); }
+    const uKey = new Date(now.getTime() + now.getTimezoneOffset() * 60000);
+    const base = (!days[dkey(now)] && days[dkey(uKey)]) ? uKey : now;
+    for (let i = 0; i < n; i++) { const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - i); const x = days[dkey(d)]; if (x) take(x.geo); }
+    if (n === 1 && !sum(c) && X.now) take(X.now);
     label = n === 1 ? 'today' : `in the last ${n === 365 ? '12 months' : n + ' days'}`; }
   return { c, o, ca, sr, ai, label, tot: sum(c) };
 }
