@@ -24,6 +24,7 @@ T.test("validate: the fixed list, argument kinds, optional and dropped arguments
   T.eq(select(2, validate("block", "02:00:5e:00:00:0a")), "args")
   T.same(validate("rename", { mac = "02:00:5e:00:00:0a", name = 'TV <"living">\n' }), { mac = "02:00:5e:00:00:0a", name = "TV living" })
   T.same(validate("rename", { mac = "02:00:5e:00:00:0a" }), { mac = "02:00:5e:00:00:0a" })
+  T.eq(select(2, validate("rename", { mac = "02:00:5e:00:00:0a", device_type = "bogus" })), "device_type")
   T.same(validate("capture", { mac = "02:00:5e:00:00:0a", ip = "10.0.0.7" }), { mac = "02:00:5e:00:00:0a", ip = "10.0.0.7" })
   for _, ip in ipairs({ "10.0.0.256", "10.0.0", "010.0.0.1", "10.0.0.1; reboot" }) do
     T.eq(select(2, validate("capture", { mac = "02:00:5e:00:00:0a", ip = ip })), "ip", ip)
@@ -377,6 +378,12 @@ T.test("actions: names, blocks and kicks through the chosen probes, ad block, Wi
                           probe = function(dom) return P[dom] end })
   T.same(H.rename({ mac = "02:00:5e:00:00:0a", name = "Phone" }), { ok = true, name = "Phone" })
   T.same(sys.loadjson(data .. "/names.json"), { ["02:00:5e:00:00:0a"] = "Phone" })
+  local mac = "02:00:5e:00:00:0a"
+  H.rename({ mac = mac, device_type = "light" })
+  H.rename({ mac = mac, name = "Desk" })
+  T.same(sys.loadjson(data .. "/names.json"), { [mac] = "Desk", ["type:" .. mac] = "light" })
+  H.rename({ mac = mac, name = "Desk", device_type = "auto" })
+  T.same(sys.loadjson(data .. "/names.json"), { [mac] = "Desk" })
   T.ok(sys.exists(run .. "/reload"), "reload requested")
   H.rename({ mac = "02:00:5e:00:00:0a" })
   T.same(sys.loadjson(data .. "/names.json"), {})

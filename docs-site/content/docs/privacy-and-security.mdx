@@ -15,6 +15,7 @@ Lookout records network activity on your LAN, including device names, bandwidth,
 - **Per-device site lists are off by default**: Enable them explicitly in **Settings → Recording** if you want visited sites per device.
 - **No external uploads**: Packet capture and cloud sync are disabled by default. Nothing leaves your router unless you add a sync destination.
 - **No telemetry**: Router reports are local JSON files you inspect and attach yourself.
+- **Local device recognition**: To keep icons stable when devices go offline, the dashboard tab remembers up to 256 MAC addresses with their automatically identified types and timestamps. It stops using entries after 24 hours and clears the cache on sign-out. Devices in privacy mode are not cached. Manual choices stay on the router until you select **Automatic**.
 - **Optional update checks**: Every 6 hours, Lookout fetches the latest version number from `lookout.rohitm.dev` as a plain GET request with no router ID, current version, or network data. Turn this off in **Settings → Updates**. Updates are never installed automatically.
 
 ## Security model

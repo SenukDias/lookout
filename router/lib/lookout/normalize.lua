@@ -71,7 +71,9 @@ end
 
 local function mdns(md)
   if not md then return nil end
-  return { name = md.n, model = md.m, maker = md.mf, services = md.s }
+  local info = { name = md.n, model = md.m, maker = md.mf, services = md.s }
+  if md.category then info.category = md.category end
+  return info
 end
 
 -- IPv6 addresses of a device (its key: the IPv4 address, or the MAC of a device with IPv6 only)
@@ -430,6 +432,15 @@ function M.build(L, x)
         roam_of(e)
       end
       offline[#offline + 1] = e
+    end
+  end
+
+  if L.names then
+    for _, list in ipairs({ devices, offline }) do
+      for _, d in ipairs(list) do
+        local choice = L.names["type:" .. d.mac]
+        if choice then d.device_type = choice end
+      end
     end
   end
 

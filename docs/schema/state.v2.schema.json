@@ -1254,6 +1254,7 @@
         {
           "type": "object",
           "properties": {
+            "category": { "type": "integer", "minimum": 1, "maximum": 99 },
             "name": {
               "type": [
                 "string",
@@ -1802,9 +1803,13 @@
         }
       }
     },
+    "device_type": {
+      "enum": ["pc", "laptop", "phone", "tablet", "tv", "light", "camera", "speaker", "plug", "climate", "console", "printer", "server", "gw", "iot", "wearable", "vacuum", "appliance", "media", "hub", "sensor", "lock", "network", "storage", "board", "vehicle", "energy", "audio", "reader"]
+    },
     "device": {
       "type": "object",
       "properties": {
+        "device_type": { "$ref": "#/$defs/device_type" },
         "mac": {
           "$ref": "#/$defs/mac"
         },
@@ -2088,6 +2093,7 @@
     "offline": {
       "type": "object",
       "properties": {
+        "device_type": { "$ref": "#/$defs/device_type" },
         "mac": {
           "$ref": "#/$defs/mac"
         },

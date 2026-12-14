@@ -326,6 +326,10 @@ T.test("mdns: AirPlay PTR + TXT answer", function()
   MD.parse(pkt, ip)
   local ok, err = pcall(function()
     T.same(MD.info(ip), { n = "Living Room", m = "AppleTV14,1", s = { "airplay" } })
+    local hap = name("Desk._hap._tcp.local")
+    MD.parse("\0\0\132\0" .. u16(0) .. u16(3) .. u16(0) .. u16(0) ..
+      rr(name("_hap._tcp.local"), 12, hap) .. rr(hap, 16, "\4ci=5") .. rr(inst, 16, "\5ci=17"), ip)
+    T.eq(MD.info(ip).category, 5, "only an accessory's own service supplies its category")
     T.eq(MD.info("192.0.2.78"), nil)
     MD.parse("\0\0\132\0\0\0\0\1\0\0\0\0\192\12\0\12", "192.0.2.79")   -- pointer loop: ignored, no crash
     T.eq(MD.info("192.0.2.79"), nil)

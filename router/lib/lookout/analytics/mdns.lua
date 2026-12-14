@@ -5,7 +5,7 @@
 --   init(L)
 --   state                  { byip = { ip -> entry }, last = ts of the last query, sock }
 --   tick(t)                read answers, ask again every 15 min (touch data/mdns.off to stop)
---   info(ip)               { n, m, mf, s } for state.devices[].md, or nil
+--   info(ip)               { n, m, mf, s, category? } for state.devices[].md, or nil
 --   parse(packet, ip)      one answer; dnsname(packet, i) -> name, next index
 local sys = require "lookout.sys"
 local readf = sys.readf
@@ -59,6 +59,8 @@ local function mdns_parse(d, ip)
         if key == "model" or key == "am" then e.m = val:gsub("[%z\1-\31]", ""):sub(1, 48)
         elseif key == "md" then e.md = val:gsub("[%z\1-\31]", ""):sub(1, 48)
         elseif key == "manufacturer" then e.mf = val:gsub("[%z\1-\31]", ""):sub(1, 32)
+        elseif key == "ci" and nm:lower():match("%._hap%._tcp%.local$") and val:match("^[1-9]%d?$") then
+          e.category = tonumber(val)
         elseif key == "fn" then e.fn = val:gsub("[%z\1-\31]", ""):sub(1, 48) end
       end
     end
@@ -98,7 +100,9 @@ local function mdns_info(ip)
   -- Spotify Connect instance names are often IDs like "SpZc-528CC6", so they never name a device
   local n = e.fn or e.nm.airplay or e.nm.companion or e.nm.info or e.nm.homekit
   if not n and e.nm.raop then n = e.nm.raop:match("@(.+)$") end
-  return { n = n, m = e.m or e.md, mf = e.mf, s = s }
+  local info = { n = n, m = e.m or e.md, mf = e.mf, s = s }
+  if e.s.homekit then info.category = e.category end
+  return info
 end
 M.SVC, M.state, M.dnsname, M.parse, M.tick, M.info = MDNS_SVC, mdns, dnsname, mdns_parse, mdns_tick, mdns_info
 

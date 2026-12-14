@@ -19,7 +19,7 @@ A DNS health warning appears when the resolver keeps answering lookups but no ne
 
 ### Devices
 
-Filter devices by status, Wi-Fi band, or type, and search by name, IP, MAC, or active app. Choose **Most traffic**, **Name A–Z**, or **Last seen** to sort the list. Open the Devices options menu and choose **Download shown devices (CSV)** to export the filtered list in the displayed order. Your current device carries a **You** badge.
+Filter devices by status, Wi-Fi band, or type. Search by name, manufacturer, model, type, IP, MAC, or active app. Choose **Most traffic**, **Name A–Z**, or **Last seen** to sort the list. Open the Devices options menu and choose **Download shown devices (CSV)** to export the filtered list in the displayed order. Your current device carries a **You** badge.
 
 Open any device to see:
 
@@ -27,9 +27,18 @@ Open any device to see:
 - A 24-hour signal and activity chart, connectivity logs, and active connections
 - Controls to rename the device, block its internet access, route it through a [per-device VPN](/docs/per-device-vpn), or capture 30 seconds of traffic as a `.pcap` file
 
-Devices advertising over mDNS (AirPlay, Google Cast, HomeKit) appear by name instead of MAC address.
+Devices show a brand logo when Lookout recognizes the brand and has its logo. Otherwise, they show a device type icon or a question mark if the type is unknown. Open a device to see its type, manufacturer and model when known, along with how Lookout chose the type:
 
-![Devices list with live bandwidth and active apps](/screens/devices.png)
+- **Confirmed by you** means you chose the type.
+- **Identified** means the device reported a recognizable model, accessory category or service, such as printing.
+- **Likely** means clues such as the hostname or manufacturer suggest a type. A light named "downlight TV left" can still show a bulb.
+- **Unknown device** means the clues are missing or conflict. A manufacturer can be known even when the type is not.
+
+To use a type icon instead of a logo, open **Name and type**, choose **Device type**, then select **Save**. The router remembers your choice by MAC address, even while the device is offline. Choose **Automatic** to restore brand logos and type detection. Leave the name blank to keep automatic naming. Renaming a device does not hide its original hostname from detection.
+
+![A light named Downlight TV left recognized by its manufacturer and hostname](/screens/device-recognition.png)
+
+[See how to choose a device type on a phone](/screens/device-type.png) · [View a device with active apps](/screens/devices.png)
 
 ### Insights
 

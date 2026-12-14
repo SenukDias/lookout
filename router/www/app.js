@@ -9,6 +9,28 @@ const ICON = {
   phone:'<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   tablet:'<rect x="4.5" y="2.5" width="15" height="19" rx="2"/><path d="M11 18.5h2"/>',
   tv:'<rect x="2.5" y="4" width="19" height="13" rx="1.5"/><path d="M8 21h8"/>',
+  light:'<path d="M9 17c0-4-4-4-4-8a7 7 0 0 1 14 0c0 4-4 4-4 8zM10 21h4"/>',
+  camera:'<rect x="3" y="3" width="18" height="14" rx="4"/><circle cx="12" cy="10" r="4"/><path d="M12 17v4M7 21h10"/>',
+  speaker:'<rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><circle cx="12" cy="6" r="1"/>',
+  plug:'<path d="M8 3v5M16 3v5M4 8h16M6 8v4a6 6 0 0 0 12 0V8M12 18v4"/>',
+  climate:'<path d="M9 13V5a3 3 0 0 1 6 0v8a5 5 0 1 1-6 0ZM12 9v8M18 5h3M18 9h2"/><circle cx="12" cy="17" r="1"/>',
+  console:'<path d="M8 6h8q4 0 5 6l1 5q0 4-4 1l-3-3H9l-3 3q-4 3-4-1l1-5q1-6 5-6ZM6 11h4M8 9v4M15 12h.1M18 10h.1"/>',
+  printer:'<path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 13h12v8H6zM17 10.5h1"/>',
+  server:'<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h1M7 16.5h1"/>',
+  wearable:'<rect x="5" y="5" width="14" height="14" rx="4"/><path d="M8 5l1-3h6l1 3M8 19l1 3h6l1-3M12 9v3l2 1"/>',
+  vacuum:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="9" r="2"/><path d="M4 16q8 3 16 0"/>',
+  appliance:'<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M5 7h14M8 4.5h1"/><circle cx="12" cy="14" r="4"/>',
+  media:'<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>',
+  hub:'<path d="M4 10l8-7 8 7v10H4z"/><circle cx="12" cy="14" r="2.5"/>',
+  sensor:'<circle cx="12" cy="12" r="2"/><path d="M8 8a6 6 0 0 0 0 8M16 8a6 6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
+  lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
+  network:'<path d="M12 8v4M5 16v-4h14v4"/><rect x="9" y="2" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/>',
+  storage:'<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0"/>',
+  board:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M6 8h6v6H6zM16 7h5M16 11h5M16 15h5M6 17h.1M10 17h.1"/>',
+  vehicle:'<path d="M3 17v-5l3-6h12l3 6v5H3ZM4 11h16M6 14h1M17 14h1M5 17v2M19 17v2"/>',
+  energy:'<path d="M14 2L4 14h7l-1 8 10-12h-7z"/>',
+  audio:'<rect x="2" y="7" width="20" height="10" rx="2"/><circle cx="17" cy="12" r="2"/><path d="M5 11h6M5 14h2"/>',
+  reader:'<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 7h8M8 11h8M8 15h5M12 19h.1"/>',
   iot:'<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
   unknown:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>',
   radio:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/>',
@@ -23,9 +45,17 @@ const svgI = (k, s = 20) => `<svg class="li" viewBox="0 0 24 24" width="${s}" he
 const APPS = window.LOOKOUT_APPS || {}, BRAND = window.LOOKOUT_BRAND || {};   // icons.js (always shipped); an app missing from it gets coloured initials
 const initials = n => { const w = String(n).trim().split(/[\s._-]+/).filter(Boolean); return w.length > 1 ? (w[0][0] + w[1][0]).toUpperCase() : String(n).trim().slice(0, 2); };
 const initBg = n => { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 46% 46%)`; };
-const brandSvg = (b, s) => { const x = BRAND[b]; if (!x) return '';
-  return x.img ? `<img src="${x.img}" width="${s}" height="${s}" alt="" class="bimg">`
-    : `<svg class="brand" viewBox="0 0 24 24" width="${s}" height="${s}" style="fill:${x.c}"><path d="${x.p}"/></svg>`; };
+const brandSvg = (b, s, inSvg = false) => {
+  if (!b || !Object.prototype.hasOwnProperty.call(BRAND, b)) return '';
+  const x = BRAND[b];
+  if (x.g) return window.LOOKOUT_GOOGLE_G.replace(/SZ/g, s);
+  if (x.img) {
+    const cls = b === 'wiz' ? 'bimg wiz' : 'bimg';
+    return inSvg ? `<image class="${cls}" href="${x.img}" width="${s}" height="${s}"/>`
+      : `<img src="${x.img}" width="${s}" height="${s}" alt="" class="${cls}">`;
+  }
+  return `<svg class="brand" viewBox="0 0 24 24" width="${s}" height="${s}" style="fill:${x.c}"><path d="${x.p}"/></svg>`;
+};
 const appLogo = (n, s, onTile) => { const a = APPS[n];
   if (!a) return `<span class="ltr${onTile ? ' c' : ''}" style="font-size:${Math.round(s * .6)}px">${esc(initials(n))}</span>`;
   if (a.g) return window.LOOKOUT_GOOGLE_G.replace(/SZ/g, s);
@@ -119,73 +149,17 @@ const ispKey = () => { const n = D.isp; if (!n) return null; const w = n.split(/
 const ispTile = s => D.isp ? appTile(ispKey() || ispShort(), s, 'mini') : svgI('globe', s + 4);   // no name known: a plain globe, not initials of a placeholder
 const ispGlyph = (s, inSvg) => { const k = ispKey(), a = k && APPS[k];
   if (!D.isp) return svgI('globe', s);
-  if (k && BRAND[k.toLowerCase()]) { const h = brandSvg(k.toLowerCase(), s); return inSvg ? h.replace('<img', '<image').replace(/class="bimg"|alt=""/g, '').replace('src=', 'href=') : h; }
+  if (k && BRAND[k.toLowerCase()]) return brandSvg(k.toLowerCase(), s, inSvg);
   if (a && !a.img && !a.g) return `<svg width="${s}" height="${s}" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${a.bg || 'var(--soft)'}"/><path d="${a.p}" transform="translate(4 4) scale(.667)" fill="${a.fg || '#fff'}"/></svg>`;
   return `<svg width="${s}" height="${s}" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${initBg(ispShort())}"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${esc(initials(ispShort()))}</text></svg>`; };
 
 /* ---------- device identity ---------- */
-const OUI = { '38:9b:73': 'tcl', 'd8:d6:68': 'tuya', '60:32:b1': 'tplink', '3c:f7:5d': 'airtel' };
-const MAKER = { tcl: 'TCL', tuya: 'Tuya', tplink: 'TP-Link' };   // a device with no name is called by its maker
-// hostnames read better with spaces: MacBookPro -> MacBook Pro, Family-room-TV -> Family room TV
-const prettyHost = h => h ? h.replace(/^(MacBook)(Pro|Air)/i, '$1 $2').replace(/^(iPhone|iPad|iMac)(?=[A-Z0-9])/, '$1 ').replace(/[-_]+/g, ' ').trim() : h;
-// what a device says about itself over mDNS (name, model, services) beats any guess
+const TYPES = window.LOOKOUT_IDENTITY.types;
+let typeStore;
+try { typeStore = window.sessionStorage; } catch (_) { /* Storage disabled. */ }
+const identity = window.LOOKOUT_IDENTITY.memory(typeStore);
 const SVC = { airplay: 'AirPlay', raop: 'AirPlay audio', cast: 'Google Cast', homekit: 'HomeKit', spotify: 'Spotify Connect', printer: 'printing', firetv: 'Fire TV', androidtv: 'Android TV remote' };
-function mdKind(md) {
-  if (!md) return null;
-  const m = md.model || '', s = new Set(md.services || []), mf = (md.maker || '').trim();
-  if (/^AppleTV/i.test(m)) return { ic: 'tv', brand: 'apple', kind: 'Apple TV' };
-  if (/^AudioAccessory/i.test(m)) return { ic: 'iot', brand: 'apple', kind: 'HomePod' };
-  if (/^MacBookAir/i.test(m)) return { ic: 'laptop', brand: 'apple', kind: 'MacBook Air' };
-  if (/^MacBookPro/i.test(m)) return { ic: 'laptop', brand: 'apple', kind: 'MacBook Pro' };
-  if (/^(iMac|Macmini|MacPro|MacStudio)/i.test(m)) return { ic: 'pc', brand: 'apple', kind: 'Mac' };
-  if (/^(MacBook|Mac\d)/i.test(m)) return { ic: 'laptop', brand: 'apple', kind: 'Mac' };
-  if (/^iPhone/i.test(m)) return { ic: 'phone', brand: 'apple', kind: 'iPhone' };
-  if (/^iPad/i.test(m)) return { ic: 'tablet', brand: 'apple', kind: 'iPad' };
-  if (s.has('cast')) return /mini|audio|home|speaker|hub/i.test(m) && !/tv/i.test(m) ? { ic: 'iot', brand: null, kind: m || 'Google speaker' } : { ic: 'tv', brand: null, kind: m || 'Chromecast' };
-  if (s.has('firetv')) return { ic: 'tv', brand: null, kind: 'Fire TV' };
-  if (s.has('companion')) return { ic: null, brand: 'apple', kind: 'Apple device' };
-  if (s.has('airplay') && mf) { const b = mf.toLowerCase(); return { ic: 'tv', brand: BRAND[b] ? b : null, kind: `${mf} TV` }; }
-  if (s.has('airplay')) return { ic: 'tv', brand: null, kind: 'AirPlay TV' };
-  if (s.has('androidtv')) return { ic: 'tv', brand: 'android', kind: 'Android TV' };
-  if (s.has('printer')) return { ic: 'iot', brand: null, kind: 'Printer' };
-  if (s.has('homekit')) return { ic: 'iot', brand: null, kind: 'HomeKit device' };
-  return null;
-}
-function classify(d) {
-  const h = (d.name || d.host || '').toLowerCase();
-  const apps = new Set((d.apps || []).map(a => a[0]));
-  const doms = (d.domains || []).map(x => x[0]).join(' ');
-  let ic = 'unknown', brand = OUI[(d.mac || '').slice(0, 8)] || null, kind = 'Unknown device', guess = false, byDom = false;
-  if (/iphone/.test(h)) { ic = 'phone'; brand = 'apple'; kind = 'iPhone'; }
-  else if (/ipad/.test(h)) { ic = 'tablet'; brand = 'apple'; kind = 'iPad'; }
-  else if (/mac|imac/.test(h)) { ic = 'laptop'; brand = 'apple'; kind = 'Mac'; }
-  else if (/^desktop-|^laptop-|windows/.test(h)) { ic = /^laptop-/.test(h) ? 'laptop' : 'pc'; brand = 'windows'; kind = 'Windows PC'; }
-  else if (/oneplus/.test(h)) { ic = 'phone'; brand = 'oneplus'; kind = 'OnePlus phone'; }
-  else if (/android|galaxy|redmi|pixel|vivo|oppo|realme|poco/.test(h)) { ic = 'phone'; brand = 'android'; kind = 'Android phone'; }
-  else if (/tv|bravia|roku|firetv|chromecast/.test(h)) { ic = 'tv'; kind = 'TV'; brand = brand || null; }
-  else if (/espressif|esp_|esp-/.test(h)) { ic = 'iot'; brand = 'espressif'; kind = 'Smart-home device'; }
-  else if (/zhimi|xiaomi|mi-|yeelink|lumi/.test(h)) { ic = 'iot'; brand = 'xiaomi'; kind = 'Xiaomi device'; }
-  else if (/^ps[345]|playstation/.test(h) || apps.has('PlayStation') || /playstation\.(net|com)/.test(doms)) { ic = 'tv'; brand = 'playstation'; kind = /ps5/.test(h + ' ' + doms) ? 'PlayStation 5' : /ps4/.test(h + ' ' + doms) ? 'PlayStation 4' : 'PlayStation'; byDom = !h; }
-  else if (/(^|[^a-z])nas([^a-z]|$)|diskstation|synology|qnap/.test(h)) { ic = 'pc'; kind = 'Network storage'; }
-  else if (brand === 'tuya') { ic = 'iot'; kind = 'Tuya smart device'; }
-  else if (brand === 'tcl') { ic = 'tv'; kind = 'TCL TV'; }
-  else if (brand === 'tplink') { ic = 'gw'; kind = 'TP-Link router'; }
-  else {
-    guess = true;
-    if ((apps.has('iCloud') || apps.has('Apple')) && !/gstatic|android/.test(doms)) { brand = 'apple'; ic = 'phone'; kind = 'Likely an Apple device'; }
-    else if (/connectivitycheck|android\.|play\.googleapis|stayfree/.test(doms)) { brand = 'android'; ic = 'phone'; kind = 'Likely an Android phone'; }
-    else if (apps.has('Microsoft') || /msftconnecttest|windowsupdate/.test(doms)) { brand = 'windows'; ic = 'laptop'; kind = 'Likely a Windows PC'; }
-    else if (apps.has('Grammarly') || /signaler-pa|clients6\.google|chrome/.test(doms)) { brand = 'chrome'; ic = 'laptop'; kind = 'Likely a laptop with Chrome'; }
-    else if (apps.has('Tuya')) { brand = 'tuya'; ic = 'iot'; kind = 'Likely a Tuya smart device'; }
-    else if (apps.has('Xiaomi')) { brand = 'xiaomi'; ic = 'iot'; kind = 'Likely a Xiaomi device'; }
-    else guess = false;
-  }
-  const mk = mdKind(d.mdns);
-  if (mk) { if (mk.ic) ic = mk.ic; if (mk.brand) brand = mk.brand; kind = mk.kind; guess = false; }
-  const label = d.name || (d.mdns && d.mdns.name) || prettyHost(d.host) || (byDom ? kind : null) || (guess ? kind.replace('Likely ', '').replace(/^an? /, '').replace(/^./, c => c.toUpperCase()) : null) || `${MAKER[OUI[(d.mac || '').slice(0, 8)]] || 'Device'} ${d.mac.slice(-8)}`;
-  return { ic, brand, kind, label, guess };
-}
-const devIcon = (d, s = 20) => d._c.brand && BRAND[d._c.brand] ? brandSvg(d._c.brand, s) : svgI(d._c.ic, s);
+const devIcon = (d, s = 20, inSvg = false) => brandSvg(d._c.brand, s, inSvg) || svgI(d._c.ic, s);
 
 /* ---------- state ---------- */
 const VIEWS = ['dash', 'ins', 'map', 'wifi', 'channels', 'topo', 'radios', 'aps', 'clients', 'vpn', 'flows', 'perf', 'logs', 'settings', 'sync', 'remote'];
@@ -224,6 +198,13 @@ function ask(o) {
     $('dlgT').textContent = o.title; $('dlgB').textContent = o.body;
     const dl = $('dlgL'); dl.hidden = !o.list; dlg.setAttribute('aria-describedby', o.list ? 'dlgB dlgL' : 'dlgB'); dl.innerHTML = (o.list || []).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
     const inp = $('dlgI'), ok = $('dlgOk'); inp.hidden = !o.input; inp.maxLength = o.max || 40; inp.value = o.value || ''; inp.placeholder = o.hint || ''; inp.setAttribute('aria-label', o.label || o.title);
+    const type = $('dlgType');
+    type.hidden = $('dlgTypeLabel').hidden = $('dlgName').hidden = !o.deviceType;
+    if (o.deviceType) {
+      type.innerHTML = '<option value="auto">Automatic</option>' + Object.entries(TYPES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+      type.value = o.deviceType;
+      if (!type.value) type.value = 'auto';
+    }
     ok.textContent = o.ok || 'OK'; ok.className = 'btn ' + (o.danger ? 'dngf' : 'pri');
     pend = res; dlg.showModal();
     if (o.input) { inp.focus(); inp.select(); } else (o.danger ? $('dlgX') : ok).focus();
@@ -239,6 +220,7 @@ dlg.addEventListener('mousedown', e => { if (e.target === dlg) fin(null); });
 // POST op=login sets an HttpOnly cookie, so page scripts never hold the key. Any request answered
 // 401 brings this box up (call.js onAuth); requests and their failures are call.js's.
 function showKey(err) {
+  identity.clear();
   fin(null);
   const was = $('keybox').hidden; $('keybox').hidden = false; $('app').inert = true; $('keyerr').textContent = err || '';
   if (was || err) setTimeout(() => { $('keyin').focus(); $('keyin').select(); }, 50);
@@ -370,8 +352,9 @@ $('clist').addEventListener('pointerenter', e => { if (e.pointerType === 'mouse'
 $('clist').addEventListener('pointerleave', () => { overList = false; if (D && S.view === 'clients') drawList(); });
 ['pointerdown', 'wheel', 'touchmove', 'keydown'].forEach(ev => $('clist').addEventListener(ev, () => usedAt = Date.now(), { passive: true }));
 function prep() {   // UI-only derived fields on top of the view model: classification and smoothed speed
-  D.devices.forEach(d => { d._c = classify(d); d._t = (d.down_bps || 0) + (d.up_bps || 0); d._s = EMA[d.mac] = EMA[d.mac] == null ? d._t : EMA[d.mac] * .6 + d._t * .4; });
-  D.offline.forEach(d => { d._c = classify(d); d._t = 0; });
+  identity.apply(D.devices.concat(D.offline));
+  D.devices.forEach(d => { d._t = (d.down_bps || 0) + (d.up_bps || 0); d._s = EMA[d.mac] = EMA[d.mac] == null ? d._t : EMA[d.mac] * .6 + d._t * .4; });
+  D.offline.forEach(d => { d._t = 0; });
   redactNames();
   if (!S.sel || !D.byMac[S.sel]) S.sel = [...D.devices].sort(byTraffic)[0]?.mac || null;
 }
@@ -962,11 +945,13 @@ function usingNow(d) {
       ${fb ? '' : `<p class="dim small upad unote" tabindex="0" data-tip="${esc(D.why('flow_bytes'))}">Open connections only; per-app speed isn't measured.</p>`}
     </div>`;
 }
-function mdLine(md) {
-  if (!md) return '';
-  const ss = md.services, svc = ss.filter(k => !(k === 'raop' && ss.includes('airplay'))).map(k => SVC[k]).filter(Boolean), model = [md.maker, md.model].filter(Boolean).join(' ');
-  const parts = [svc.length ? `Offers ${svc.length > 1 ? svc.slice(0, -1).join(', ') + ' and ' + svc.at(-1) : svc[0]}.` : '', model ? `Model ${model}.` : ''].filter(Boolean);
-  return parts.length ? `<p class="dim small mdl" title="What the device announces about itself on the network (mDNS)">${esc(parts.join(' '))}</p>` : '';
+function identityLine(d) {
+  const c = d._c, ss = d.mdns?.services || [];
+  const svc = ss.filter(k => !(k === 'raop' && ss.includes('airplay'))).map(k => SVC[k]).filter(Boolean);
+  const product = c.family && c.model ? `${c.family} (${c.model})` : c.model;
+  const model = product.toLowerCase().startsWith(c.maker.toLowerCase()) ? product : [c.maker, product].filter(Boolean).join(' ');
+  const parts = [model, c.reason, svc.length ? `Offers ${svc.join(', ')}` : ''].filter(Boolean);
+  return parts.map(text => `<p class="dim small mdl">${esc(text)}</p>`).join('');
 }
 // Which of the box's networks a device is on (guest, a VLAN's name), said only when it is not
 // the main one (the first segment), and not for a device that is not connected here.
@@ -1161,7 +1146,7 @@ function drawDetail(force) {
   box.innerHTML = `
     <button class="linkbtn dback" data-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Devices</button>
     <div class="card dhead">
-      <div class="dtitle"><span class="bigico">${devIcon(d, 28)}</span><div><h2>${esc(d._c.label)}</h2><p>${esc(d._c.kind)}${d._c.guess ? ' (guessed from its traffic)' : ''}${netOf(d)}${d.node && !d.offline ? ` · on ${esc(apName(d))}` : ''}${d.me ? ' <span class="tag blu">This device</span>' : ''}${d.blocked ? ' <span class="tag red">Blocked</span>' : ''}${d.offline ? ' <span class="tag">Offline</span>' : vpnDv(d) ? ` <span class="tag${vpnDv(d).tag.cls ? ' ' + vpnDv(d).tag.cls : ''}">${esc(vpnDv(d).tag.t)}</span>` : ''}</p>${up ? `<p class="dim small mdl">${onMain(d) ? 'On the main router, not on this access point.' : 'On a cable here or on the main router. This access point can only tell for Wi-Fi.'}</p>` : ''}${mdLine(d.mdns)}<p><button class="linkbtn blue" data-usage="${esc(d.mac)}">Traffic history</button></p></div></div>
+      <div class="dtitle"><span class="bigico">${devIcon(d, 28)}</span><div><h2>${esc(d._c.label)}</h2><p>${esc(d._c.kind)}${netOf(d)}${d.node && !d.offline ? ` · on ${esc(apName(d))}` : ''}${d.me ? ' <span class="tag blu">This device</span>' : ''}${d.blocked ? ' <span class="tag red">Blocked</span>' : ''}${d.offline ? ' <span class="tag">Offline</span>' : vpnDv(d) ? ` <span class="tag${vpnDv(d).tag.cls ? ' ' + vpnDv(d).tag.cls : ''}">${esc(vpnDv(d).tag.t)}</span>` : ''}</p>${up ? `<p class="dim small mdl">${onMain(d) ? 'On the main router, not on this access point.' : 'On a cable here or on the main router. This access point can only tell for Wi-Fi.'}</p>` : ''}${identityLine(d)}<p><button class="linkbtn blue" data-usage="${esc(d.mac)}">Traffic history</button></p></div></div>
       <div class="dstats">
         ${bare ? '' : `<span>Download<b>${rate(d.down_bps)}</b></span><span>Upload<b>${rate(d.up_bps)}</b></span>`}
         ${stats}
@@ -1191,7 +1176,7 @@ function drawDetail(force) {
       <div class="btns">
         ${d.offline || up ? '' : `<button class="btn" data-act="capture" ${left > 0 || !canCap ? 'aria-disabled="true"' : ''}${canCap ? '' : ` data-tip="${esc(D.why('capture'))}"`}>${left > 0 ? `Capturing… ${left} s` : 'Capture 30 seconds'}</button>`}
         ${cap && left <= 0 ? `<a class="btn" data-dl href="api/x?op=pcap&mac=${encodeURIComponent(d.mac)}" download="${d.mac.replace(/:/g, '')}.pcap">Download capture</a>` : ''}
-        <button class="btn" data-act="rename">Rename</button>
+        <button class="btn" data-act="rename">Name and type</button>
         <span class="grow"></span>
         ${canBlock || d.blocked ? `<button class="btn ${d.blocked ? '' : 'dng'}" data-act="${d.blocked ? 'unblock' : 'block'}">${d.blocked ? 'Unblock' : 'Block internet'}</button>`
           : apOff('block') ? ''
@@ -1235,8 +1220,7 @@ function drawTopo() {
   const up = upl.length ? { b: 'up', label: AWAY(), cls: '', glyph: ICON.gw, n: upl.length, list: upl } : null, all = up ? [...groups, up] : groups;
   const upAct = up ? `data-upf tabindex="0" role="button" aria-label="${esc(`${up.label}, ${plural(up.n, 'device')}. Open in Devices`)}"` : '';
   const gsvg = inner => `<svg width="20" height="20" viewBox="0 0 24 24" class="li">${inner}</svg>`;
-  const glyphFor = d => { const br = d._c.brand && BRAND[d._c.brand];
-    return br ? (br.img ? `<image href="${br.img}" width="20" height="20"/>` : `<svg width="20" height="20" viewBox="0 0 24 24"><path d="${br.p}" style="fill:${br.c}"/></svg>`) : gsvg(ICON[d._c.ic] || ICON.unknown); };
+  const glyphFor = d => devIcon(d, 20, true);
   // node: x,y = top-left corner; long names end in an ellipsis instead of being cut mid-letter by the clip
   const node = (x, y, w, label, sub, glyph, mac, tail = '', act = '') => `<g class="node" ${mac ? `data-dev="${esc(mac)}" tabindex="0" role="button" aria-label="${esc(label + tail + ', ' + sub)}"` : act} transform="translate(${x} ${y})"><title>${esc(label + tail)}</title>
     <rect x=".5" y=".5" width="${w - 1}" height="${NH - 1}" rx="9"/><g transform="translate(11 12)">${glyph}</g>
@@ -2078,6 +2062,7 @@ async function devicePrivacy(d, enabled) {
   privacyPending.add(mac); drawDetail(true);
   try {
     await (erase ? call('x', 'erase_history', { mac }) : call('x', 'device_privacy', { mac, enabled }));
+    if (erase || enabled) identity.forget(mac);
     if (erase) for (const day of Object.values(DAYC)) if (day.dev) delete day.dev[mac];
     await poll(true);
     toast(erase ? 'Device history erased' : enabled ? 'Privacy mode on' : 'Privacy mode off');
@@ -2100,10 +2085,13 @@ async function act(kind) {
     return window.LK_APS && window.LK_APS.add({ mac, name: d.name || d._c.label, back: () => back(kind) }); }
   try {
     if (kind === 'rename') {
-      let n = await ask({ title: `Rename ${d._c.label}`, body: `${mac}${d.ip ? ' · ' + d.ip : ''}. Leave empty to go back to the automatic name.`, input: true, label: 'Device name', hint: d.host || d._c.label, value: d.name || '', ok: 'Save' });
+      let n = await ask({ title: 'Name and type', body: `${mac}${d.ip ? ' · ' + d.ip : ''}. Leave the name blank to use the automatic name.`, input: true, label: 'Device name', hint: d.host || d._c.label, value: d.name || '', deviceType: d.device_type || 'auto', ok: 'Save' });
       if (n === null) return back(kind);
       n = n.replace(/[\x00-\x1f<>"]/g, '').trim().slice(0, 40);
-      await call('x', 'rename', { mac, name: n }); (D.byMac[mac] || d).name = n || null; toast(n ? `Renamed to ${n}` : 'Name reset');
+      const device_type = dlg.showModal ? $('dlgType').value : d.device_type || 'auto';
+      await call('x', 'rename', { mac, name: n, device_type });
+      Object.assign(D.byMac[mac] || d, { name: n || null, device_type: device_type === 'auto' ? null : device_type });
+      toast('Device updated');
     } else if ((kind === 'block' && !D.has('block')) || (kind === 'capture' && !D.has('capture'))) {
       return toast(D.why(kind), 'bad');
     } else if (kind === 'block' || kind === 'unblock') {

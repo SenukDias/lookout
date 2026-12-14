@@ -37,6 +37,11 @@
 
 /* surfaces: cards are a 1 px border on the card tone, 12 px corners */
 [data-redesign] .card,[data-redesign] :is(#v-clients,#v-topo,#v-flows) .card,[data-redesign] .keycard,[data-redesign] .dlgc{border-radius:12px}
+:root[data-redesign] #v-clients .dtitle{align-items:flex-start}
+:root[data-redesign] svg.brand{flex:none}
+:root[data-redesign] img.bimg{object-fit:contain}
+:root[data-redesign][data-theme="dark"] .bimg.wiz{filter:brightness(0) invert(1)}
+:root[data-redesign] #v-clients .dtitle p{margin-top:4px;line-height:1.4;overflow-wrap:anywhere}
 [data-redesign] :is(#v-clients,#v-topo,#v-flows) .card{box-shadow:0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.04)}
 [data-redesign][data-theme="dark"] :is(#v-clients,#v-topo,#v-flows) .card{box-shadow:0 0 0 1px var(--line)}
 [data-redesign] .nv .kv > div,[data-redesign] .nv .hb2 > div{border-top:0}
@@ -482,4 +487,3 @@
 @media (max-width:760px){
   :root[data-redesign] #v-settings .ssel{height:36px; font-size:16px; width:100%; max-width:100%}
 }
-

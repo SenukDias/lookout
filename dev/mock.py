@@ -221,6 +221,7 @@ HOMEORG = lambda: 'Airtel' if OPT['device'] == 'airtel' else 'Example Fibre'   #
 rnd = random.Random(7)
 T0 = time.time()
 names, blocked, caps = {}, {}, {}
+device_types = {}
 private_devices, erased_devices = set(), set()
 DOMS = {
  '192.168.1.11': [('cache8-del1.steamcontent.com', 420), ('api.steampowered.com', 80), ('gateway.discord.gg', 40), ('www.msftconnecttest.com', 6)],
@@ -1208,6 +1209,8 @@ def state():
             if d['mac'] in private_devices: d['private'] = True
             for k in ('first_seen', 'last_seen', 'left_at', 'left_why', 'act', 'sig_hist', 'spark_down_mbps', 'dns', 'flows', 'using', 'app_bytes', 'roams', 'roams_today', 'roam_sig'):
                 d.pop(k, None)
+    for d in s['devices'] + s['offline']:
+        if d['mac'] in device_types: d['device_type'] = device_types[d['mac']]
     return s
 def live_feed(s):
     """--live: what the live join/leave feed adds besides nodes[].live (aplive.lua): a short drop-out on the first
@@ -1297,7 +1300,11 @@ def write(op, a):
     if op == 'erase_history':
         erased_devices.add(m)
         return 200, {'ok': True}
-    if op == 'rename': names[m] = a.get('name') or None; return 200, {'ok': True, 'name': a.get('name', '')}
+    if op == 'rename':
+        names[m] = a.get('name') or None
+        if a.get('device_type') == 'auto': device_types.pop(m, None)
+        elif a.get('device_type'): device_types[m] = a['device_type']
+        return 200, {'ok': True, 'name': a.get('name', '')}
     if op in ('block', 'unblock') and OPT.get('no-block'): return 400, {'error': 'blocking is not available on this router'}
     if op == 'capture' and OPT.get('no-capture'): return 400, {'error': 'tcpdump is not installed'}
     # without an address only a router that reads every network captures (by MAC); the vendor firmware and an access point refuse

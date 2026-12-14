@@ -44,6 +44,15 @@ function M.read_rooms(data)
   if w.rooms == nil then w.rooms = {} end
   return w
 end
+local device_types = { auto = true, pc = true, laptop = true, phone = true, tablet = true, tv = true,
+  light = true, camera = true, speaker = true, plug = true, climate = true, console = true,
+  printer = true, server = true, gw = true, iot = true, wearable = true, vacuum = true, appliance = true,
+  media = true, hub = true, sensor = true, lock = true, network = true, storage = true, board = true,
+  vehicle = true, energy = true, audio = true, reader = true }
+function K.device_type(v)
+  if not device_types[v] then return nil, "device_type" end
+  return v
+end
 function K.room(v)   -- a Wi-Fi coverage room name
   local n = tostring(v or ""):gsub("[%c<>\"]", ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 32)
   if n == "" then return nil, "room" end
@@ -122,7 +131,7 @@ M.COMMANDS = {
   block = { args = { mac = "mac" } },
   unblock = { args = { mac = "mac" } },
   kick = { args = { mac = "mac" } },
-  rename = { args = { mac = "mac", name = "name?" } },
+  rename = { args = { mac = "mac", name = "name?", device_type = "device_type?" } },
   device_privacy = { args = { mac = "mac", enabled = "bool" }, queue = true },
   erase_history = { args = { mac = "mac" }, queue = true },
   capture = { args = { mac = "mac", ip = "ip4?" } },   -- no ip: a device with IPv6 addresses only
@@ -267,6 +276,8 @@ function M.new(ctx)
     local names, why = sys.loadjson_checked(DATA .. "/names.json"); if not names then return nil, why end
     local name = a.name or ""
     if name == "" then names[a.mac] = nil else names[a.mac] = name end
+    -- Keep plain MAC keys readable by older releases. Save both fields in one write.
+    if a.device_type then names["type:" .. a.mac] = a.device_type ~= "auto" and a.device_type or nil end
     if not sys.writef(DATA .. "/names.json", json.stringify(names)) then return nil, "storage_write" end
     touch()
     return { ok = true, name = name }
