@@ -77,20 +77,10 @@ const DOM_RULES = [
   [/(?:^|\.)dropbox\.com$/, 'Dropbox'],
   [/(?:^|\.)slack\.com$/, 'Slack'],
 ];
-const FAV_IGNORE_RE = /(?:^|\.)(?:icons\.duckduckgo\.com|s2\.googleusercontent\.com)$/i;
-const FAV_KEY = 'lookout_fav_v1', FAV_TTL = 7 * 86400;
-const FAV_CACHE = (() => { try { const raw = localStorage.getItem(FAV_KEY); return raw ? JSON.parse(raw) : {}; } catch (e) { return {}; } })();
-const favSave = () => {
-  try {
-    const ks = Object.keys(FAV_CACHE);
-    if (ks.length > 256) ks.sort((a, b) => (FAV_CACHE[a].t || 0) - (FAV_CACHE[b].t || 0)).slice(0, ks.length - 200).forEach(k => delete FAV_CACHE[k]);
-    localStorage.setItem(FAV_KEY, JSON.stringify(FAV_CACHE));
-  } catch (e) {}
-};
 const favRoot = h => {
   if (!h || typeof h !== 'string') return '';
   const s = h.trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
-  if (!s || !s.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(s) || s.includes(':') || /\.(lan|local|home|arpa|internal|localhost)$/i.test(s) || FAV_IGNORE_RE.test(s)) return '';
+  if (!s || !s.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(s) || s.includes(':') || /\.(lan|local|home|arpa|internal|localhost)$/i.test(s)) return '';
   const p = s.split('.');
   if (p.length <= 2) return s;
   const t2 = p.slice(-2).join('.');
@@ -135,38 +125,10 @@ const domTile = (h, s, cls = 'mini') => {
   if (resolveApp(h)) return appTile(h, s, cls);
   const root = favRoot(h);
   if (!root) return `<span class="atile ${cls} soft">${svgI('globe', s)}</span>`;
-  const ent = FAV_CACHE[root], now = Math.floor(Date.now() / 1000);
-  if (ent && ent.s === 0 && (now - (ent.t || 0)) < FAV_TTL) {
-    return `<span class="atile ${cls}" style="background:${initBg(root)}"><span class="ltr c" style="font-size:${Math.round(s * .58)}px">${esc(initials(root))}</span></span>`;
-  }
-  return `<span class="atile ${cls} bd" style="background:var(--card)"><img class="bimg" data-fav="${esc(root)}" src="https://icons.duckduckgo.com/ip3/${encodeURIComponent(root)}.ico" width="${s}" height="${s}" alt="" loading="lazy" decoding="async"></span>`;
+  const ck = `d:${root}:${s}:${cls}`, hit = _icoC.get(ck);
+  if (hit) return hit;
+  return _icPut(ck, `<span class="atile ${cls}" style="background:${initBg(root)}"><span class="ltr c" style="font-size:${Math.round(s * .58)}px">${esc(initials(root))}</span></span>`);
 };
-document.addEventListener('error', e => {
-  const img = e.target;
-  if (!img || img.tagName !== 'IMG' || !img.dataset || !img.dataset.fav) return;
-  const dom = img.dataset.fav, w = +img.getAttribute('width') || 14;
-  FAV_CACHE[dom] = { s: 0, t: Math.floor(Date.now() / 1000) }; favSave();
-  const box = img.parentElement;
-  if (box && box.classList.contains('atile')) {
-    box.classList.remove('bd'); box.style.background = initBg(dom);
-    box.innerHTML = `<span class="ltr c" style="font-size:${Math.round(w * .58)}px">${esc(initials(dom))}</span>`;
-  }
-}, true);
-document.addEventListener('load', e => {
-  const img = e.target;
-  if (!img || img.tagName !== 'IMG' || !img.dataset || !img.dataset.fav) return;
-  const dom = img.dataset.fav;
-  if (img.naturalWidth <= 1) {
-    FAV_CACHE[dom] = { s: 0, t: Math.floor(Date.now() / 1000) }; favSave();
-    const w = +img.getAttribute('width') || 14, box = img.parentElement;
-    if (box && box.classList.contains('atile')) {
-      box.classList.remove('bd'); box.style.background = initBg(dom);
-      box.innerHTML = `<span class="ltr c" style="font-size:${Math.round(w * .58)}px">${esc(initials(dom))}</span>`;
-    }
-    return;
-  }
-  if (!FAV_CACHE[dom] || FAV_CACHE[dom].s !== 1) { FAV_CACHE[dom] = { s: 1, t: Math.floor(Date.now() / 1000) }; favSave(); }
-}, true);
 
 /* ---------- formatting ---------- */
 const mbps = bps => { const v = bps / 1e6; return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 1 ? v.toFixed(1) : v >= .01 ? v.toFixed(2) : v > 0 ? '<0.01' : '0'; };
@@ -508,6 +470,9 @@ const EMA = {};
 $('clist').addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') overList = true; });
 $('clist').addEventListener('pointerleave', () => { overList = false; if (D && S.view === 'clients' && !touchHold) drawList(); });
 ['wheel', 'touchmove', 'keydown'].forEach(ev => $('clist').addEventListener(ev, () => { usedAt = Date.now(); if (ev === 'touchmove') tapStart = null; }, { passive: true }));
+const clearTouchHold = () => { touchHold = false; tapStart = null; };
+document.addEventListener('pointerup', clearTouchHold);
+document.addEventListener('pointercancel', clearTouchHold);
 $('clist').addEventListener('pointerdown', e => {
   usedAt = Date.now();
   if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -525,7 +490,7 @@ $('clist').addEventListener('pointerup', e => {
     pick(s.mac);
   }
 });
-$('clist').addEventListener('pointercancel', () => { touchHold = false; tapStart = null; });
+$('clist').addEventListener('pointercancel', clearTouchHold);
 $('clist').addEventListener('click', e => {
   const row = e.target.closest && e.target.closest('li[data-device-mac], li[data-dev]');
   if (!row) return;
@@ -814,7 +779,7 @@ function drawChartHead() {
   const [N, step, name] = HR[S.range], rawTt = D.history.totals[S.range], tt = (() => {
     if (!rawTt || S.range !== 'm1') return rawTt;
     const tW = D.history.totals.w1 || {}, tD = D.history.totals.d1 || {}, tH = D.history.totals.h1 || {};
-    let dayRx = 0, dayTx = 0, dayWifi = 0;
+    let dayRx = 0, dayTx = 0;
     if (typeof DAYC === 'object' && DAYC) {
       for (const j of Object.values(DAYC)) {
         if (!j || j._err || !j.dev || Array.isArray(j.dev)) continue;
@@ -829,7 +794,7 @@ function drawChartHead() {
       ...rawTt,
       rx_bytes: Math.max(rawTt.rx_bytes || 0, tW.rx_bytes || 0, tD.rx_bytes || 0, tH.rx_bytes || 0, dayRx),
       tx_bytes: Math.max(rawTt.tx_bytes || 0, tW.tx_bytes || 0, tD.tx_bytes || 0, tH.tx_bytes || 0, dayTx),
-      wifi_bytes: Math.max(rawTt.wifi_bytes || 0, tW.wifi_bytes || 0, tD.wifi_bytes || 0, tH.wifi_bytes || 0, dayWifi),
+      wifi_bytes: Math.max(rawTt.wifi_bytes || 0, tW.wifi_bytes || 0, tD.wifi_bytes || 0, tH.wifi_bytes || 0),
       span_s: Math.max(rawTt.span_s || 0, tW.span_s || 0, tD.span_s || 0)
     };
   })(), ser = hser(), a = ser[0].a, r = D.router, w = D.wan, ct = r.conntrack;
@@ -1542,7 +1507,7 @@ function buildDevAnalytics(d, range) {
 
     if (x.dom2 && !Array.isArray(x.dom2)) {
       for (const [k, v] of Object.entries(x.dom2)) {
-        if (!Array.isArray(v) || FAV_IGNORE_RE.test(k)) continue;
+        if (!Array.isArray(v)) continue;
         const mk = multiDay ? `${k}::${dt}` : k;
         const c = doms.get(mk) || { dom: k, rx: 0, tx: 0, fl: 0, ts: dayTs };
         c.rx += +v[0] || 0; c.tx += +v[1] || 0;
@@ -1552,7 +1517,7 @@ function buildDevAnalytics(d, range) {
     }
     if (x.dom && !Array.isArray(x.dom)) {
       for (const [k, v] of Object.entries(x.dom)) {
-        if (k === '(other)' || FAV_IGNORE_RE.test(k)) continue;
+        if (k === '(other)') continue;
         const mk = multiDay ? `${k}::${dt}` : k;
         const c = doms.get(mk) || { dom: k, rx: 0, tx: 0, fl: 0, ts: dayTs };
         if (c.fl === 0) c.fl += +v || 0;
@@ -1564,7 +1529,6 @@ function buildDevAnalytics(d, range) {
       for (const [k, v] of Object.entries(x.dst2)) {
         if (!Array.isArray(v)) continue;
         const [host, ip] = k.split('|');
-        if (FAV_IGNORE_RE.test(host || k)) continue;
         const mk = multiDay ? `${k}::${dt}` : k;
         const c = dsts.get(mk) || {
           host: host || k, ip: ip || '', rx: 0, tx: 0, fl: 0, ts: dayTs
@@ -1576,7 +1540,7 @@ function buildDevAnalytics(d, range) {
     }
     if (Array.isArray(x.flw)) {
       for (const f of x.flw) {
-        if (Array.isArray(f) && !FAV_IGNORE_RE.test(f[2] || '')) {
+        if (Array.isArray(f)) {
           flows.push({
             ts: (+f[0] > 946684800 && dkey(new Date((+f[0]) * 1000)) === dt) ? +f[0] : dayTs, app: f[1] || '', host: f[2] || '',
             ip: f[3] || '', pr: f[4] || '', pt: f[5] || '',
@@ -1595,14 +1559,12 @@ function buildDevAnalytics(d, range) {
       apps.set(mk, c);
     }
     for (const [dm, cnt] of (d.domains || [])) {
-      if (FAV_IGNORE_RE.test(dm || '')) continue;
       const mk = dates.length > 1 ? `${dm}::${today}` : dm; const c = doms.get(mk) || { dom: dm, rx: 0, tx: 0, fl: 0, ts: D.ts || 0 };
       if (c.fl === 0) c.fl = +cnt || 0;
       c.ts = Math.max(c.ts, D.ts || 0);
       doms.set(mk, c);
     }
     for (const f of (d.flows || [])) {
-      if (FAV_IGNORE_RE.test(f[0] || '')) continue;
       const ck = dates.length > 1 ? `${f[0]}|::${today}` : `${f[0]}|`;
       const c = dsts.get(ck) || {
         host: f[0], ip: '', rx: 0, tx: 0, fl: 1, ts: D.ts || 0
@@ -1773,7 +1735,7 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
 
   const rLabel = a.range === 'live' ? 'Live' : a.range === '1h' ? 'Last 1 hour' : a.range === 'all' ? 'All 30d' : a.range === '7d' ? '7 days' : a.range === 'today' ? 'Today' : a.range === 'yesterday' ? 'Yesterday' : a.range;
   const emptyMsg = a.loading ? 'Loading data for selected date…' : 'No records saved for this date range.';
-  const u = d.using || {}, liveFlows = (Array.isArray(d.flows) ? d.flows : []).filter(f => !FAV_IGNORE_RE.test(f[0] || ''));
+  const u = d.using || {}, liveFlows = Array.isArray(d.flows) ? d.flows : [];
 
   const liveAppCounts = new Map();
   if (Array.isArray(u.apps)) u.apps.forEach(([n, c]) => { if (c > 0) liveAppCounts.set(n, c); });
@@ -2209,12 +2171,12 @@ function drawDetail(force) {
   const fb = D.has('flow_bytes'), noSites = !D.has('dns') ? esc(D.why('dns')) : d.domains == null ? 'Per-device site lists are off, so only app totals are kept. <button class="linkbtn blue" data-go="settings">Change in Settings</button>' : '';
   const tabs = [['logs', 'Connectivity logs'], ...(apOff('flows') ? [] : [['flows', 'Connections']]), ...(apOff('dns') ? [] : [['doms', 'Talks to']])];
   if (!tabs.some(t => t[0] === S.tab)) S.tab = 'logs';
-  const liveFlowList = (Array.isArray(d.flows) ? d.flows : []).filter(f => !FAV_IGNORE_RE.test(f[0] || ''));
+  const liveFlowList = Array.isArray(d.flows) ? d.flows : [];
   const tbl = S.tab === 'logs'
     ? `<table><thead><tr><th>Description</th><th class="r">When</th></tr></thead><tbody>${evs.map(e => `<tr><td>${e.kind === 'warn' ? warnI : ''}${unitNb(esc(e.text))}</td><td class="r dim nowrap">${ago(e.ts)}</td></tr>`).join('') || '<tr><td colspan="2" class="dim">Nothing logged for this device yet.</td></tr>'}</tbody></table>`
     : S.tab === 'flows'
     ? `<table><thead><tr><th>Destination</th><th>App</th><th>Protocol</th><th class="r">Port</th><th class="r"${fb ? '' : ` tabindex="0" data-tip="${esc(D.why('flow_bytes'))}"`}>Data</th></tr></thead><tbody>${D.has('flows') ? liveFlowList.map(f => `<tr><td class="brk">${esc(f[0])}</td><td>${f[4] ? `<span class="inl">${appTile(f[4], 10, 'mini')}${esc(f[4])}</span>` : '<span class="dim">—</span>'}</td><td>${esc(f[1]).toUpperCase()}</td><td class="r">${esc(f[2])}</td><td class="r nowrap">${fb && num(f[3]) ? bytes(f[3]) : '<span class="dim">—</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="dim">No open internet connections right now.</td></tr>' : `<tr><td colspan="5" class="dim">${esc(D.why('flows'))}</td></tr>`}</tbody></table>`
-    : `<table><thead><tr><th>Domain</th><th class="r">Lookups (recent)</th></tr></thead><tbody>${noSites ? `<tr><td colspan="2" class="dim">${noSites}</td></tr>` : d.domains.filter(x => !FAV_IGNORE_RE.test(x[0] || '')).map(x => `<tr><td class="brk">${esc(x[0])}</td><td class="r">${esc(x[1])}</td></tr>`).join('') || `<tr><td colspan="2" class="dim">${D.dns.logging ? 'No lookups recently.' : 'Turns on with DNS logging.'}</td></tr>`}</tbody></table>`;
+    : `<table><thead><tr><th>Domain</th><th class="r">Lookups (recent)</th></tr></thead><tbody>${noSites ? `<tr><td colspan="2" class="dim">${noSites}</td></tr>` : d.domains.map(x => `<tr><td class="brk">${esc(x[0])}</td><td class="r">${esc(x[1])}</td></tr>`).join('') || `<tr><td colspan="2" class="dim">${D.dns.logging ? 'No lookups recently.' : 'Turns on with DNS logging.'}</td></tr>`}</tbody></table>`;
   const cap = S.caps[d.mac], left = cap ? Math.ceil((cap - Date.now()) / 1000) : 0, canCap = D.has('capture'), canBlock = D.has('block');
   const hop = (ic, t, ...sub) => `<div class="hop"><div class="hi">${ic}</div><div class="hx"><b>${t}</b>${sub.filter(Boolean).map(x => `<span>${x}</span>`).join('')}</div></div>`;
   const sx = box.querySelector('.tblwrap')?.scrollLeft || 0;
@@ -2886,7 +2848,7 @@ function drawFlows() {
   const supported = D.has('flows'), table = $('log').closest('table');
   $('flowFilters').hidden = !supported;
   if (!supported) { put('log', `<tr><td colspan="6" class="dim">${esc(D.why('flows'))}</td></tr>`); return; }
-  const feed = D.feed.slice().reverse().filter(r => !FAV_IGNORE_RE.test(r[2] || '')), ip2 = new Map(D.devices.map(d => [d.ip || d.mac, d])), fb = D.has('flow_bytes');
+  const feed = D.feed.slice().reverse(), ip2 = new Map(D.devices.map(d => [d.ip || d.mac, d])), fb = D.has('flow_bytes');
   const select = $('flowProto'), protocol = select.value, query = $('flowQ').value;
   if (document.activeElement !== select) {
     const protocols = [...new Set([...feed.map(r => String(r[3] ?? '').toLowerCase()), protocol].filter(Boolean))].sort();

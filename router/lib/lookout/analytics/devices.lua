@@ -64,6 +64,12 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   local devs = {}
   local retryhist = { [5] = { 0, 0, 0, 0, 0, 0, 0 }, [2.4] = { 0, 0, 0, 0, 0, 0, 0 } }
   local bbs = {}
+  live.lastband = live.lastband or {}
+  live.seeded = live.seeded or {}
+  local existing_event_macs = {}
+  for _, ev in ipairs(P.events or {}) do
+    if ev and ev[2] then existing_event_macs[tostring(ev[2]):lower()] = true end
+  end
   for mac, s in pairs(st) do
     local p = L.prev.st and L.prev.st[mac]
     -- (another access point's counters, or another association's: no difference to take)
@@ -149,16 +155,6 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     end
 
     -- events
-    live.lastband = live.lastband or {}
-    live.seeded = live.seeded or {}
-    local function has_mac_event(m)
-      local ml = tostring(m or ""):lower()
-      for i = #(P.events or {}), 1, -1 do
-        local ev = P.events[i]
-        if ev and tostring(ev[2] or ""):lower() == ml then return true end
-      end
-      return false
-    end
     if quiet then
       live.present[mac] = "quiet"
     elseif live.present[mac] ~= true then
@@ -167,7 +163,7 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
       if (not live.present[mac] or fresh_join) and L.prev.st and not (s.node and not (live.nodeseen or {})[s.node]) then
         E.event(mac, "join", string.format("Connected to %s%s%s%s.", tostring(s.ssid or "Wi-Fi"), where, (sig or not s.node) and (" at " .. (sig or "?") .. " dBm") or "", s.channel and (" on channel " .. math.floor(s.channel)) or ""))
       elseif not live.present[mac] and not live.seeded[mac] and not (s.node and not (live.nodeseen or {})[s.node]) then
-        if not has_mac_event(mac) then
+        if not existing_event_macs[tostring(mac or ""):lower()] then
           local at = s.connected_s and math.floor(t - math.min(s.connected_s, 86400 * 7)) or (pd.first or math.floor(t))
           E.event(mac, "join", string.format("Connected to %s%s%s%s.", tostring(s.ssid or "Wi-Fi"), where, (sig or not s.node) and (" at " .. (sig or "?") .. " dBm") or "", s.channel and (" on channel " .. math.floor(s.channel)) or ""), at)
         end

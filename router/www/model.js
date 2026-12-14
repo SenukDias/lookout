@@ -1171,7 +1171,7 @@ const MEDIA_FLOW = {
   Steam: /(^|\.)(steamcontent\.com|steampipe\.akamaized\.net)$/i,
   TorBox: /(^|\.)tb-cdn\.(pw|io)$/i
 };
-const USING_PLUMBING = /(^|\.)(akadns|akamaiedge|akamai|akamaized|edgekey|edgesuite|cloudfront|amazonaws|cloudflare|fastly|azureedge|trafficmanager|googleusercontent|1e100|gvt1|gvt2)\.(net|com)$|(^|\.)icons\.duckduckgo\.com$/i;
+const USING_PLUMBING = /(^|\.)(akadns|akamaiedge|akamai|akamaized|edgekey|edgesuite|cloudfront|amazonaws|cloudflare|fastly|azureedge|trafficmanager|googleusercontent|1e100|gvt1|gvt2)\.(net|com)$/i;
 
 function usingLead(d, opts = {}) {
   const u = d && d.using;
