@@ -161,21 +161,37 @@ function card(c, said = {}) {
     : c.server ? `${KIND(c)} · <span class="nw">${esc(c.server)}</span>` : '';
   const seg = (v, t) => `<button type="button" data-vact="down" data-id="${c.id}" data-v="${v}" aria-pressed="${c.down === v}">${t}</button>`;
   const more = Math.max(0, c.devices - ds.length);
+  const stLabel = c.state === 'up' ? 'Up' : c.state === 'connecting' ? 'Connecting' : c.state === 'stalled' ? 'Stalled' : c.state === 'down' ? 'Down' : (st.badge ? st.badge.t : 'Off');
+  const stCls = c.state === 'up' ? 'ok' : c.state === 'stalled' || c.state === 'connecting' ? 'slow' : 'drop';
+  const liveStats = on ? `<aside class="vstats" aria-label="Live VPN Statistics">
+      <div class="vsh"><h3>Live VPN Statistics</h3><span class="vbadge ${stCls}">${esc(stLabel)}</span></div>
+      <div class="vskv">
+        <div><span>Interface</span><b>${esc(c.dev || '—')}</b></div>
+        <div><span>Interface IP</span><b class="sen">${esc(c.ip4 || '—')}</b></div>
+        <div><span>Endpoint</span><b class="sen">${esc(c.endpoint || c.server || '—')}</b></div>
+        <div><span>Last handshake</span><b>${c.handshake ? esc(K.ago ? K.ago(c.handshake) : `${Math.max(0, Math.round(nowS() - c.handshake))}s ago`) : '—'}</b></div>
+        <div><span>Live throughput</span><b>↓ ${K.mbps ? K.mbps(c.down_bps || 0) : '0.0'} / ↑ ${K.mbpsOr ? K.mbpsOr(c.up_bps || 0) : '0.0'} Mbps</b></div>
+        <div><span>Total RX / TX</span><b>↓ ${K.bytes(c.rx_bytes || 0)} · ↑ ${K.bytes(c.tx_bytes || 0)}</b></div>
+      </div>
+    </aside>` : '';
   const out = `<section class="card2 vcard${on ? '' : ' voff'}" id="vc-${c.id}" aria-labelledby="vh-${c.id}">${head}
-    <div class="vgrid">
-      <div class="vmain">
-        <div class="vhl"><p class="vline">${itx(st.k, esc(st.line))}</p>${src ? `<p class="vsrv">${src}</p>` : ''}${acts ? `<div class="vacts">${acts}</div>` : ''}</div>
-        <div class="vset">
-          <div class="vrow vrow2"><div class="vk"><b id="vd-${c.id}">If this VPN stops</b>${said.down ? '' : `<small>${DOWN_T}</small>`}</div>
-            <div class="vv"><span class="seg2" role="group" aria-labelledby="vd-${c.id}">${seg('block', 'No internet')}${seg('direct', 'Normal connection')}</span></div></div>
-          <div class="vrow"><div class="vk"><b id="vn-${c.id}">DNS lookups through the VPN</b>${dnsOk ? (said.dns ? '' : `<small>${DNS_T}</small>`) : `<small>${outside(c) ? DNS_NONE_OUT : DNS_NONE}</small>`}</div>
-            <div class="vv"><label class="sw"><input type="checkbox" role="switch" data-vact="dns" data-id="${c.id}" aria-labelledby="vn-${c.id}"${c.dns && dnsOk ? ' checked' : ''}${dnsOk ? '' : ' disabled'}><i aria-hidden="true"></i></label></div></div>
+    <div class="vgrid${on ? ' has-stats' : ''}">
+      <div class="vleft">
+        <div class="vmain">
+          <div class="vhl"><p class="vline">${itx(st.k, esc(st.line))}</p>${src ? `<p class="vsrv">${src}</p>` : ''}${acts ? `<div class="vacts">${acts}</div>` : ''}</div>
+          <div class="vset">
+            <div class="vrow vrow2"><div class="vk"><b id="vd-${c.id}">If this VPN stops</b>${said.down ? '' : `<small>${DOWN_T}</small>`}</div>
+              <div class="vv"><span class="seg2" role="group" aria-labelledby="vd-${c.id}">${seg('block', 'No internet')}${seg('direct', 'Normal connection')}</span></div></div>
+            <div class="vrow"><div class="vk"><b id="vn-${c.id}">DNS lookups through the VPN</b>${dnsOk ? (said.dns ? '' : `<small>${DNS_T}</small>`) : `<small>${outside(c) ? DNS_NONE_OUT : DNS_NONE}</small>`}</div>
+              <div class="vv"><label class="sw"><input type="checkbox" role="switch" data-vact="dns" data-id="${c.id}" aria-labelledby="vn-${c.id}"${c.dns && dnsOk ? ' checked' : ''}${dnsOk ? '' : ' disabled'}><i aria-hidden="true"></i></label></div></div>
+          </div>
+        </div>
+        <div class="vdevs">
+          <div class="vdh"><h3>Devices</h3><span class="note">${c.devices || ds.length}</span><button class="btn2 ghost" type="button" data-vact="pick" data-id="${c.id}">Add devices</button></div>
+          ${ds.length ? `<ul class="vdl">${ds.map(d => devRow(d, c)).join('')}</ul>${more ? `<p class="note">${plural(more, 'more device')} not seen lately.</p>` : ''}` : `<p class="vnone">${more ? `${plural(more, 'device')} not seen lately.` : 'No device uses this connection yet.'}</p>`}
         </div>
       </div>
-      <div class="vdevs">
-        <div class="vdh"><h3>Devices</h3><span class="note">${c.devices || ds.length}</span><button class="btn2 ghost" type="button" data-vact="pick" data-id="${c.id}">Add devices</button></div>
-        ${ds.length ? `<ul class="vdl">${ds.map(d => devRow(d, c)).join('')}</ul>${more ? `<p class="note">${plural(more, 'more device')} not seen lately.</p>` : ''}` : `<p class="vnone">${more ? `${plural(more, 'device')} not seen lately.` : 'No device uses this connection yet.'}</p>`}
-      </div>
+      ${liveStats}
     </div></section>`;
   said.down = true; if (dnsOk) said.dns = true;
   return out;
@@ -191,7 +207,7 @@ function pageHTML() {
   const v = d.vpn, cs = v.conns, j = shown(), jNew = j && isNew(j) && !cs.some(onConn) ? newCard(j) : '';
   if (!cs.length && !jNew) return notices(v) + empty();
   const full = cs.length >= v.max;
-  return `<div class="vhd"><h1>VPN</h1><span class="note">${cs.length} of ${v.max} connections</span><div class="r"><button class="btn2" type="button" data-vact="add"${full ? ` aria-disabled="true" data-tip="${esc(OWN.vpn_full)}"` : ''}>Add connection</button></div></div>
+  return `<div class="vhd"><h2>VPN Connections</h2><span class="note">${cs.length} of ${v.max} connections</span><div class="r"><button class="btn2" type="button" data-vact="add"${full ? ` aria-disabled="true" data-tip="${esc(OWN.vpn_full)}"` : ''}>Add connection</button></div></div>
     ${notices(v)}${(said => cs.map(c => card(c, said)).join(''))({})}${jNew}`;
 }
 /* The page is drawn on every refresh (2 s). The new HTML is laid over the old (as the Access points page does), so the ⋯

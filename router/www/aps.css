@@ -373,13 +373,6 @@
 }
 @media (min-width:761px){ #v-aps .dtab .ex .sn{display:none} }
 @media (max-width:600px){
-  [data-redesign] .rail button[data-view=aps]{display:none}
-  [data-redesign] .rail.open button[data-view=aps]{display:flex; order:-1; flex:1 1 20%; height:60px}
-  /* the bottom bar: a long page name wraps onto two lines instead of touching the edge; every tab's icon starts at
-     the same height so the wrapped one doesn't sit higher */
-  [data-redesign] .rail > button{justify-content:flex-start; padding-top:5px; box-sizing:border-box}
-  [data-redesign] .rail .more{gap:2px}
-  [data-redesign] .rail .more span{white-space:normal; text-align:center; line-height:11px; padding:0 4px; text-overflow:clip}
   /* Add, Rename and Change address all rise from the bottom on phones */
   #addDlg,#renDlg{margin-top:auto; margin-bottom:0; width:100vw; max-width:100vw; max-height:92dvh}
   #addDlg .dlgc,#renDlg .dlgc{border-radius:12px 12px 0 0; padding-bottom:calc(20px + env(safe-area-inset-bottom,0px)); max-height:92dvh; overflow:auto; box-sizing:border-box}

@@ -56,8 +56,11 @@ end
 function M.temp(texts)
   local best
   for _, t in ipairs(texts or {}) do
-    local v = tonumber((t or ""):match("^%s*(%-?%d+)"))
-    if v and v > -40000 and v < 200000 then v = v / 1000; if not best or v > best then best = v end end
+    local v = tonumber((t or ""):match("^%s*(%-?%d+%.?%d*)"))
+    if v then
+      if v >= 200 or v <= -200 then v = math.floor(v / 100 + 0.5) / 10 end
+      if v > -40 and v < 200 and v ~= 0 and (not best or v > best) then best = v end
+    end
   end
   return best
 end
@@ -95,7 +98,26 @@ function M.new()
   end
   function o:sample()
     local temps = {}
-    for _, p in ipairs(M.THERMAL) do temps[#temps + 1] = sys.readf(p) end
+    local zones = sys.ls and sys.ls("/sys/class/thermal") or {}
+    if #zones > 0 then
+      for _, z in ipairs(zones) do
+        if z:match("^thermal_zone%d+$") then temps[#temps + 1] = sys.readf("/sys/class/thermal/" .. z .. "/temp") end
+      end
+    else
+      for _, p in ipairs(M.THERMAL) do temps[#temps + 1] = sys.readf(p) end
+    end
+    if not M.temp(temps) then
+      local hwmons = sys.ls and sys.ls("/sys/class/hwmon") or { "hwmon0", "hwmon1", "hwmon2", "hwmon3" }
+      for _, h in ipairs(hwmons) do
+        if h:match("^hwmon%d+$") then
+          local dir = "/sys/class/hwmon/" .. h
+          local entries = sys.ls and sys.ls(dir) or { "temp1_input", "temp2_input" }
+          for _, f in ipairs(entries) do
+            if f:match("^temp%d+_input$") then temps[#temps + 1] = sys.readf(dir .. "/" .. f) end
+          end
+        end
+      end
+    end
     local stat = sys.readf("/proc/stat")
     local meminfo = sys.readf("/proc/meminfo")
     local loadavg = sys.readf("/proc/loadavg")

@@ -137,10 +137,13 @@ time.time = real_time
 answers = {p: ask(p) for p in paths}
 states = [ask('/api/x?op=state')[1] for _ in range(4)]
 
-# Enrich states with full 30-day list, active feed, and per-device using/flows for Live Activity
+# Enrich states with full 30-day list, active feed, LAN ping, Blocked domains, and per-device using/flows for Live Activity
 dev_meta = {d['mac']: d for d in (states[0].get('devices') or [])}
 for idx, st in enumerate(states):
     st['days'] = days_30
+    st.setdefault('wan', {}).setdefault('latency_ms', {})['lan'] = 0.7
+    st.setdefault('router', {})['temp_c'] = round(48.2 + idx * 0.3, 1)
+    st.setdefault('adblock', {}).setdefault('deny', ['doubleclick.net', 'telemetry.example.com'])
     feed = list(st.get('feed') or [])
     for d in (st.get('devices') or []):
         ip4 = d.get('ip4')
@@ -166,6 +169,29 @@ for idx, st in enumerate(states):
                 u['sites'] = sites_seen
             d['flows'] = flows
     st['feed'] = sorted(feed, key=lambda f: -f[0])[:60]
+
+# Enrich perf mock with 1.0.5.1 per-core, split, IRQ, slab, conntrack, storage, and rss_bytes fields
+perf_ans = answers.get('/api/x?op=perf')
+if perf_ans and perf_ans[0] == 200 and isinstance(perf_ans[1], dict):
+    pf = perf_ans[1]
+    pf.setdefault('cpu_cores', [14.2, 8.6])
+    pf.setdefault('cpu_split', {'user': 5.4, 'sys': 3.1, 'irq': 2.8, 'idle': 88.7})
+    pf.setdefault('intr_s', 1840)
+    pf.setdefault('temp_c', 48.5)
+    pf.setdefault('conntrack', {'count': 929, 'max': 40960})
+    pf.setdefault('storage', {'overlay': {'total': 8519680, 'free': 4613734}, 'data': {'total': 29742661632, 'free': 27700000000}, 'data_path': '/srv/lookout'})
+    pm = pf.setdefault('mem', {})
+    pm.setdefault('buffers', 14680064)
+    pm.setdefault('cached', 46137344)
+    pm.setdefault('slab', 28835840)
+    pm.setdefault('sreclaim', 12582912)
+    pm.setdefault('sunreclaim', 16252928)
+    pm.setdefault('swap_total', 536870912)
+    pm.setdefault('swap_free', 531000000)
+    for g in (pf.get('groups') or []):
+        for p in (g.get('top') or []):
+            if 'rss_bytes' not in p and 'mem_bytes' in p:
+                p['rss_bytes'] = p['mem_bytes']
 
 for idx, dt in enumerate(days):
     resp = answers.get(f'/api/x?op=day&date={dt}')

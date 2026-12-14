@@ -4,8 +4,6 @@
    #111. Slot 0 is the neutral "Other services", never a sixth hue. Text never takes a series colour. */
 #v-perf{--pc1:#3B82F6; --pc2:#F47230; --pc3:#00B894; --pc4:#F2A600; --pc5:#EE7FAC; --pc0:#A1A1AA; --pm1:#1D4ED8; --pm2:#3B82F6; --pm3:#93C5FD}
 :root[data-theme="dark"] #v-perf{--pc1:#338CED; --pc2:#E76624; --pc3:#00A888; --pc4:#D28E05; --pc5:#E24D8B; --pc0:#525252; --pm1:#60A5FA; --pm2:#3B82F6; --pm3:#1D4ED8}
-/* memory parts: three steps of the data blue (services, files, core system), strongest first in either theme,
-   then cache hatched and free empty */
 
 #v-perf .psw{width:10px; height:10px; border-radius:3px; flex:none; display:inline-block}
 #v-perf .psw .hat,#v-perf .pfsplit .hat{background:repeating-linear-gradient(135deg, var(--seq-2) 0 2px, transparent 2px 5px) !important; box-shadow:inset 0 0 0 1px var(--seq-2)}
@@ -16,28 +14,73 @@
 #v-perf .psw.av{display:inline-flex; overflow:hidden; gap:1px} #v-perf .psw.av i{flex:1}
 #v-perf .note [data-tip]{text-decoration:underline dotted; text-underline-offset:3px; cursor:help}
 
+/* combined system overview & controls bar */
+#v-perf .pfoverview{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s4)}
+#v-perf .pftoolbar{display:flex; align-items:center; justify-content:space-between; flex-wrap:nowrap; gap:var(--s3)}
+#v-perf .pfrsel{width:auto !important; min-width:136px; max-width:46%; flex:none; height:38px; padding:0 30px 0 12px; border-radius:10px; border:1px solid var(--hair-2); font:inherit; font-size:13px; font-weight:500; color:var(--t1); cursor:pointer; appearance:none; -webkit-appearance:none;
+  background:var(--tile) no-repeat right 11px center / 10px 6px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2371717A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+:root[data-theme="dark"] #v-perf .pfrsel{background-color:rgba(255,255,255,.04)}
+#v-perf .pfrsel:hover{background-color:var(--soft)}
+#v-perf .pfmode{display:inline-flex; flex:none; background:var(--soft); padding:3px; border-radius:10px; gap:2px; box-shadow:inset 0 0 0 1px var(--hair)}
+#v-perf .pfmode button{border:0; background:none; height:32px; padding:0 14px; border-radius:8px; font:inherit; font-weight:500; color:var(--t2); cursor:pointer; transition:background .15s, color .15s; white-space:nowrap}
+#v-perf .pfmode button:hover{color:var(--t1)}
+#v-perf .pfmode button.on{background:var(--tile); color:var(--t1); font-weight:600; box-shadow:0 0 0 1px var(--hair), 0 1px 2px rgba(0,0,0,.06)}
+:root[data-theme="dark"] #v-perf .pfmode button.on{background:#2A2A2A; box-shadow:none}
+
+/* top KPI strip */
+#v-perf .pfkpis{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s4)}
+#v-perf .pfkpi{gap:var(--s2); justify-content:space-between}
+#v-perf .pfkpi .kph{display:flex; align-items:center; justify-content:space-between; gap:8px}
+#v-perf .pfkpi .kph b{font-size:12px; font-weight:600; color:var(--t2); text-transform:uppercase; letter-spacing:.03em}
+#v-perf .pfkpi .kph small{font-size:12px; color:var(--t3); font-variant-numeric:tabular-nums}
+#v-perf .pfkpi .kpv{display:flex; align-items:baseline; gap:6px; flex-wrap:wrap}
+#v-perf .pfkpi .xbig{font-size:30px; line-height:34px; font-weight:600; letter-spacing:-.03em; font-variant-numeric:tabular-nums}
+#v-perf .pfkpi .u{color:var(--t2); font-size:14px; font-weight:500}
+#v-perf .pfkpi .n{color:var(--t3); font-size:12px; font-variant-numeric:tabular-nums}
+#v-perf .pfkpi .ksub{font-size:12px; line-height:17px; color:var(--t2); font-variant-numeric:tabular-nums}
+#v-perf .pfbar{height:7px; border-radius:4px; background:var(--track); overflow:hidden; display:flex; gap:1px}
+#v-perf .pfbar > i{display:block; height:100%; border-radius:4px; background:var(--pc1); transition:width .25s}
+#v-perf .pfbar.mem > i{background:var(--pm1)}
+#v-perf .pfbar > i.warn{background:var(--slow)}
+#v-perf .pfbar > i.crit{background:var(--drop)}
+
+/* per-core bars */
+#v-perf .pfcores{display:grid; gap:6px}
+#v-perf .pfcore{display:grid; grid-template-columns:46px minmax(0,1fr) 38px; align-items:center; gap:8px; font-size:12px; font-variant-numeric:tabular-nums}
+#v-perf .pfcore span:first-child{color:var(--t2); font-weight:500}
+#v-perf .pfcore span:last-child{text-align:right; color:var(--t1); font-weight:600}
+#v-perf .pfcore i.tr{display:block; height:6px; border-radius:3px; background:var(--track); overflow:hidden}
+#v-perf .pfcore i.tr b{display:block; height:100%; border-radius:3px; background:var(--pc1); transition:width .2s}
+
+/* CPU split & memory KPI micro grids */
+#v-perf .pfsplitbar{display:flex; height:10px; border-radius:5px; overflow:hidden; gap:2px; background:var(--track)}
+#v-perf .pfsplitbar i{display:block; height:100%; min-width:2px; transition:flex .2s}
+#v-perf .pfsleg{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 10px; font-size:12px; font-variant-numeric:tabular-nums}
+#v-perf .pfsleg > span{display:flex; align-items:center; gap:6px; color:var(--t2)}
+#v-perf .pfsleg > span i{width:8px; height:8px; border-radius:2px; flex:none}
+#v-perf .pfsleg > span b{margin-left:auto; color:var(--t1); font-weight:600}
+#v-perf .pfkv2{display:grid; gap:6px}
+#v-perf .pfkv2 > div{display:flex; align-items:baseline; justify-content:space-between; gap:8px; font-size:12px; font-variant-numeric:tabular-nums}
+#v-perf .pfkv2 > div span{color:var(--t2)}
+#v-perf .pfkv2 > div b{color:var(--t1); font-weight:600}
+
 /* the one warning */
 #v-perf .pfwarn{grid-template-columns:18px minmax(0,1fr) auto; align-items:center; background:color-mix(in srgb, var(--slow) 12%, var(--tile)); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--slow) 30%, transparent); border-radius:var(--r-card)}
 #v-perf .pfwarn b{display:block; font-weight:500} #v-perf .pfwarn small{display:block; margin-top:4px}
 #v-perf .pfnone{grid-template-columns:18px minmax(0,1fr); display:grid; gap:var(--s3); color:var(--t2)}
 #v-perf .pfnone .si{width:18px; height:18px; margin-top:1px}
 
-/* now */
-#v-perf .pfnow{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:var(--s4)}
-#v-perf .pfnow > div{display:grid; gap:var(--s1); align-content:start; min-width:0}
-#v-perf .pfnow .k{color:var(--t2); font-size:var(--fs-cap); justify-self:start}
-#v-perf .pfnow .v{display:flex; align-items:baseline; gap:6px; flex-wrap:wrap}
-#v-perf .pfnow .u{color:var(--t2); font-size:var(--fs-title)} #v-perf .pfnow .u.t{margin-left:-4px}
-#v-perf .pfnow .n{color:var(--t3); font-size:var(--fs-cap)}
-#v-perf .xbig{font-variant-numeric:tabular-nums}
-
 /* charts */
 #v-perf .pfck{display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--s1) var(--s2); margin-bottom:var(--s2)}
 #v-perf .pfck b{font-weight:500}
 #v-perf .pflg{display:flex; flex-wrap:wrap; gap:var(--s1) var(--s4); margin-left:auto; color:var(--t2); font-size:var(--fs-cap); line-height:18px}
 #v-perf .pflg span{display:inline-flex; align-items:center; gap:6px; white-space:nowrap}
-#v-perf .pfplot{position:relative; touch-action:pan-y}
-#v-perf .pfplot svg{display:block; overflow:visible}
+#v-perf .pfplot{position:relative; touch-action:pan-y; overflow:hidden; width:100%}
+#v-perf .pfplot svg{display:block; width:100%; max-width:100%; overflow:hidden}
+#v-perf .pfhist-hd{display:flex; justify-content:space-between; align-items:center; gap:var(--s3); margin-top:2px}
+#v-perf .pfhist-hd h2{margin:0; font-size:15px; font-weight:600; color:var(--t1); letter-spacing:-.01em}
+#v-perf .pfhist-grid{display:grid; grid-template-columns:minmax(0,2fr) minmax(260px,1fr); gap:var(--s4); align-items:stretch}
+#v-perf .pfhist-grid > .card2{height:100%; margin:0}
 #v-perf .pfplot .gl{stroke:var(--hair); stroke-width:1; shape-rendering:crispEdges}
 #v-perf .pfplot .tk{fill:var(--t3); font-size:11px; font-family:var(--font); font-variant-numeric:tabular-nums}
 #v-perf .pfplot .gap{fill:var(--t3); font-size:11px; font-family:var(--font)}
@@ -57,28 +100,24 @@
 #v-perf .pfrow{display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:var(--s4); align-items:start}
 #v-perf .pfside{display:grid; gap:var(--s4)}
 #v-perf .pftab{display:grid; margin:0 calc(var(--s5) * -1) calc(var(--s5) * -1)}
-#v-perf .pfh,#v-perf .pfb{display:grid; grid-template-columns:minmax(0,1.7fr) minmax(110px,1fr) 128px minmax(110px,1fr) 16px; column-gap:var(--s4); align-items:center; padding:0 var(--s5)}
+#v-perf .pfh,#v-perf .pfb{display:grid; grid-template-columns:minmax(0,1.7fr) minmax(130px,1.1fr) 92px 92px 16px; column-gap:var(--s4); align-items:center; padding:0 var(--s5)}
 #v-perf .pfh{color:var(--t3); font-size:var(--fs-cap); padding-bottom:var(--s2); border-bottom:1px solid var(--hair)}
 #v-perf .pfh > span:nth-child(n+2):nth-child(-n+4){text-align:right}
 #v-perf .pftab ul{list-style:none; margin:0; padding:0}
 #v-perf .pfr{border-bottom:1px solid var(--hair)} #v-perf .pfr:last-child{border-bottom:0}
-#v-perf .pfb{all:unset; box-sizing:border-box; display:grid; grid-template-columns:minmax(0,1.7fr) minmax(110px,1fr) 128px minmax(110px,1fr) 16px; column-gap:var(--s4); align-items:center; padding:10px var(--s5); width:100%; cursor:pointer}
+#v-perf .pfb{all:unset; box-sizing:border-box; display:grid; grid-template-columns:minmax(0,1.7fr) minmax(130px,1.1fr) 92px 92px 16px; column-gap:var(--s4); align-items:center; padding:10px var(--s5); width:100%; cursor:pointer}
 #v-perf .pfb:hover{background:var(--inset)} #v-perf .pfb:focus-visible{outline:2px solid var(--blue); outline-offset:-2px}
 #v-perf .pfb > span{display:flex; align-items:center; gap:var(--s2); min-width:0}
-#v-perf .pfb .c1{align-items:flex-start} #v-perf .pfb .c1 .psw{margin-top:3px}
+#v-perf .pfb .c1{align-items:flex-start} #v-perf .pfb .c1 .psw{margin-top:4px}
 #v-perf .pfb .c3,#v-perf .pfb .c4{justify-content:flex-end}
-#v-perf .nm{display:grid; gap:4px; min-width:0} #v-perf .nm b{font-weight:500; overflow-wrap:anywhere}
+#v-perf .nm{display:grid; gap:3px; min-width:0} #v-perf .nm b{font-weight:500; overflow-wrap:anywhere; display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+#v-perf .nm .pidtag{font:500 10.5px/15px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; padding:0 5px; border-radius:4px; background:var(--inset); color:var(--t2); border:1px solid var(--hair)}
 #v-perf .nm small{color:var(--t3); font-size:var(--fs-cap); line-height:16px}
 #v-perf .pfm{flex:1; height:6px; border-radius:3px; background:var(--track); overflow:hidden; min-width:24px}
-#v-perf .pfm i{display:block; height:100%; border-radius:3px; background:var(--t3); transition:width .2s, background-color .15s}
-#v-perf .pftab.mode-cpu .pfh .c2h,#v-perf .pftab.mode-mem .pfh .c4h{color:var(--t1); font-weight:600}
-#v-perf .pftab.mode-cpu .pfb .c2 .pfm i{background:var(--pc1)}
-#v-perf .pftab.mode-cpu .pfb .c2 .nv2{color:var(--t1); font-weight:600}
-#v-perf .pftab.mode-cpu .pfb .c4{opacity:.68}
-#v-perf .pftab.mode-mem .pfb .c4 .pfm i{background:var(--pm1)}
-#v-perf .pftab.mode-mem .pfb .c4 .nv2{color:var(--t1); font-weight:600}
-#v-perf .pftab.mode-mem .pfb .c2,#v-perf .pftab.mode-mem .pfb .c3{opacity:.68}
-#v-perf .nv2{font-variant-numeric:tabular-nums; min-width:56px; text-align:right; white-space:nowrap}
+#v-perf .pfm i{display:block; height:100%; border-radius:3px; background:var(--pc1); transition:width .2s}
+#v-perf .pftab.mode-mem .pfm i{background:var(--pm1)}
+#v-perf .pftab.mode-cpu .pfb .c2 .nv2,#v-perf .pftab.mode-mem .pfb .c2 .nv2{color:var(--t1); font-weight:600}
+#v-perf .nv2{font-variant-numeric:tabular-nums; min-width:52px; text-align:right; white-space:nowrap}
 #v-perf .chev{width:16px; height:16px; fill:none; stroke:var(--t3); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; transition:transform .15s}
 #v-perf .pfr.open .chev{transform:rotate(90deg)}
 #v-perf .pfp{background:var(--inset); padding:var(--s2) var(--s5) var(--s3) calc(var(--s5) + 18px); border-top:1px solid var(--hair)}
@@ -108,17 +147,23 @@
 #v-perf .pfpl .chev{margin-top:2px}
 #v-perf .pfq{margin:0}
 
-@media (max-width:1100px){ #v-perf .pfrow{grid-template-columns:minmax(0,1fr)} #v-perf .pfside{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))} }
+@media (max-width:1100px){
+  #v-perf .pfkpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #v-perf .pfhist-grid{grid-template-columns:minmax(0,1fr)}
+  #v-perf .pfrow{grid-template-columns:minmax(0,1fr)}
+  #v-perf .pfside{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+}
 @media (max-width:760px){
-  #v-perf .pfnow{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #v-perf .pfoverview,#v-perf .pfkpis{grid-template-columns:minmax(0,1fr)}
+  #v-perf .pftoolbar{gap:var(--s2)}
+  #v-perf .pfmode button{padding:0 12px; font-size:13px}
+  #v-perf .pfrsel{height:38px; min-width:124px; font-size:14px; padding:0 28px 0 10px}
   #v-perf .pflg{margin-left:0; width:100%}
   #v-perf .th{flex-wrap:wrap} #v-perf .th .r{margin-left:0; width:100%}
   #v-perf .pftab,#v-perf .pfpl{margin:0 calc(var(--s4) * -1) calc(var(--s4) * -1)}
-  #v-perf .pfh,#v-perf .pfb{grid-template-columns:minmax(0,1fr) 56px 72px 16px; padding-left:var(--s4); padding-right:var(--s4); column-gap:var(--s3)}
-  #v-perf .pfh .c3,#v-perf .pfb .c3,#v-perf .pfm{display:none}
+  #v-perf .pfh,#v-perf .pfb{grid-template-columns:minmax(0,1fr) 64px 64px 16px; padding-left:var(--s4); padding-right:var(--s4); column-gap:var(--s3)}
+  #v-perf .pfh .c4,#v-perf .pfb .c4,#v-perf .pfm{display:none}
   #v-perf .pfp{padding-left:var(--s4); padding-right:var(--s4)}
-  /* the description moves into the opened row */
-  #v-perf .pfb .nm small{display:none} #v-perf .pfp .pfd{display:block}
-  #v-perf .pfwarn{grid-template-columns:18px minmax(0,1fr)} #v-perf .pfwarn .btn2{grid-column:2; justify-self:start}
-  #v-perf .pfpl button{padding:10px var(--s4)}
+  #v-perf .pfp .pfd{display:block; margin-bottom:var(--s2); color:var(--t3)}
+  #v-perf .nm small{display:none}
 }

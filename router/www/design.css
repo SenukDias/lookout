@@ -42,14 +42,15 @@
 [data-redesign] .nv .kv > div,[data-redesign] .nv .hb2 > div{border-top:0}
 [data-redesign] .nv .kv > div{min-height:36px}
 
-/* chrome: top bar on the canvas tone; the rail is t3's sidebar (zinc-50, rows 8 px, selected row on the card tone) */
+/* chrome: top bar on the canvas tone; bottom floating GlassOS dock */
 [data-redesign] .top{background:var(--page)}
-[data-redesign] .rail{background:#FAFAFA}
-[data-redesign][data-theme="dark"] .rail{background:#0A0A0A; border-color:var(--line)}
-[data-redesign] .rail button{border-radius:8px; color:var(--t3)}
-[data-redesign] .rail button:hover{background:var(--soft); color:var(--t1)}
-[data-redesign] .rail button.on{background:var(--card); color:var(--t1); box-shadow:0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.04)}
-[data-redesign][data-theme="dark"] .rail button.on{background:rgba(255,255,255,.07); box-shadow:none}
+[data-redesign] .rail{background:rgba(255,255,255,.74); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); border:1px solid rgba(17,24,39,.09); box-shadow:0 12px 32px -8px rgba(15,23,42,.20), inset 0 1px 0 rgba(255,255,255,.72)}
+[data-redesign][data-theme="dark"] .rail{background:rgba(24,25,28,.76); border-color:rgba(255,255,255,.14); box-shadow:0 14px 36px -8px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.08)}
+[data-redesign] .rail button{border-radius:13px; color:var(--t2)}
+[data-redesign] .rail button:hover{background:rgba(17,24,39,.06); color:var(--t1); transform:translateY(-4px) scale(1.14)}
+[data-redesign][data-theme="dark"] .rail button:hover{background:rgba(255,255,255,.10)}
+[data-redesign] .rail button.on{background:var(--blue-soft); color:var(--blue); box-shadow:inset 0 0 0 1px rgba(0,111,255,.14)}
+[data-redesign][data-theme="dark"] .rail button.on{background:var(--blue-soft); color:var(--blue); box-shadow:inset 0 0 0 1px rgba(74,149,255,.22)}
 
 /* buttons: outline is the default (border-input, card fill, a hairline of shadow); primary is the one blue fill */
 [data-redesign] .btn,[data-redesign] .nv .btn2.ghost,[data-redesign] .nv .icbtn,[data-redesign] .nv .xpill{border-radius:8px; border:1px solid var(--line-2); background:var(--card); color:var(--t1);
@@ -122,10 +123,10 @@
 :root[data-redesign] .nv .btn2:not(.ghost){background:var(--blue); color:#fff}
 :root[data-redesign] .nv .btn2:not(.ghost):hover{background:color-mix(in srgb, var(--blue) 90%, var(--page))}
 
-/* phone bottom bar: the selected tab is the foreground tone, no box (t3 marks selection by tone, not by the brand colour) */
+/* phone floating dock keeps the selected pill tint + dot */
 @media (max-width:600px){
-  [data-redesign] .rail button.on,[data-redesign][data-theme="dark"] .rail button.on{background:none; box-shadow:none; color:var(--t1)}
-  [data-redesign] .rail button.on span{font-weight:600}
+  [data-redesign] .rail button:hover{transform:none}
+  [data-redesign] .rail button.on,[data-redesign][data-theme="dark"] .rail button.on{background:var(--blue-soft); color:var(--blue)}
 }
 
 /* data: one blue family for charts, maps and ramps (--viz), a lighter step of the primary; --blue stays for actions */
@@ -349,11 +350,9 @@
 :root[data-redesign] #v-aps .emptn{margin:0; padding:var(--s4, 16px) 0; text-align:center; text-wrap:pretty}
 :root[data-redesign] #v-clients .clist li.netsnone .dnone{justify-items:center; text-align:center; margin:0 auto}
 :root[data-redesign] #v-clients .clist li.netsnone .linkbtn{justify-self:center}
-:root[data-redesign] #v-clients .listtools{display:flex; gap:var(--s2, 8px); padding:var(--s2, 8px) var(--s3, 12px)}
 :root[data-redesign] #v-clients .icbtn:disabled{opacity:.64; cursor:default}
-:root[data-redesign] #v-clients .listtools :is(.search,.field){height:32px; margin:0}
-:root[data-redesign] #v-clients .listtools .search{flex:1; min-width:0}
-:root[data-redesign] #v-clients .listtools .field{width:auto; max-width:50%; padding-inline:8px; font:inherit}
+:root[data-redesign] #v-clients .dirbar :is(.search,#fToggle,#cSort){height:34px; margin:0}
+:root[data-redesign] #v-clients .dirbar #cSort{border-radius:8px; padding-inline:10px; font:inherit}
 :root[data-redesign] #v-clients .deviceempty:not([hidden]){display:grid; justify-items:center; gap:var(--s2, 8px); text-align:center; color:var(--t2); padding:var(--s8, 32px) var(--s4, 16px)}
 :root[data-redesign] #v-clients .deviceempty b{color:var(--t1)}
 :root[data-redesign] #v-clients .deviceempty .btn{min-height:32px}
@@ -457,9 +456,9 @@
 [data-redesign] #v-logs .dtbl .hd{padding-bottom:10px}
 [data-redesign] #v-channels .hd{padding-bottom:10px}
 /* Devices filter sidebar & detail action separation */
-[data-redesign] #v-clients .fgroup{margin-bottom:18px}
-[data-redesign] #v-clients .fgroup h4{margin:0 0 8px; font-size:11px; font-weight:600; letter-spacing:.02em; color:var(--t3)}
-[data-redesign] #v-clients .fgroup input[type=checkbox]{accent-color:var(--t2)}
+[data-redesign] #v-clients .fgroup{margin-bottom:0}
+[data-redesign] #v-clients .fgroup h4{margin:0 0 6px; font-size:11px; font-weight:600; letter-spacing:.02em; color:var(--t3)}
+[data-redesign] #v-clients .fgroup input[type=checkbox]{accent-color:var(--blue)}
 [data-redesign] #v-clients .clist .vpnl{margin-left:4px; padding:1px 5px; border-radius:4px; background:var(--soft); color:var(--t2); font-size:11px; line-height:14px; font-weight:500}
 [data-redesign] #v-clients .detail .btns{border-top:1px solid var(--line); padding-top:14px; margin-top:4px}
 /* Live connections: plain muted protocol text instead of a bordered pill on every row */

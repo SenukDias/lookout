@@ -103,9 +103,19 @@ window.fetch = async (input, init) => {
         const body = init && typeof init.body === 'string' ? JSON.parse(init.body) : {};
         eraseDeviceInMem(d, body.mac);
       } catch (e) {}
+    } else if (relPath === '/api/x' && (op === 'adblock_allow' || op === 'adblock_deny')) {
+      try {
+        const body = init && typeof init.body === 'string' ? JSON.parse(init.body) : {};
+        const key = op === 'adblock_allow' ? 'allow' : 'deny', on = op === 'adblock_allow' ? !!body.allow : !!body.block;
+        for (const s of (d.s || [])) {
+          s.adblock = s.adblock || {};
+          s.adblock[key] = (s.adblock[key] || []).filter(x => x !== body.domain).concat(on ? [body.domain] : []);
+        }
+      } catch (e) {}
     }
     return reply(200, { ok: true });
   }
+  if (relPath === '/api/x' && op === 'hello') return reply(200, { version: '1.0.5.1', port: 8080, name: 'Lookout Demo', model: 'JioRouter AX6000', mode: 'router', lookout: 1, path: '/' });
   if (relPath === '/api/x' && (op || 'state') === 'state') return reply(200, d.s[n++ % d.s.length]);
   // the exact address, else the same path and op with other parameters (another day, another from=)
   const hit = d.a[relPath + u.search] || Object.entries(d.a).find(([k]) => {

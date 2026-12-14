@@ -57,8 +57,7 @@ button{-webkit-tap-highlight-color:transparent; touch-action:manipulation}
 .logo{margin:0; padding:0 16px; align-self:center; display:inline-flex; align-items:baseline; gap:7px; color:var(--t1); white-space:nowrap; user-select:none}
 .logo .l-nm{font-size:15px; font-weight:700; letter-spacing:-.02em}
 .logo .l-sub{font-size:11px; font-weight:500; color:var(--t3)}
-.logo.big{padding:0; margin:0 0 8px} .logo.big .l-nm{font-size:21px} .logo.big .l-sub{font-size:12px}
-.lkfoot{padding:18px 16px 24px; text-align:center; font-size:12px; color:var(--t3); letter-spacing:.01em}
+.logo.big{padding:0; margin:0 0 6px; justify-content:center; width:100%} .logo.big .l-nm{font-size:21px} .logo.big .l-sub{font-size:12px}
 .brand{flex:1; min-width:0; display:flex; align-items:center; justify-content:center; color:var(--t3); font-weight:600; letter-spacing:.01em; white-space:nowrap; overflow:hidden}
 .tright{display:flex; align-items:center; gap:8px; padding:0 12px; margin-left:auto}
 .iconbtn{width:32px; height:32px; border-radius:50%; border:0; background:none; color:var(--t2); display:grid; place-items:center; cursor:pointer; flex:none}
@@ -75,19 +74,30 @@ nd-r{transition:filter .15s}
 .pill.bad .d{background:var(--red); box-shadow:0 0 0 3px rgba(239,90,90,.18)}
 
 /* ---------- shell ---------- */
-.body{display:grid; grid-template-columns:52px minmax(0,1fr); min-height:0}
-.rail{background:var(--card); border-right:1px solid var(--line); display:flex; flex-direction:column; align-items:center; padding:10px 0; gap:2px; padding-left:var(--sal)}
-.rail button{width:38px; height:38px; border-radius:9px; border:0; background:none; color:var(--t3); display:grid; place-items:center; cursor:pointer; position:relative; flex:none}
+.body{display:grid; grid-template-columns:minmax(0,1fr); min-height:0}
+.rail{position:fixed; left:50%; bottom:max(14px,calc(10px + var(--sab))); transform:translateX(-50%); z-index:45; display:flex; flex-direction:row; align-items:center; gap:6px; padding:8px 12px; width:max-content; max-width:calc(100vw - 24px); border-radius:22px; background:rgba(255,255,255,.74); -webkit-backdrop-filter:blur(16px) saturate(180%); backdrop-filter:blur(16px) saturate(180%); border:1px solid rgba(17,24,39,.09); box-shadow:0 12px 32px -8px rgba(15,23,42,.20), inset 0 1px 0 rgba(255,255,255,.72)}
+:root[data-theme="dark"] .rail{background:rgba(24,25,28,.76); border-color:rgba(255,255,255,.14); box-shadow:0 14px 36px -8px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.08)}
+.rail button{width:36px !important; height:36px !important; min-width:36px !important; max-width:36px !important; padding:0 !important; margin:0; flex:0 0 36px !important; display:inline-flex !important; align-items:center !important; justify-content:center !important; position:relative !important; border-radius:11px; border:0; background:transparent; color:var(--t2); cursor:pointer; transition:transform .18s cubic-bezier(.22,1.35,.36,1), background .15s, color .15s}
 .rail button span{display:none}
-.rail button:hover{color:var(--t1); background:var(--hover)}
+.rail button:hover{transform:translateY(-4px) scale(1.14); color:var(--t1); background:rgba(17,24,39,.06)}
+:root[data-theme="dark"] .rail button:hover{background:rgba(255,255,255,.10)}
 .rail button.on{color:var(--blue); background:var(--blue-soft)}
+.rail button.on::before{content:""; position:absolute; bottom:3px; left:50%; transform:translateX(-50%); width:4px; height:4px; border-radius:50%; background:var(--blue)}
 .rail button.off:not(.on){opacity:.45}
-.rail svg{width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round}
-.rail .sp{flex:1}
-.rail .more{display:none}
-.rail button:hover::after,.rail button:focus-visible::after{content:attr(data-tip); position:absolute; left:46px; top:50%; transform:translateY(-50%); background:var(--t1); color:var(--card); padding:5px 8px; border-radius:6px; font-size:12px; white-space:nowrap; z-index:40; pointer-events:none}
+.rail svg{width:19px; height:19px; margin:0 !important; display:block; flex:none; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round}
+.rail .sp{width:1px; height:22px; background:var(--line-2); margin:0 2px; flex:none; opacity:.7}
+.rail .more{display:none !important}
+.rail button[hidden]{display:none !important}
+.rail button:hover::after,.rail button:focus-visible::after{content:attr(data-tip); position:absolute; left:50%; bottom:calc(100% + 12px); transform:translateX(-50%); background:var(--t1); color:var(--card); padding:5px 9px; border-radius:7px; font-size:11.5px; font-weight:500; white-space:nowrap; z-index:60; pointer-events:none; box-shadow:0 6px 18px -4px rgba(0,0,0,.28)}
 main{overflow:auto; min-height:0; min-width:0; overscroll-behavior:contain; padding-right:var(--sar)}
-.view{display:none; padding:14px; gap:12px; min-width:0} .view.on{display:grid}
+.view{display:none; padding:18px 24px calc(92px + var(--sab)); gap:12px; min-width:0} .view.on{display:grid}
+.view.nv > .lk-pghd{padding:18px var(--gut,24px) 0; margin:0}
+.view.nv > :is(.col,.fw){padding-top:14px; padding-bottom:calc(96px + var(--sab))}
+.lk-pghd{display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 14px; min-height:30px}
+.lk-pghd .pgt{display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 12px; min-width:0}
+.lk-pghd h1{margin:0; font-size:22px; line-height:28px; font-weight:600; letter-spacing:-.025em; color:var(--t1)}
+.lk-pghd .pgsub{font-size:13px; line-height:18px; color:var(--t2)}
+.lk-pghd .leg{display:flex; flex-wrap:wrap; gap:6px; margin-left:auto; align-self:center}
 .card{background:var(--card); border:1px solid var(--line); border-radius:10px; min-width:0}
 .pad{padding:14px 16px}
 .muted{color:var(--t2)} .dim{color:var(--t3)} .blue{color:var(--blue)} .green{color:var(--green-t)} .red{color:var(--red-t)} .yellow{color:var(--yellow-t)}
@@ -126,38 +136,79 @@ input[type=checkbox]{accent-color:var(--blue); margin:0; width:15px; height:15px
 .atile.mini{width:16px; height:16px; border-radius:4px}
 .atile .ltr{color:var(--t1); font-weight:700} .atile .ltr.c{color:#fff; letter-spacing:-.02em}
 
-/* ---------- clients ---------- */
-#v-clients{grid-template-columns:208px 296px minmax(0,1fr); height:100%; padding:0; gap:0}
-.pane{background:var(--card); border-right:1px solid var(--line); height:100%; overflow:auto; min-width:0}
-.pane .ph{display:flex; align-items:center; gap:8px; min-height:44px; padding:6px 12px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--card); z-index:2}
-.pane .ph b{font-weight:500}
-.pane .ph .btn{height:28px; padding:0 10px; font-weight:400}
-.ph .r{margin-left:auto; display:flex; align-items:center; gap:8px}
-#fToggle,#fDone{display:none}
-.search{display:flex; align-items:center; gap:8px; height:34px; margin:10px 12px 6px; padding:0 10px; border-radius:8px; background:var(--soft); color:var(--t3)}
-.search:focus-within{box-shadow:0 0 0 2px var(--blue)}
-.search input{appearance:none; -webkit-appearance:none; border:0; background:none; outline:0; padding:0; flex:1; min-width:0; height:100%; color:var(--t1)}
-.search input::placeholder{color:var(--t3); opacity:1}
-.search svg{width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.5; flex:none}
-.fgroup{border-bottom:1px solid var(--line); padding:10px 12px}
-.fgroup h4{margin:0 0 4px; font-size:13px; font-weight:500}
+/* ---------- clients (full-width Directory -> single-device Detail) ---------- */
+#v-clients{grid-template-columns:minmax(0,1fr); align-content:start; padding:18px 24px calc(92px + var(--sab)); gap:14px}
+.pane.list{background:var(--card); border:0; border-radius:14px; box-shadow:var(--lift); min-width:0; overflow:visible}
+#v-clients .detail{display:none; padding:1px 1px calc(92px + var(--sab)); height:auto; overflow:visible}
+#v-clients.showd > .lk-pghd{display:none}
+#v-clients.showd .pane.list{display:none}
+#v-clients.showd .detail{display:grid; grid-template-columns:minmax(0,1fr)}
+.dirbar{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding:12px 16px; border-bottom:1px solid var(--line)}
+.dirbar .search{flex:1 1 200px; max-width:300px; margin:0; height:34px; padding:0 12px; border-radius:999px; background:var(--soft); color:var(--t3); display:flex; align-items:center; gap:8px}
+.dirbar .search:focus-within{box-shadow:0 0 0 2px var(--blue)}
+.dirbar .search input{appearance:none; -webkit-appearance:none; border:0; background:none; outline:0; padding:0; flex:1; min-width:0; height:100%; color:var(--t1)}
+.dirbar .search input::placeholder{color:var(--t3); opacity:1}
+.dirbar .search svg{width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.5; flex:none}
+.dirbar .grow{flex:1}
+.fwrap{position:relative; display:inline-flex}
+#fToggle{display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 12px}
+#fToggle .fbadge{display:inline-flex; align-items:center; justify-content:center; min-width:18px; height:18px; padding:0 5px; border-radius:999px; background:var(--blue); color:#fff; font-size:11px; font-weight:600; line-height:1}
+#fToggle .chev{width:12px; height:12px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; color:var(--t3)}
+#fpane{display:none; position:absolute; top:calc(100% + 6px); right:0; width:min(320px,calc(100vw - 32px)); max-height:70vh; overflow:auto; z-index:55; background:var(--card); border:1px solid var(--line-2); border-radius:14px; box-shadow:0 16px 40px -8px rgba(0,0,0,.28)}
+#v-clients.fopen #fpane{display:block}
+#fpane .ph{display:flex; align-items:center; gap:8px; min-height:44px; padding:8px 14px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--card); z-index:2}
+#fpane .ph b{font-weight:600; font-size:13px}
+#fpane .ph .r{margin-left:auto; display:flex; align-items:center; gap:10px}
+#fDone{display:inline-flex; height:28px; padding:0 10px; font-size:12px}
+#cSort{height:34px; width:auto; padding:0 10px; font-size:13px}
+.fgroup{border-bottom:1px solid var(--line); padding:10px 14px}
+.fgroup:last-child{border-bottom:0}
+.fgroup h4{margin:0 0 6px; font-size:11px; font-weight:600; letter-spacing:.02em; text-transform:uppercase; color:var(--t3)}
 .fgroup label{display:flex; align-items:center; gap:8px; min-height:28px; padding:3px 0; cursor:pointer; font-size:13px}
-.fgroup label span{color:var(--t3); margin-left:auto; padding-left:8px}
+.fgroup label span{color:var(--t3); margin-left:auto; padding-left:8px; font-variant-numeric:tabular-nums}
+.clist-hd{display:grid; grid-template-columns:minmax(220px,1.5fr) minmax(170px,1.1fr) 76px 156px 88px 18px; align-items:center; gap:12px; padding:9px 16px; border-bottom:1px solid var(--line); font-size:12px; font-weight:500; color:var(--t3)}
+.clist-hd .r{text-align:right}
 .clist{list-style:none; margin:0; padding:4px 0}
-.clist li{display:flex; align-items:center; gap:8px; min-height:36px; padding:6px 12px; cursor:pointer}
-.clist li:hover{background:var(--hover)}
-.clist li.sel{background:var(--blue-soft)}
-.clist li:focus-visible{outline-offset:-2px}
-.clist li .st{width:6px; height:6px; border-radius:50%; background:var(--green); flex:none}
-.clist li .st.off{background:var(--t3)} .clist li .st.blk{background:var(--red)}
-.clist li .ic{width:16px; height:16px; color:var(--t2); flex:none}
-.clist li b{font-weight:400; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
-.you{flex:none; font-style:normal; font-size:11px; font-weight:600; line-height:1; padding:3px 6px; border-radius:999px; background:var(--t1); color:var(--card)}
+.clist li{display:grid; grid-template-columns:minmax(220px,1.5fr) minmax(170px,1.1fr) 76px 156px 88px 18px; align-items:center; gap:12px; min-height:54px; padding:8px 16px; border-bottom:1px solid var(--line); cursor:pointer; transition:background .12s}
+.clist li.empty-li{grid-template-columns:minmax(0,1fr); justify-items:center; text-align:center; padding:32px 16px; cursor:default}
+#v-clients.nodev .clist-hd{display:none}
+.clist li:last-child{border-bottom:0}
+.clist li:hover{background:var(--soft)}
+.clist li:focus-visible{outline:2px solid var(--blue); outline-offset:-2px}
+.clist li.offl{opacity:.78}
 .clist li.me{box-shadow:inset 3px 0 0 var(--blue)}
+.clist li .cdev{display:flex; align-items:center; gap:10px; min-width:0}
+.clist li .st{width:8px; height:8px; border-radius:50%; background:var(--green); flex:none}
+.clist li .st.off{background:var(--t3)} .clist li .st.blk{background:var(--red)}
+.clist li .ic{width:20px; height:20px; color:var(--t2); flex:none; display:grid; place-items:center}
+.clist li .cmain{display:grid; gap:2px; min-width:0}
+.clist li .cname{display:flex; align-items:center; gap:6px; min-width:0}
+.clist li .cname b{font-weight:600; color:var(--t1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+.clist li.offl .cname b{color:var(--t2); font-weight:500}
+.clist li .cmeta{font-size:11.5px; color:var(--t3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums}
+.clist li .cconn{font-size:12.5px; color:var(--t2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums}
+.clist li .cping,.clist li .cspeed,.clist li .cdata{text-align:right; font-variant-numeric:tabular-nums; font-size:12.5px; white-space:nowrap; color:var(--t2)}
+.clist li .cspeed.act{color:var(--t1); font-weight:600}
+.clist li .cdata{color:var(--t1); font-weight:500}
+.clist li .chev{display:block; width:16px; height:16px; fill:none; stroke:var(--t3); stroke-width:1.6; flex:none}
+.you{flex:none; font-style:normal; font-size:11px; font-weight:600; line-height:1; padding:3px 6px; border-radius:6px; background:var(--blue-soft); color:var(--blue)}
 .tag.blu{background:rgba(0,111,255,.14); color:var(--blue)}
 .node.me rect{stroke:var(--blue); stroke-width:2}
-.clist li em{margin-left:auto; font-style:normal; color:var(--t3); font-size:12px; white-space:nowrap; padding-left:6px}
-.clist li.offl b{color:var(--t2)}
+.dback{display:inline-flex; justify-self:start; align-items:center; gap:6px; height:34px; padding:0 14px 0 10px; font-weight:500}
+.dback svg{width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round}
+@media (max-width:960px){
+  .clist-hd,.clist li{grid-template-columns:minmax(180px,1.4fr) minmax(130px,1fr) 132px 76px 16px}
+  .clist-hd > span:nth-child(3),.clist li .cping{display:none}
+}
+@media (max-width:640px){
+  .clist-hd{display:none}
+  .clist li{grid-template-columns:minmax(0,1fr) auto 16px; grid-template-rows:auto auto; row-gap:4px; column-gap:8px; padding:10px 12px}
+  .clist li .cdev{grid-column:1; grid-row:1}
+  .clist li .cspeed{grid-column:2; grid-row:1; text-align:right}
+  .clist li .cconn{grid-column:1; grid-row:2; padding-left:38px; font-size:12px}
+  .clist li .cdata{grid-column:2; grid-row:2; font-size:12px; color:var(--t3)}
+  .clist li .chev{grid-column:3; grid-row:1 / span 2}
+}
 .clist li.empty-li{color:var(--t3); cursor:default; background:none}
 .clist li.netsnone{display:block; padding:12px; cursor:default}
 .clist li.netsnone b{white-space:normal; overflow:visible; color:var(--t1)} .clist li.netsnone .linkbtn{color:var(--blue); justify-self:start; margin-top:4px}
@@ -263,8 +314,8 @@ svg.topo{display:block}
 .node svg.li{color:var(--t2)}
 .node:is([data-dev],[data-upf]){cursor:pointer} .node:is([data-dev],[data-upf]):hover rect{stroke:var(--blue)}
 .node:focus{outline:none} .node:focus-visible rect{stroke:var(--blue); stroke-width:2}
-.tlat rect{fill:var(--card); stroke:var(--line-2); stroke-width:1}
-.tlat text{fill:var(--t2); font:600 9.5px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; text-anchor:middle; dominant-baseline:central}
+.tlat rect{fill:var(--card); stroke:var(--line-2); stroke-width:1; filter:drop-shadow(0 1px 2px rgba(0,0,0,.08))}
+.tlat text{fill:var(--t1); font:600 9.5px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; text-anchor:middle; dominant-baseline:central}
 .link{fill:none; stroke:var(--line-2); stroke-width:1.75}
 .flow{fill:none; stroke-width:3.8; stroke-linecap:round; stroke-dasharray:1 11; stroke-opacity:1; opacity:1; filter:drop-shadow(0 0 2px rgba(37,99,235,.35)); animation:dash linear infinite}
 .flow.f5{stroke:#2563EB} .flow.f24{stroke:#06B6D4} .flow.fw{stroke:#16A34A} .flow.fhot{stroke:#F59E0B}
@@ -294,9 +345,9 @@ dialog::backdrop{background:var(--shade)}
 #v-clients,#v-topo,#v-flows{--card:#FFFFFF; --soft:#F4F5F7; --line:rgba(17,24,39,.06); --line-2:rgba(17,24,39,.14); --lift:0 0 0 1px var(--line), 0 1px 2px rgba(17,24,39,.04), 0 8px 24px -12px rgba(17,24,39,.10); background:#F4F5F7}
 :root[data-theme="dark"] :is(#v-clients,#v-topo,#v-flows){--card:#18191C; --soft:#212327; --line:rgba(255,255,255,.08); --line-2:rgba(255,255,255,.18); --lift:0 0 0 1px var(--line), inset 0 1px 0 rgba(255,255,255,.03); background:#0E0F11}
 :is(#v-clients,#v-topo,#v-flows) .card{border:0; border-radius:20px; box-shadow:var(--lift)}
-:is(#v-topo,#v-flows){padding:16px; gap:16px}
+:is(#v-topo,#v-flows){padding:18px 16px calc(92px + var(--sab)); gap:16px}
 :is(#v-topo,#v-flows) .vh h1{font-weight:600}
-@media (min-width:761px){ :is(#v-topo,#v-flows){padding:16px 24px 40px} #v-clients .detail{padding:16px 24px 40px; gap:16px} }
+@media (min-width:761px){ :is(#v-topo,#v-flows){padding:18px 24px calc(96px + var(--sab))} }
 :is(#v-clients,#v-topo,#v-flows) :is(.btn,.tag,.chipx,.search){border-radius:999px}
 #v-clients .btn:not(.pri):not(.dngf){border-color:transparent; background:var(--soft)}
 #v-clients .btn:not(.pri):not(.dngf):not([disabled]):hover{box-shadow:0 0 0 1px var(--line-2)}
@@ -329,53 +380,59 @@ dialog::backdrop{background:var(--shade)}
   #v-flows th:first-child,#v-flows td:first-child{padding-left:12px} #v-flows :is(th,td){padding-left:8px; padding-right:8px}
   #v-flows td .linkbtn{display:inline-block; max-width:100%; min-height:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle}
   #v-flows td .inl{display:inline}
-  #v-flows td .inl svg,#v-flows td .inl img{display:inline-block; vertical-align:-2px; margin-right:6px}
+  #v-flows td .inl .atile{display:inline-grid; vertical-align:-3px; margin-right:6px}
+  #v-flows td .inl > svg,#v-flows td .inl > img{display:inline-block; vertical-align:-2px; margin-right:6px}
 }
+#xtip:not(.on),#xmenu:not(.on){visibility:hidden; pointer-events:none}
+#hBanner[hidden],#hBanner:empty,.nv .pqs:empty{display:none !important}
+#v-flows .card.tblwrap{position:relative; z-index:1; overflow:hidden; border-radius:12px; background:var(--card)}
+#v-flows .tblscroll{overflow-x:auto; -webkit-overflow-scrolling:touch}
 #v-topo .vh .chipx{background:var(--card); box-shadow:var(--lift)}
 
 /* ---------- responsive ---------- */
-@media (max-width:1100px){
-  #v-clients{grid-template-columns:272px minmax(0,1fr)}
-  #fToggle,#fDone{display:inline-flex}
-  .pane.filters{display:none}
-  #v-clients.fopen .pane.filters{display:block}
-  #v-clients.fopen .pane.list{display:none}
-}
 @media (max-width:600px){
-  .brand{display:none} .logo{padding:0 14px; margin-right:auto} .logo.big{font-size:9.5px}
-  .body{grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto}
-  .rail{order:2; flex-direction:row; align-items:stretch; gap:0; border-right:0; border-top:1px solid var(--line); padding:4px max(4px,var(--sar)) calc(4px + var(--sab)) max(4px,var(--sal))}
-  .rail button{flex:1 1 0; width:auto; min-width:0; height:48px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; padding:0}
-  .rail button span{display:block; font-size:10px; line-height:12px; letter-spacing:-.02em; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-  .rail button.on,.rail button:hover{background:none}
-  .rail .sp{display:none}
+  .logo{padding:0 12px; margin-right:auto} .logo.big{font-size:9.5px}
+  .rail{bottom:max(10px,calc(6px + var(--sab))); padding:6px 10px; gap:4px; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; scroll-snap-type:x proximity; scroll-padding-inline:10px}
+  .rail::-webkit-scrollbar{display:none}
+  .rail button{scroll-snap-align:center}
+  .rail button:hover{transform:none}
+  .rail button.on::before{bottom:3px; left:50%; transform:translateX(-50%)}
   .rail button::after{display:none}
   main{padding-left:var(--sal)}
-  .view{padding:12px}
+  .view{padding:14px 12px calc(86px + var(--sab))}
+  .view.nv > .lk-pghd{padding:14px 14px 0}
+  .view.nv > :is(.col,.fw){padding:12px 14px calc(86px + var(--sab))}
   .pad{padding:14px}
-  #v-clients{grid-template-columns:minmax(0,1fr); height:auto; min-height:100%; align-content:start; padding:0}
-  .pane{height:auto; overflow:visible; border-right:0; border-bottom:1px solid var(--line)}
-  .detail{display:none; height:auto; overflow:visible}
-  #v-clients.showd .pane{display:none !important}
-  #v-clients.showd .detail{display:grid}
-  .dback{display:inline-flex; justify-self:start; height:36px; padding:0 10px 0 4px; margin:-4px 0; color:var(--blue); font-weight:500}
-  .dback svg{width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.5}
-  .clist li .chev{display:block}
-  .clist li.sel{background:none}
-  .toast{bottom:calc(72px + var(--sab))}
+  #topoBox{padding:12px}
+  #v-clients{padding:14px 12px calc(86px + var(--sab)); gap:12px}
+  .dirbar{padding:10px 12px; gap:8px}
+  .dirbar .search{flex:1 1 100%; max-width:100%}
+  .dirbar .grow{display:none}
+  #cMore{margin-left:auto}
+  #fpane{position:fixed; left:12px; right:12px; top:auto; bottom:calc(74px + var(--sab)); width:auto; max-height:62vh}
+  .toast{bottom:calc(78px + var(--sab))}
   .btns .grow{display:none}
   .btns .btn{flex:1 1 auto}
   input,.field{font-size:16px}
   dialog{margin-top:14vh}
+}
+@media (max-width:480px){
+  .logo{padding:0 10px} .tright{gap:4px; padding:0 8px}
+  .updbtn{padding:0 9px; font-size:12px}
+  .rail{padding:6px 8px; gap:4px; max-width:calc(100vw - 24px)}
+  .lk-pghd h1{font-size:20px; line-height:26px}
+  .nv .hv2 .num{font-size:38px}
+  .nv .lat3{gap:4px; font-size:12px}
+  .nv .kv > div{gap:12px}
+  .nv .kv .k{flex-shrink:0}
+  .nv .kv .v{min-width:0; text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 }
 @media (max-width:600px),(pointer:coarse){
   .btn{height:38px}
   .seg button{height:36px; min-width:40px}
   .tabsx button{height:36px}
   .iconbtn{width:38px; height:38px}
-  .clist li{min-height:46px}
   .fgroup label{min-height:38px}
-  .pane .ph{min-height:50px} .pane .ph .btn{height:36px}
   .linkbtn{min-height:36px}
   td .linkbtn{min-height:28px}
   input[type=checkbox]{width:18px; height:18px}
@@ -386,40 +443,7 @@ dialog::backdrop{background:var(--shade)}
 }
 
 /* ---------- New design: the shared layer is design.css; page-specific New design rules follow ---------- */
-
-/* phone: five tabs (Home, Insights, Radios, Devices, More); More opens the other eight above the bar */
-@media (max-width:600px){
-  [data-redesign] .rail button span{font-size:11px; letter-spacing:0}
-  [data-redesign] .rail .more{display:flex}
-  [data-redesign] .rail button:is([data-view=map],[data-view=topo],[data-view=aps],[data-view=vpn],[data-view=flows],[data-view=perf],[data-view=logs],[data-view=settings]){display:none}
-  [data-redesign] .rail.open{flex-wrap:wrap; position:relative; z-index:30; border-radius:14px 14px 0 0; box-shadow:0 0 0 100vmax var(--shade)}
-  [data-redesign] .rail.open > button{flex:1 1 20%}   /* the five tabs keep their own row under the sheet */
-  [data-redesign] .rail.open button:is([data-view=map],[data-view=topo],[data-view=aps],[data-view=vpn],[data-view=flows],[data-view=perf],[data-view=logs],[data-view=settings]){display:flex; order:-1; flex:0 0 20%; height:60px}   /* fifths, so a short second row lines up with the first */
-  [data-redesign] .rail.open::after{content:""; order:-1; flex:1 1 100%; height:1px; margin:4px 0; background:var(--line)}
-}
-/* Devices on the newer pages' parts: filters and list are cards on the page, rows are rounded, selection is a quiet fill */
-@media (min-width:601px){
-  [data-redesign] #v-clients{padding:16px 24px 24px; gap:16px}
-  [data-redesign] #v-clients .pane{border:0; border-radius:14px; box-shadow:var(--lift); background:var(--card); height:auto; max-height:100%; align-self:start}   /* ends under its rows, scrolls when long */
-  [data-redesign] #v-clients .detail{padding:1px 1px 24px; margin-top:-1px}   /* 1px so card rings aren't clipped, pulled back so tops line up */
-}
-[data-redesign] #v-clients .pane .ph{border-bottom:0; min-height:52px; padding:12px 16px 4px; border-radius:14px 14px 0 0}
-[data-redesign] #v-clients .pane .ph b{font-size:14px; font-weight:600}
-[data-redesign] #v-clients .fgroup{border-bottom:0; padding:8px 16px}
-[data-redesign] #v-clients .fgroup h4{font-size:12px; font-weight:500; color:var(--t3); margin-bottom:2px}
-[data-redesign] #v-clients .search{margin:4px 12px 8px; border-radius:999px}
-[data-redesign] #v-clients .clist{padding:0 8px 8px}
-[data-redesign] #v-clients .clist li{border-radius:10px; padding:6px 8px}
-[data-redesign] #v-clients .clist li:hover{background:var(--soft)}
-[data-redesign] #v-clients .clist li.sel{background:var(--hover)} [data-redesign] #v-clients .clist li.sel b{font-weight:600}
-[data-redesign] #v-clients .clist li.me{box-shadow:none}
 [data-redesign] #v-clients .detail th{font-size:11px; color:var(--t3)}
-@media (max-width:600px){
-  [data-redesign] #v-clients{padding:12px; gap:12px}
-  [data-redesign] #v-clients .pane{border:0; border-radius:14px; box-shadow:var(--lift); background:var(--card)}
-  [data-redesign] #v-clients .detail{padding:0}
-  [data-redesign] #v-clients .clist li.sel{background:none} [data-redesign] #v-clients .clist li.sel b{font-weight:400}
-}
 /* New design, Settings (after t3code's settings page): one readable column of sections. Each section is a title
    outside its card, then one card of rows split by hairlines; a row is its label with a muted description under it,
    and the value or control on the right. A sticky section index sits beside the column on wide screens. */
@@ -427,7 +451,6 @@ dialog::backdrop{background:var(--shade)}
 [data-redesign] #v-settings .scol.scol{display:contents}   /* beats the 1100/760 px column rules in views.css */
 [data-redesign] #sRouter{order:1} [data-redesign] #sRes{order:2} [data-redesign] #sUpd{order:3} [data-redesign] #sAd{order:4} [data-redesign] #sAllow{order:5} [data-redesign] #sDeny{order:6}
 [data-redesign] #sBlk{order:7} [data-redesign] #sRec{order:8} [data-redesign] #sRemoteC{order:9} [data-redesign] #sAps{order:10} [data-redesign] #sPeers{order:11} [data-redesign] #sSetup{order:12} [data-redesign] #sReset{order:13} [data-redesign] #sBrowser{order:14}
-[data-redesign] #v-settings .lkfoot{order:15; grid-column:2; padding:28px 0 8px}
 [data-redesign] #v-settings .scol > .card2,[data-redesign] #v-settings #sBrowser{grid-column:2; position:relative; margin:68px 0 0; padding:0 16px; gap:0;
   background:var(--tile); border-radius:12px; box-shadow:0 0 0 1px var(--hair), 0 1px 2px rgba(0,0,0,.04); scroll-margin-top:64px}
 [data-redesign] #v-settings #sRouter{margin-top:40px}
@@ -437,13 +460,14 @@ dialog::backdrop{background:var(--shade)}
 [data-redesign] #v-settings .card2 > .th{position:absolute; left:16px; right:16px; bottom:calc(100% + 8px); min-height:28px}
 [data-redesign] #v-settings .card2 > .th h2{font-size:15px; line-height:20px}
 /* rows */
-[data-redesign] #v-settings .kv > div,[data-redesign] #v-settings .kv.ctl > div{display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:32px; row-gap:2px;
+[data-redesign] #v-settings .kv > div,[data-redesign] #v-settings .kv.ctl > div{display:grid; grid-template-columns:minmax(96px,1fr) minmax(0,auto); align-items:center; column-gap:20px; row-gap:2px;
   min-height:44px; padding:10px 0; border-top:1px solid var(--hair); border-radius:0}
 [data-redesign] #v-settings .kv .btn2.ghost{height:32px}
 [data-redesign] #v-settings .kv > div:first-child{border-top:0}
 [data-redesign] #v-settings .grow > .kv{grid-auto-rows:auto}   /* rows as tall as their own text */
-[data-redesign] #v-settings .kv > div > .k{grid-column:1; color:var(--t1); font-weight:500; white-space:normal}
-[data-redesign] #v-settings .kv > div > .v{grid-column:2; grid-row:1 / span 2; color:var(--t1); font-weight:500; font-variant-numeric:tabular-nums}
+[data-redesign] #v-settings .kv > div > .k{grid-column:1; color:var(--t1); font-weight:500; white-space:normal; flex-shrink:0}
+[data-redesign] #v-settings .kv > div > .v{grid-column:2; grid-row:1 / span 2; color:var(--t1); font-weight:500; font-variant-numeric:tabular-nums; min-width:0; max-width:100%; justify-self:end; text-align:right}
+[data-redesign] #v-settings .kv > div > .v > span{display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 [data-redesign] #v-settings .kv .v .dimv{font-weight:400}
 [data-redesign] #v-settings .kv .v .swst{display:none}   /* the switch already says on or off */
 [data-redesign] #v-settings .kv .v a:not(.btn2){color:var(--t1)}
@@ -482,12 +506,19 @@ dialog::backdrop{background:var(--shade)}
   [data-redesign] #v-settings .sidx{display:none}
   [data-redesign] #v-settings .scol > .card2,[data-redesign] #v-settings #sBrowser{grid-column:1}
 }
+@media (max-width:640px){
+  [data-redesign] #v-settings .col{grid-template-columns:minmax(0,1fr); justify-content:stretch; padding:12px 14px calc(88px + var(--sab))}
+  [data-redesign] #v-settings .scol > .card2,[data-redesign] #v-settings #sBrowser{width:100%; box-sizing:border-box; margin-top:44px; padding:0 14px}
+  [data-redesign] #v-settings #sRouter{margin-top:32px}
+}
 @media (max-width:600px){
   [data-redesign] #v-settings .col{padding-top:8px}
-  [data-redesign] #v-settings .kv > div,[data-redesign] #v-settings .kv.ctl > div{column-gap:16px}
+  [data-redesign] #v-settings .kv > div,[data-redesign] #v-settings .kv.ctl > div{grid-template-columns:auto minmax(0,1fr); column-gap:12px}
+  [data-redesign] #v-settings .kv > div > .k{flex-shrink:0; white-space:nowrap}
+  [data-redesign] #v-settings .kv > div > .v{min-width:0; justify-self:end; text-align:right; overflow:hidden}
   /* a row with a description stacks: label, description, then its value or control under them, as t3code does on narrow rows */
-  [data-redesign] #v-settings .kv > div:is([data-tip], :has(> .k[data-tip])):not(:has(> .v > .sw), [data-k="dns"]) > .v{grid-column:1 / -1; grid-row:3; justify-content:flex-start; margin-top:8px}
-  [data-redesign] #v-settings .kv > div:is([data-tip], :has(> .k[data-tip])):not(:has(> .v > .sw), [data-k="dns"]) > .k{grid-column:1 / -1}
+  [data-redesign] #v-settings .kv > div:is([data-tip], :has(> .k[data-tip])):not(:has(> .v > .sw), [data-k="dns"]) > .v{grid-column:1 / -1; grid-row:3; justify-self:start; justify-content:flex-start; text-align:left; margin-top:8px}
+  [data-redesign] #v-settings .kv > div:is([data-tip], :has(> .k[data-tip])):not(:has(> .v > .sw), [data-k="dns"]) > .k{grid-column:1 / -1; white-space:normal}
   [data-redesign] #v-settings .kv > div[data-tip]:not(:has(> .v > .sw), [data-k="dns"])::after{grid-column:1 / -1}
   [data-redesign] #v-settings .kv .btn2.ghost{height:36px}
   [data-redesign] #v-settings .kv .v .btn2.ghost:first-child{margin-left:0}
@@ -517,12 +548,12 @@ dialog::backdrop{background:var(--shade)}
       <button data-view="map" data-tip="Where your data goes" aria-label="Where your data goes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.8 3.9 5.8 3.9 9s-1.3 6.2-3.9 9c-2.6-2.8-3.9-5.8-3.9-9S9.4 5.8 12 3Z"/></svg><span aria-hidden="true">Map</span></button>
       <button data-view="topo" data-tip="Topology" aria-label="Topology"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="18" cy="19" r="2"/><path d="M8.5 12H16M8 10.5 16 6M8 13.5l8 4.5"/></svg><span aria-hidden="true">Topology</span></button>
       <button data-view="radios" data-tip="Wi-Fi radios" aria-label="Wi-Fi radios"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/></svg><span aria-hidden="true">Radios</span></button>
-      <button data-view="aps" data-tip="Access points" aria-label="Access points"><svg viewBox="0 0 24 24"><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 17h.01M8.5 10.5a5 5 0 0 1 7 0M6 8a8.5 8.5 0 0 1 12 0"/></svg><span aria-hidden="true">Access points</span></button>
-      <button data-view="clients" data-tip="Client devices" aria-label="Client devices"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="13" height="10" rx="1.2"/><path d="M1.5 17h16"/><rect x="17.5" y="9" width="5" height="10" rx="1"/></svg><span aria-hidden="true">Devices</span></button>
-      <button data-view="vpn" data-tip="VPN" aria-label="VPN"><svg viewBox="0 0 24 24"><path d="M12 3 5 5.8v5.4c0 4.4 2.9 8.2 7 9.8 4.1-1.6 7-5.4 7-9.8V5.8L12 3Z"/></svg><span aria-hidden="true">VPN</span></button>
-      <button data-view="flows" data-tip="Live connections" aria-label="Live connections"><svg viewBox="0 0 24 24"><path d="M3 15c3-8 5 6 8-2s5 6 10-4"/></svg><span aria-hidden="true">Live</span></button>
+      <button data-view="aps" data-tip="Access Points" aria-label="Access Points"><svg viewBox="0 0 24 24"><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 17h.01M8.5 10.5a5 5 0 0 1 7 0M6 8a8.5 8.5 0 0 1 12 0"/></svg><span aria-hidden="true">Access points</span></button>
+      <button data-view="clients" data-tip="Client Devices" aria-label="Client Devices"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="13" height="10" rx="1.2"/><path d="M1.5 17h16"/><rect x="17.5" y="9" width="5" height="10" rx="1"/></svg><span aria-hidden="true">Devices</span></button>
+      <button data-view="vpn" data-tip="Virtual Private Network" aria-label="Virtual Private Network"><svg viewBox="0 0 24 24"><path d="M12 3 5 5.8v5.4c0 4.4 2.9 8.2 7 9.8 4.1-1.6 7-5.4 7-9.8V5.8L12 3Z"/></svg><span aria-hidden="true">VPN</span></button>
+      <button data-view="flows" data-tip="Live Connections" aria-label="Live Connections"><svg viewBox="0 0 24 24"><path d="M3 15c3-8 5 6 8-2s5 6 10-4"/></svg><span aria-hidden="true">Live</span></button>
       <button data-view="perf" data-tip="Performance" aria-label="Performance"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".8"/><path d="M9.5 2.5V6M14.5 2.5V6M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/></svg><span aria-hidden="true">Performance</span></button>
-      <button data-view="logs" data-tip="Logs" aria-label="Logs"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></svg><span aria-hidden="true">Logs</span></button>
+      <button data-view="logs" data-tip="Usage" aria-label="Usage"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></svg><span aria-hidden="true">Logs</span></button>
       <div class="sp"></div>
       <button data-view="settings" data-tip="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span aria-hidden="true">Settings</span></button>
       <button class="more" id="navMore" aria-expanded="false" aria-label="More sections"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg><span aria-hidden="true">More</span></button>
@@ -531,7 +562,9 @@ dialog::backdrop{background:var(--shade)}
     <main id="main">
       <div class="nv hbanner" id="hBanner" hidden></div>
       <!-- HOME: full width. Left column (router, health, ad blocker), wide main area -->
-      <section class="view nv" id="v-dash" aria-label="Dashboard"><div class="fw lr hv2">
+      <section class="view nv" id="v-dash" aria-label="Dashboard">
+        <div class="lk-pghd"><div class="pgt"><h1>Dashboard</h1></div></div>
+        <div class="fw lr hv2">
         <div class="side">
           <div class="card2" id="cardR">
             <div class="th"><h2 id="gName"></h2><span class="note" id="gSub"></span></div>
@@ -614,11 +647,12 @@ dialog::backdrop{background:var(--shade)}
             </div>
           </div>
         </div>
-        <footer class="lkfoot" style="grid-column:1 / -1;padding-bottom:6px">Lookout Mxv</footer>
       </div></section>
 
       <!-- INSIGHTS, MAP, WI-FI COVERAGE, REMOTE -->
-      <section class="view nv" id="v-ins" aria-label="Insights"><div class="col fw">
+      <section class="view nv" id="v-ins" aria-label="Insights">
+        <div class="lk-pghd"><div class="pgt"><h1>Insights</h1></div></div>
+        <div class="col fw">
         <div class="fbar">
           <button class="xpill" data-menu="range" id="insRange" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Last 30 days</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <button class="xpill" data-menu="dev" id="insDev" aria-haspopup="menu" aria-expanded="false"><span class="dic" aria-hidden="true" style="display:contents"></span><span>All devices</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -627,7 +661,9 @@ dialog::backdrop{background:var(--shade)}
         </div>
         <div id="insBody" style="display:contents"></div>
       </div></section>
-      <section class="view nv" id="v-map" aria-label="Where your data goes"><div class="col fw">
+      <section class="view nv" id="v-map" aria-label="Map">
+        <div class="lk-pghd"><div class="pgt"><h1>Map</h1></div></div>
+        <div class="col fw">
         <div class="fbar">
           <button class="xpill" data-menu="when" id="mWhen" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Today</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <button class="xpill" data-menu="mdev" id="mDev" aria-haspopup="menu" aria-expanded="false"><span class="dic" aria-hidden="true" style="display:contents"></span><span>All devices</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -635,37 +671,52 @@ dialog::backdrop{background:var(--shade)}
         </div>
         <div id="mapBody" style="display:contents"></div>
       </div></section>
-      <section class="view nv" id="v-wifi" aria-label="Wi-Fi coverage"><div class="col fw">
+      <section class="view nv" id="v-wifi" aria-label="Wi-Fi">
+        <div class="lk-pghd"><div class="pgt"><h1>Wi-Fi</h1></div></div>
+        <div class="col fw">
         <div class="fbar"><button class="icbtn bk" data-go="radios" aria-label="Back to Radios" data-tip="Back to Radios"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button><div class="chips" id="wChips"></div></div>
         <div id="wifiBody" style="display:contents"></div>
       </div></section>
-      <section class="view nv" id="v-channels" aria-label="Wi-Fi channels"><div class="col fw">
+      <section class="view nv" id="v-channels" aria-label="Wi-Fi">
+        <div class="lk-pghd"><div class="pgt"><h1>Wi-Fi</h1></div></div>
+        <div class="col fw">
         <div class="fbar"><button class="icbtn bk" data-go="radios" aria-label="Back to Radios" data-tip="Back to Radios"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button><div class="chips" id="chChips" role="group" aria-label="Band"></div></div>
         <div class="card2" id="chSpec"></div>
         <div class="card2" id="chMine"></div>
         <div class="card2" id="chNets"></div>
       </div></section>
       <!-- PERFORMANCE (perf.js): processor and memory by service -->
-      <section class="view nv" id="v-perf" aria-label="Performance"><div class="fw" id="pfBody"></div></section>
-      <section class="view nv" id="v-remote" aria-labelledby="rTitle"><div class="col fw">
-        <div class="fbar"><button class="icbtn bk" data-go="settings" aria-label="Back to Settings" data-tip="Back to Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button><h1 class="rtitle" id="rTitle">Remote access</h1></div>
+      <section class="view nv" id="v-perf" aria-label="Performance">
+        <div class="lk-pghd"><div class="pgt"><h1>Performance</h1></div></div>
+        <div class="fw" id="pfBody"></div></section>
+      <section class="view nv" id="v-remote" aria-labelledby="rTitle">
+        <div class="lk-pghd"><div class="pgt"><h1 id="rTitle">Remote Access</h1></div></div>
+        <div class="col fw">
+        <div class="fbar"><button class="icbtn bk" data-go="settings" aria-label="Back to Settings" data-tip="Back to Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button></div>
         <div id="remoteBody" style="display:contents"></div>
       </div></section>
-      <section class="view" id="v-clients" aria-label="Client devices">
-        <div class="pane filters" id="fpane">
-          <div class="ph"><b>Filters</b><span class="r"><button class="linkbtn blue" id="fReset">Reset</button><button class="btn" id="fDone">Done</button></span></div>
-          <div class="fgroup"><h4>Status</h4><label><input type="checkbox" data-status="on" checked>Online <span id="fOn"></span></label><label><input type="checkbox" data-status="off">Offline, last 24 h <span id="fOff"></span></label></div>
-          <div class="fgroup" hidden><h4>Network</h4><div id="fNet"></div></div>
-          <div class="fgroup" hidden><h4>Access point</h4><div id="fAp"></div></div>
-          <div class="fgroup"><h4>Connection</h4><div id="fConn"></div></div>
-          <div class="fgroup"><h4>Device type</h4><div id="fType"></div></div>
-        </div>
+      <section class="view" id="v-clients" aria-label="Client Devices">
+        <div class="lk-pghd"><div class="pgt"><h1>Client Devices</h1></div></div>
         <div class="pane list">
-          <div class="ph"><b>Devices</b><span class="dim small" id="clistCount"></span><span class="r nv"><button class="btn" id="fToggle" aria-expanded="false" aria-controls="fpane">Filters</button><button class="icbtn" id="cMore" data-menu="clientsmore" aria-label="Device list options" aria-haspopup="menu" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></span></div>
-          <div class="listtools">
-            <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="q" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Search devices" aria-label="Search devices"></label>
-            <select class="field" id="cSort" aria-label="Sort devices"><option value="traffic">Most traffic</option><option value="name">Name A–Z</option><option value="seen">Last seen</option></select>
+          <div class="dirbar">
+            <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="q" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Search name, IP, MAC…" aria-label="Search devices"></label>
+            <span class="dim small" id="clistCount"></span>
+            <span class="grow"></span>
+            <div class="fwrap">
+              <button class="btn" id="fToggle" type="button" aria-expanded="false" aria-controls="fpane">Filters<span class="fbadge" id="fBadge" hidden></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <div class="filters" id="fpane">
+                <div class="ph"><b>Filters</b><span class="r"><button class="linkbtn blue" id="fReset" type="button">Reset</button><button class="btn" id="fDone" type="button">Done</button></span></div>
+                <div class="fgroup"><h4>Status</h4><label><input type="checkbox" data-status="on" checked>Online <span id="fOn"></span></label><label><input type="checkbox" data-status="off">Offline, last 24 h <span id="fOff"></span></label></div>
+                <div class="fgroup" hidden><h4>Network</h4><div id="fNet"></div></div>
+                <div class="fgroup" hidden><h4>Access point</h4><div id="fAp"></div></div>
+                <div class="fgroup"><h4>Connection</h4><div id="fConn"></div></div>
+                <div class="fgroup"><h4>Device type</h4><div id="fType"></div></div>
+              </div>
+            </div>
+            <select class="field" id="cSort" aria-label="Sort devices"><option value="traffic">Sort: Most traffic</option><option value="name">Sort: Name A–Z</option><option value="seen">Sort: Last seen</option></select>
+            <button class="icbtn" id="cMore" data-menu="clientsmore" aria-label="Device list options" aria-haspopup="menu" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
           </div>
+          <div class="clist-hd" aria-hidden="true"><span>Device</span><span>Connection &amp; Signal</span><span class="r">Ping</span><span class="r">Live Speed</span><span class="r">Data Today</span><span></span></div>
           <ul class="clist" id="clist" role="listbox" aria-label="Devices"></ul>
           <div class="deviceempty" id="cEmpty" hidden></div>
         </div>
@@ -674,13 +725,15 @@ dialog::backdrop{background:var(--shade)}
 
       <!-- TOPOLOGY -->
       <section class="view" id="v-topo" aria-label="Topology">
-        <div class="vh"><h1>Topology</h1><span class="dim">Moving dots show live traffic</span>
+        <div class="lk-pghd"><div class="pgt"><h1>Topology</h1></div>
           <span class="leg"><span class="chipx"><i class="sw-d"></i>5 GHz</span><span class="chipx"><i class="sw-c"></i>2.4 GHz</span><span class="chipx" id="legW" hidden><i class="sw-w"></i>Wired</span><span class="chipx"><i class="sw-y"></i>Heavy</span></span></div>
-        <div class="card" id="topoBox"><svg class="topo" id="topo" role="group" aria-label="Network map"><g id="topoL"></g><g id="topoN"></g></svg></div>
+        <div class="card" id="topoBox"><svg class="topo" id="topo" role="group" aria-label="Network map"><g id="topoL"></g><g id="topoN"></g><g id="topoB"></g></svg></div>
       </section>
 
       <!-- RADIOS -->
-      <section class="view nv" id="v-radios" aria-label="Wi-Fi radios"><div class="col fw">
+      <section class="view nv" id="v-radios" aria-label="Wi-Fi">
+        <div class="lk-pghd"><div class="pgt"><h1>Wi-Fi</h1></div></div>
+        <div class="col fw">
         <div id="rBands"></div>
         <div class="card2 a-cov" id="rCov"></div>
         <div class="card2 a-aps" id="rAps" hidden></div>
@@ -689,28 +742,32 @@ dialog::backdrop{background:var(--shade)}
           <div class="th"><h2>Devices on Wi-Fi</h2><div class="chips" id="rChips" role="group" aria-label="Band"></div></div>
           <div class="dtab" id="rDevs"></div>
         </div>
-        <footer class="lkfoot" style="grid-column:1 / -1;padding-bottom:6px">Lookout Mxv</footer>
       </div></section>
 
       <!-- ACCESS POINTS (aps.js): the list, and each one's page -->
-      <section class="view nv" id="v-aps" aria-label="Access points"><div class="fw" id="apPage"></div></section>
+      <section class="view nv" id="v-aps" aria-label="Access Points">
+        <div class="lk-pghd"><div class="pgt"><h1>Access Points</h1></div></div>
+        <div class="fw" id="apPage"></div></section>
 
       <!-- VPN (vpn.js): the connections, their devices, and adding one -->
-      <section class="view nv" id="v-vpn" aria-label="VPN"><div class="fw" id="vpnPage"></div></section>
+      <section class="view nv" id="v-vpn" aria-label="Virtual Private Network">
+        <div class="lk-pghd"><div class="pgt"><h1>Virtual Private Network</h1></div></div>
+        <div class="fw" id="vpnPage"></div></section>
 
       <!-- FLOWS -->
-      <section class="view" id="v-flows" aria-label="Live connections">
-        <div class="vh"><h1>Live connections</h1><span class="dim">New internet connections, newest first</span></div>
+      <section class="view" id="v-flows" aria-label="Live Connections">
+        <div class="lk-pghd"><div class="pgt"><h1>Live Connections</h1></div></div>
         <div class="flowfilters" id="flowFilters" hidden>
           <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><input id="flowQ" type="search" placeholder="Search connections" aria-label="Search connections" autocomplete="off" spellcheck="false"></label>
           <select class="field" id="flowProto" aria-label="Protocol"><option value="">All protocols</option></select>
         </div>
-        <div class="card tblwrap" tabindex="0" role="region" aria-label="Connections table"><table class="log t-wide"><thead><tr><th>Time</th><th>Device</th><th>Destination</th><th>Protocol</th><th class="r">Port</th><th class="r" id="flowData">Data</th></tr></thead><tbody id="log"></tbody></table></div>
+        <div class="card tblwrap" tabindex="0" role="region" aria-label="Connections table"><div class="tblscroll"><table class="log t-wide"><thead><tr><th>Time</th><th>Device</th><th>Destination</th><th>Protocol</th><th class="r">Port</th><th class="r" id="flowData">Data</th></tr></thead><tbody id="log"></tbody></table></div></div>
       </section>
 
       <!-- LOGS -->
-      <section class="view nv" id="v-logs" aria-label="Logs"><div class="fw lg2" id="lg2" data-pane="day">
-        <h1 class="sr">Logs</h1>
+      <section class="view nv" id="v-logs" aria-label="Usage">
+        <div class="lk-pghd"><div class="pgt"><h1>Usage</h1></div></div>
+        <div class="fw lg2" id="lg2" data-pane="day">
         <div class="ptabs" role="tablist" aria-label="Logs">
           <button role="tab" data-pane="day" class="on" aria-selected="true">Daily usage</button>
           <button role="tab" data-pane="ev" aria-selected="false">Events<span id="tabN" style="display:contents"></span></button>
@@ -736,16 +793,18 @@ dialog::backdrop{background:var(--shade)}
           <div class="chips" id="eChips" role="group" aria-label="Show"></div>
           <div class="evl" id="eList" role="region" aria-label="Events, newest first" tabindex="0"></div>
         </div>
-        <footer class="lkfoot" style="grid-column:1 / -1;padding-bottom:6px">Lookout Mxv</footer>
       </div></section>
 
       <!-- SETTINGS -->
-      <section class="view nv" id="v-sync" aria-label="Cloud sync"><div class="col fw">
-        <div class="fbar"><button class="icbtn bk" data-go="settings" aria-label="Back to Settings" data-tip="Back to Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button><h1 class="ytl">Cloud sync</h1></div>
+      <section class="view nv" id="v-sync" aria-label="Cloud Sync">
+        <div class="lk-pghd"><div class="pgt"><h1>Cloud Sync</h1></div></div>
+        <div class="col fw">
+        <div class="fbar"><button class="icbtn bk" data-go="settings" aria-label="Back to Settings" data-tip="Back to Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button></div>
         <div id="syncBody" style="display:contents"></div>
       </div></section>
-      <section class="view nv" id="v-settings" aria-label="Settings"><div class="col fw">
-        <h1 class="sr">Settings</h1>
+      <section class="view nv" id="v-settings" aria-label="Settings">
+        <div class="lk-pghd"><div class="pgt"><h1>Settings</h1></div></div>
+        <div class="col fw">
         <nav class="sidx" id="sIdx" aria-label="Settings sections">
           <a href="#sRouter">Router</a><a href="#sUpd">Updates</a><a href="#sAd">Ad blocker</a><a href="#sBlk">Blocked devices</a><a href="#sRec">Recording</a><a href="#sRemoteC">Remote access</a><a href="#sAps">Access points</a><a href="#sPeers" hidden>Other lookouts</a><a href="#sSetup">Setup</a><a href="#sReset">Erase History &amp; Device Data</a><a href="#sBrowser">This browser</a>
         </nav>
@@ -840,7 +899,6 @@ dialog::backdrop{background:var(--shade)}
             </div>
           </div>
         </div>
-        <footer class="lkfoot">Lookout Mxv</footer>
       </div></section>
     </main>
   </div>
@@ -852,13 +910,12 @@ dialog::backdrop{background:var(--shade)}
 <div class="keybox" id="keybox" role="dialog" aria-modal="true" aria-labelledby="keyT" hidden>
   <form class="card pad keycard" id="keyform">
     <div class="logo big" role="img" aria-label="Lookout Mxv"><span class="l-nm">Lookout Mxv</span></div>
-    <h2 id="keyT">Enter access key</h2>
+    <h2 id="keyT" style="text-align:center">Enter access key</h2>
     <p class="kwho" id="keyWho" hidden></p>
     <p class="muted small">Run <code>lookout key</code> on the router to see it (or read the file <code>key</code> in Lookout Mxv's data folder). With LuCI, <b>Status → lookout</b> signs you in without the key. You only need it once per browser.</p>
     <input class="field" id="keyin" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-label="Access key" aria-describedby="keyerr" placeholder="Access key">
     <p class="red small" id="keyerr" role="alert"></p>
     <button class="btn pri" type="submit">Sign in</button>
-    <p class="dim small" style="text-align:center;margin-top:4px">Lookout Mxv</p>
   </form>
 </div>
 <dialog id="dlg" aria-labelledby="dlgT" aria-describedby="dlgB">
