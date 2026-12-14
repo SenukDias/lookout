@@ -14,6 +14,8 @@ Served by the router itself. No extra hardware, no cloud account, no telemetry.<
 
 **Lookout-Mxv** is a custom OpenWrt fork/overlay of [TheRohit/lookout](https://github.com/TheRohit/lookout) synced with upstream **`v1.0.5`**.
 
+- **Live Demo**: **[https://rvcool5.github.io/Lookout-Mxv/](https://rvcool5.github.io/Lookout-Mxv/)** (static browser preview with 30-day history, Insights, Live Activity, manual Home Country selector, and Erase Data)
+
 ### What's included in `v1.0.5-mxv` (`lookout-mxv_1.0.5-vr1_all.ipk`)
 
 - **Upstream `v1.0.5` universal backend support**: full `router/api.lua`, `router/lookoutd.lua`, and `router/lib/lookout/` universal router detection, switch port mapping (`switch.lua`), and probe updates.
@@ -47,7 +49,7 @@ logread -e lookout
 
 ![lookout dashboard](docs/screens/hero.png)
 
-<p align="center"><b><a href="https://try-lookout.rohitm.dev/">Try the live demo</a></b>: the real dashboard with made-up example data, nothing to install.</p>
+<p align="center"><b><a href="https://rvcool5.github.io/Lookout-Mxv/">Try the live Lookout-Mxv demo</a></b>: interactive static dashboard with mock 30-day data, nothing to install (upstream demo: <a href="https://try-lookout.rohitm.dev/">try-lookout.rohitm.dev</a>).</p>
 
 > **Supported and tested.** Fully supported and tested on **JioRouter AX6000 (JIDU6101)**,
 > **Airtel AOT5222ZY** (Airtel's vendor OpenWrt 22.03 build), and **OpenWrt 24.10 and 25.12**.
