@@ -145,15 +145,15 @@ function M.writef(p, d)
   if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
   account(p, #d); return true
 end
--- a file only its owner may read (keys, the setup code): created empty with umask 077 first, so
--- the content is never readable by others, not even briefly; then written and renamed in place
+-- Open exclusively with mode 0600 from the first byte, without a shell or a reopen.
 function M.writef_private(p, d)
   p = rd(p)
   if not own(p) then R.note("write-refused", p); return false end
   local t = p .. ".tmp"
-  os_execute("umask 077 && rm -f '" .. t:gsub("'", "'\\''") .. "' && : > '" .. t:gsub("'", "'\\''") .. "'")
-  local f = io_open(t, "w"); if not f then return false end
-  local wrote = f:write(d)
+  os.remove(t)
+  local f = nixio.open(t, nixio.open_flags("wronly", "creat", "excl"), "rw-------")
+  if not f then return false end
+  local wrote = f:write(d) == #d
   local closed = f:close()
   if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
   account(p, #d); return true

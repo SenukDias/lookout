@@ -129,7 +129,16 @@ local function yaml_path()
   return M.YAMLS[1]
 end
 local function work_dir() return sh("uci -q get adguardhome.config.work_dir"):match("^%s*(/%S+)") or M.WORK end
-local function configured_before() for _, y in ipairs(M.YAMLS) do if sys.exists(y) then return true end end; return false end
+-- A custom UCI path or an old password file does not grant us ownership.
+function M.existing_yaml()
+  local path = yaml_path()
+  if sys.exists(path) then return path end
+  for _, y in ipairs(M.YAMLS) do if sys.exists(y) then return y end end
+  -- Common manual installs outside the package manager.
+  for _, y in ipairs({ "/opt/AdGuardHome/AdGuardHome.yaml", "/etc/AdGuardHome.yaml" }) do
+    if sys.exists(y) then return y end
+  end
+end
 
 function M.disable_querylog_file(yaml)
   if type(yaml) ~= "string" then return nil end
@@ -160,6 +169,9 @@ function M.offer(cfg, o)
   -- an AdGuard Home that answers, or asks for a sign-in lookout does not have
   local st, why = A.status(cfg)
   if st or why == "auth" then return { ok = false, why = "running" } end
+  if sys.exists(passfile(cfg)) or require("lookout.adguard_connection").present(cfg) or pl:installed(M.PKG) then
+    return { ok = false, why = "configured" }
+  end
   local inst, secs = dnsmasq_secs()
   if #inst ~= 1 then return { ok = false, why = "dnsmasq_many" } end
   if (tonumber(secs[inst[1]].port or "53") or 53) ~= 53 then return { ok = false, why = "dns_port" } end
@@ -327,15 +339,11 @@ function M.install(ctx)
   if not off.ok then return nil, off.why end
   local pl = PL.open({ sys = sys, cfg = cfg })
   local pf = passfile(cfg)
-  -- an AdGuard Home configured before, not by lookout: its settings are somebody's, leave them
-  if configured_before() and not sys.readf(pf) then return nil, "configured" end
-  local st = { pf = pf, fresh_pkg = not pl:installed(M.PKG) }
-  if st.fresh_pkg then
-    local out = pl:install(M.PKG, { update = true, timeout = M.INSTALL_S }) or ""
-    if not pl:installed(M.PKG) then
-      local last = (out:match("([^\n]+)\n*$") or ""):sub(1, 160)
-      return nil, "install_failed", last
-    end
+  local st = { pf = pf, fresh_pkg = true }
+  local out = pl:install(M.PKG, { update = true, timeout = M.INSTALL_S }) or ""
+  if not pl:installed(M.PKG) then
+    local last = (out:match("([^\n]+)\n*$") or ""):sub(1, 160)
+    return nil, "install_failed", last
   end
   -- the package starts itself at install: not at boot until the switch is done
   svc("disable")

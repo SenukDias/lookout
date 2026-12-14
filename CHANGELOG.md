@@ -3,6 +3,10 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## Unreleased
+
+- Connect an existing ad blocker in Settings to check protection, filtering and list counts without changing DNS or reinstalling it.
+
 ## 1.0.5
 
 - **USB history free-space check** (#57): check storage space on the active history drive (`data_dir` / USB mount) instead of router flash, eliminating false "low space" warnings when history is stored on USB.

@@ -1,0 +1,90 @@
+local T = ...
+local sys = require "lookout.sys"
+local http = require "lookout.adguard_http"
+local ctx, status = {run="/tmp/test"}, "/control/status"
+
+T.test("adguard_http: strict origins and private IPv4 only", function()
+  assert(http.normalize("HTTP://localhost:03000/") == "http://127.0.0.1:3000")
+  assert(http.normalize("https://My-DNS.home:443/") == "https://my-dns.home")
+  for _, host in ipairs({"127.1.1.1", "10.0.1.2", "172.16.0.1", "172.31.255.255", "192.168.0.1"}) do
+    assert(http.normalize("https://" .. host))
+  end
+  for _, url in ipairs({"http://localhost", "http://10.1.2.3:80", "http://127.0.0.2:3000", "https://a:",
+      "https://a:0", "https://a:65536", "https://a//", "https://a/b", "https://u:p@a", "https://a?", "https://a#",
+      "https://a\n", "https://-a", "https://a..b", "https://a-", "https://a;id", "https://[::1]", "https://8.8.8.8",
+      "https://172.15.0.1", "https://172.32.0.1", "https://169.254.1.1", "https://127.1", "https://0x08080808",
+      "https://010.1.2.3", "https://10.1.2.256", "https://" .. string.rep("a",64)}) do
+    local value, err = http.normalize(url)
+    assert(not value and err == "adguard_invalid", url)
+  end
+end)
+
+local function stub(fields, test)
+  local old = {}
+  for k,v in pairs(fields) do old[k] = sys[k]; sys[k] = v end
+  local ok, err = pcall(test)
+  for k in pairs(fields) do sys[k] = old[k] end
+  assert(ok, err)
+end
+
+T.test("adguard_http: bounded loopback GET, paths, credentials and framing", function()
+  local link = {url="http://localhost:3000", user="", password=""}
+  local reply, sent, cap = 'HTTP/1.0 200 OK\r\n\r\n{"running":true}'
+  stub({ask=function(host, port, req, opts)
+    assert(host == "127.0.0.1" and port == 3000 and opts.wait <= 3)
+    sent, cap = req, opts.max
+    return reply
+  end}, function()
+    assert(http.get(ctx, link, status).running and not sent:find("Authorization"))
+    assert(cap <= 300000)
+    link.user, link.password = "u", "p"
+    assert(http.get(ctx, link, "/control/filtering/status").running)
+    assert(sent:find("GET /control/filtering/status HTTP/1.0",1,true) and sent:find("Authorization: Basic dTpw"))
+    reply = "HTTP/1.1 403 Forbidden\r\n\r\n"
+    assert(select(2,http.get(ctx,link,status)) == "adguard_auth")
+    for _, raw in ipairs({'HTTP/1.1 302 Found\r\n\r\n{}','HTTP/1.0 200 OK\r\nContent-Length: 9\r\n\r\n{}',
+        'BAD\r\n\r\nsecret','HTTP/1.0 200 OK\r\n\r\n{}' .. string.rep(' ',cap)}) do
+      reply = raw
+      assert(select(2,http.get(ctx,link,status)) == "adguard_unreachable")
+    end
+    sent = nil
+    assert(not http.get(ctx,link,"/control/querylog"))
+    for _, pair in ipairs({{"","p"},{"u",""},{"u:","p"},{"u","p\r"},{string.rep("u",129),"p"},{"u",string.rep("p",513)}}) do
+      link.user, link.password = unpack(pair)
+      assert(select(2,http.get(ctx,link,status)) == "adguard_invalid")
+    end
+    assert(not sent)
+  end)
+end)
+
+T.test("adguard_http: HTTPS pins every request, never passes auth in argv, cleans up on failure", function()
+  local link = {url="https://dns.lan:444", user="u", password="p"}
+  local addr, reply, curl = "192.168.1.2", '{}\n200:0\n', '/bin/curl'
+  local file, command, config
+  stub({sh=function() return curl end, getpid=function() return 123 end,
+    writef_private=function(f,data) file, config = f, data; return true end,
+    remove=function(f) assert(f == file); file = nil end,
+    run_for=function(cmd, seconds)
+      assert(seconds <= 5)
+      if cmd:find("getaddrinfo") then return addr .. "\n" end
+      command = cmd
+      if not reply then error("transport failure") end
+      return reply
+    end}, function()
+    assert(http.get(ctx,link,status))
+    assert(not file and config:find("Basic dTpw") and not command:find("dTpw"))
+    for _, s in ipairs({"curl -q", "--proxy ''", "--max-redirs 0", "--resolve 'dns.lan:444:192.168.1.2'", "head -c"}) do
+      assert(command:find(s,1,true),s)
+    end
+    command, addr = nil, "8.8.8.8"
+    assert(select(2,http.get(ctx,link,status)) == "adguard_invalid" and not command)
+    addr, reply = "10.1.2.3", "\n000:60\n"
+    assert(select(2,http.get(ctx,link,status)) == "adguard_tls" and not file)
+    reply = "{}\n401:0\n"
+    assert(select(2,http.get(ctx,link,status)) == "adguard_auth" and not file)
+    reply = nil
+    assert(select(2,http.get(ctx,link,status)) == "adguard_unreachable" and not file)
+    curl = ""
+    assert(select(2,http.get(ctx,link,status)) == "adguard_no_curl")
+  end)
+end)

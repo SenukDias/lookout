@@ -868,6 +868,7 @@ use. `POST op=login {"handoff":"<code>"}` signs in with it. While setup is unfin
 | `rename`, `block`, `unblock` | POST | `{ mac, ... }` → `{ ok }` |
 | `capture` | POST | `{ mac, ip? }` → `{ ok }`: with `ip`, on the network that holds it (the main LAN, or another one a router with stock firmware serves); without, by MAC, for a device seen over IPv6 only |
 | `adblock`, `adblock_update`, `adblock_allow` | POST | ad blocker switch, list update, allowlist |
+| `adguard_connection` | POST | Authenticated, queued. `{action:"status"\|"connect"\|"disconnect"}`; connect also needs `url`, `user` and `password`. Success: `{ok:true,state,url?,reason?,version?,protection?,filtering?,lists?,rules?}`. State: `absent`, `detected`, `connected`, `unavailable` (saved but not verified now), `managed` or `unsupported`. Only enabled blocklists count. No credentials in results. |
 | `adguard_install`, `adguard_remove` | POST | `{}`, queued, minutes: AdGuard Home from the firmware's package feed in place of the built-in list (dnsmasq to port 54, AdGuard on 53, lookout restarts), or back. Errors `adguard_<why>` (`install_failed`, `no_answer`, `configured`, `flash`, ...) |
 | `adguard_login` | POST | `{}` → `{ user, pass, link }`: the sign-in lookout made for AdGuard Home's page (only one lookout installed) |
 | `adguard_drop_list` | POST | `{}`: takes the list lookout added before 0.9.10 (StevenBlack Unified) off an AdGuard Home lookout installed (`adblock.extra_list`). Error `adguard_not_managed` |

@@ -941,6 +941,44 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   const pg = M.load({ schema: 2, ts: 1040, lookouts: [{ ...peer, name: "Tom & Jerry's AP" }] }).lookouts[0];
   check("kit: a lookout's name is escaped where the page prints it", page(["kit.js"]).LOOKOUT_KIT.esc(pg.name), "Tom &amp; Jerry&#39;s AP");
 }
+{ // Settings: exercise the independent connection without booting the rest of the dashboard.
+  const app = read('router/www/app.js'), calls = [], elements = {};
+  const $ = id => elements[id] ||= { hidden: true, value: '', querySelectorAll: () => [], reset() {}, setAttribute() {}, focus() {} };
+  let answer, confirm = false;
+  const ctx = { $, TextEncoder, S: { view: 'dash' }, D: { ap: false }, sessionExpired: false,
+    location: { protocol: 'http:' }, window: { addEventListener() {} }, ask: async () => confirm,
+    put: (id, html) => { $(id).html = html; }, esc: v => String(v).replaceAll('<', '&lt;'), plural: (n, w) => `${n} ${w}s`,
+    call: async (...args) => { calls.push(args); return answer(); }, drawAdSettings: () => ctx.drawAgLink(null) };
+  vm.runInNewContext(app.slice(app.indexOf('const AG = '), app.indexOf('const AG_WHY =')) + '\nthis.install = agCanInstall;', ctx);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  ctx.drawAdSettings(); ctx.S.view = 'settings'; ctx.D.ap = true; ctx.drawAdSettings(); ctx.D.ap = false;
+  ctx.drawAgLink({ managed: true, engine: 'adguard' });
+  check('connection: no request off Settings, on an AP or for a managed install', calls, []);
+  answer = () => { throw { code: 'adguard_busy', detail: 'secret' }; };
+  ctx.drawAdSettings(); ctx.drawAdSettings(); await tick(); ctx.drawAdSettings();
+  check('connection: failed status is not polled and blocks installation', [calls, ctx.install(), $('agError').textContent.includes('secret')],
+    [[['x', 'adguard_connection', { action: 'status' }]], false, false]);
+  for (const state of ['absent', 'detected', 'connected', 'unavailable']) {
+    answer = () => ({ ok: true, state, url: 'http://localhost:3000', version: '<unsafe>', protection: false, rules: 0 });
+    $('agRefresh').onclick(); check('connection: checking hides installation', ctx.install(), false); await tick();
+    check(`connection: ${state} with no blocker probe`, [$('agLink').hidden, ctx.install(), $('agForget').hidden], [false, state === 'absent', ['absent','detected'].includes(state)]);
+    if (state === 'connected') ok('connection: false and zero rendered, escaped version, redacted address', /sen.*&lt;unsafe>.*Protection off.*0 rules/.test($('agSummary').html));
+  }
+  check('connection: byte limits, colon, control and paired credentials', [['',''], ['a',''], ['a:b','c'], ['a','b\t'], ['é'.repeat(65),'x'], ['a','é'.repeat(257)]].map(a => !!ctx.agCredentials(...a)), [false,true,true,true,true,true]);
+  ok('connection: HTTPS requires credentials', !!ctx.agCredentials('', '', 'https://dns.lan'));
+  $('agEdit').onclick(); $('agUser').value = 'user'; $('agPassword').value = 'secret';
+  answer = () => { throw { code: 'adguard_auth', detail: 'secret' }; };
+  $('agForm').onsubmit({ preventDefault() {} }); await tick();
+  check('connection: failed reconnect clears password, retains saved link and warns on HTTP',
+    [calls.at(-1)[2].action, $('agPassword').value, $('agForget').hidden, $('agHttp').hidden, $('agError').textContent.includes('secret')], ['connect','',false,false,false]);
+  $('agCancel').onclick(); await $('agForget').onclick();
+  check('connection: cancelled disconnect does not send', calls.at(-1)[2].action, 'connect');
+  confirm = true; answer = () => ({ ok: true, state: 'absent' }); await $('agForget').onclick(); await tick();
+  check('connection: confirmed disconnect sends no credentials', calls.at(-1)[2], { action: 'disconnect' });
+  $('agRefresh').onclick(); ctx.resetAgLink(); await tick();
+  check('connection: stale reply cannot restore state after sign-out', [ctx.install(), $('agLink').hidden], [false,true]);
+}
+
 { // the one insights loader: one cache for Insights and the map
   const ins = json("tests/golden/airtel/loop/run/ins.json"), log = [];
   const P = page(["call.js", "model.js"], { fetch: async url => { log.push(url); return url.includes("op=ins") ? { status: 200, ok: true, json: async () => ins } : { status: 404, ok: false, json: async () => ({ error: "not found" }) }; } });

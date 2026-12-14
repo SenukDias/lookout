@@ -239,6 +239,7 @@ dlg.addEventListener('mousedown', e => { if (e.target === dlg) fin(null); });
 // POST op=login sets an HttpOnly cookie, so page scripts never hold the key. Any request answered
 // 401 brings this box up (call.js onAuth); requests and their failures are call.js's.
 function showKey(err) {
+  resetAgLink();
   fin(null);
   const was = $('keybox').hidden; $('keybox').hidden = false; $('app').inert = true; $('keyerr').textContent = err || '';
   if (was || err) setTimeout(() => { $('keyin').focus(); $('keyin').select(); }, 50);
@@ -258,7 +259,7 @@ function keyWho() {
 window.LOOKOUT_CALL.onAuth(() => { lastStateRev = null; lastEvRev = null; lastRawEvents = null; clearTimeout(pollTimer); showKey(''); });
 let sessionExpired = false, feederStopped = false;
 window.LOOKOUT_CALL.onSession(() => {
-  sessionExpired = true; clearTimeout(pollTimer);
+  sessionExpired = true; resetAgLink(); clearTimeout(pollTimer);
   const l = $('live');
   l.dataset.s = 'session'; l.className = 'pill bad'; l.style.cursor = 'pointer';
   l.innerHTML = '<span class="d"></span>Session expired · Reload';
@@ -408,6 +409,122 @@ const AD_RO = 'Managed by AdGuard Home. Change it there; lookout only shows it.'
 /* AdGuard Home in place of the built-in list: installed from the firmware's package feed by the router
    (adguard_install), taken back out (adguard_remove). AG.busy: which of the two is running */
 const AG = { busy: null, until: null };
+/* Read-only link, independent of the block list and DNS source. Only check on entry
+   to Settings (including after a failed check), never on the dashboard refresh tick. */
+const linkAG = { data: null, busy: '', error: '', visited: false, at: 0, epoch: 0 };
+function agReason(code) {
+  return ({
+    adguard_auth: 'Check the AdGuard Home username and password.',
+    adguard_unreachable: 'The router cannot reach AdGuard Home. Check the address and port.',
+    adguard_invalid: 'Check the server address and make sure it serves the AdGuard Home API.',
+    adguard_tls: 'Check that the certificate matches the address and the router trusts it.',
+    adguard_no_curl: 'The router needs curl to connect over HTTPS.',
+    adguard_storage: 'The router could not access the saved connection. Check its storage.',
+    adguard_unsupported: 'Connections are not available on access points.',
+    adguard_busy: 'Another change is in progress. Try again shortly.'
+  })[code] || 'Could not check the connection. Try again.';
+}
+function agCredentials(user, password, url = '') {
+  if (/^https:/i.test(url) && (!user || !password)) return 'Enter both a username and a password for HTTPS.';
+  const bytes = s => new TextEncoder().encode(s).length;
+  if (!!user !== !!password) return 'Enter both a username and a password, or leave both blank.';
+  if (user.includes(':') || /[\x00-\x1f\x7f]/.test(user + password)) return 'Remove control characters and any colon in the username.';
+  if (bytes(user) > 128 || bytes(password) > 512) return 'Use up to 128 bytes for the username and 512 for the password.';
+  return '';
+}
+function agSummary(r) {
+  if (r.state === 'absent') return 'Connect to view status only. DNS and blocking settings stay the same.';
+  const address = r.url ? ' · <span class="sen">' + esc(r.url) + '</span>' : '';
+  if (r.state === 'detected') return 'Detected' + address + '<br>Connect to check protection and blocklists without changing DNS.';
+  if (r.state === 'unavailable') return 'Unavailable' + address + '<br>' + esc(agReason(r.reason));
+  const details = [];
+  if (typeof r.protection === 'boolean') details.push('Protection ' + (r.protection ? 'on' : 'off'));
+  if (typeof r.filtering === 'boolean') details.push('Filtering ' + (r.filtering ? 'on' : 'off'));
+  for (const [k, label] of [['rules', 'rule'], ['lists', 'list']]) if (Number.isSafeInteger(r[k])) details.push(r[k].toLocaleString() + ' ' + label + (r[k] === 1 ? '' : 's'));
+  return 'Connected (read-only)' + address + (r.version ? ' · ' + esc(r.version) : '') + (details.length ? '<br>' + details.join(' · ') : '');
+}
+function closeAgForm() {
+  $('agPassword').value = ''; $('agForm').reset(); $('agForm').hidden = true; $('agEdit').setAttribute('aria-expanded', 'false');
+  $('agActions').hidden = false;
+  if (linkAG.data) linkAG.error = '';
+  $('agError').textContent = '';
+}
+function resetAgLink() {
+  linkAG.epoch++; linkAG.data = null; linkAG.busy = ''; linkAG.error = ''; linkAG.visited = false; linkAG.at = 0;
+  closeAgForm(); $('agLink').hidden = true; put('agSummary', '');
+}
+const agActive = () => S.view === 'settings' && !D.ap && !sessionExpired && $('keybox').hidden;
+const agCanInstall = () => agActive() && !linkAG.busy && !linkAG.error && linkAG.data?.state === 'absent' && $('agForm').hidden;
+function drawAgLink(a) {
+  if (!agActive() || (a?.managed && a.engine === 'adguard') || AG.busy) {
+    if (!$('agLink').hidden || linkAG.data || linkAG.busy) resetAgLink();
+    return;
+  }
+  if (!linkAG.visited) {
+    linkAG.visited = true;
+    if (!linkAG.at || Date.now() - linkAG.at > 60000) requestAgLink('status');
+  }
+  const { data, busy, error } = linkAG, state = data?.state;
+  $('agLink').hidden = state === 'managed' || state === 'unsupported';
+  $('agTitle').textContent = state === 'connected' || state === 'unavailable' ? 'AdGuard Home connection' : 'Existing AdGuard Home';
+  if ($('agLink').hidden) return;
+  const saved = state === 'connected' || state === 'unavailable';
+  put('agSummary', busy === 'status' ? 'Checking connection…' : data ? agSummary(data) : '');
+  $('agError').textContent = error;
+  $('agEdit').hidden = !data; $('agEdit').textContent = saved ? 'Reconnect' : 'Connect';
+  $('agForget').hidden = !saved;
+  $('agForget').textContent = busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect';
+  $('agSave').textContent = busy === 'connect' ? 'Verifying…' : 'Verify and connect';
+  for (const el of $('agLink').querySelectorAll('button,input')) el.disabled = !!busy;
+}
+async function requestAgLink(action, fields = {}) {
+  if (!agActive() || linkAG.busy) return;
+  const epoch = linkAG.epoch;
+  linkAG.busy = action; linkAG.error = '';
+  if (action !== 'status') drawAdSettings();
+  try {
+    const r = await call('x', 'adguard_connection', { action, ...fields });
+    if (epoch !== linkAG.epoch) return;
+    if (!r?.ok || !['absent','detected','connected','unavailable','managed','unsupported'].includes(r.state)) throw new Error();
+    linkAG.data = r; closeAgForm();
+  } catch (f) {
+    if (epoch !== linkAG.epoch) return;
+    if (action === 'status' || f.kind === 'network' || f.kind === 'timeout') {
+      closeAgForm(); linkAG.data = null;
+    }
+    linkAG.error = agReason(f.code);
+  }
+  if (epoch !== linkAG.epoch) return;
+  linkAG.at = linkAG.error || linkAG.data?.state === 'unavailable' ? 0 : Date.now(); linkAG.busy = '';
+  if (agActive()) {
+    drawAdSettings();
+    if (action === 'connect' && linkAG.error) $(linkAG.error === agReason('adguard_auth') ? 'agPassword' : 'agUrl').focus();
+    else if (action !== 'status') $('agEdit').focus({ preventScroll: true });
+  }
+}
+$('agRefresh').onclick = () => { requestAgLink('status'); drawAdSettings(); };
+$('agEdit').onclick = () => {
+  $('agUrl').value = linkAG.data.url || ''; $('agHttp').hidden = location.protocol !== 'http:';
+  $('agForm').hidden = false; $('agActions').hidden = true; $('agEdit').setAttribute('aria-expanded', 'true');
+  linkAG.error = ''; drawAdSettings(); $('agUrl').focus();
+};
+$('agCancel').onclick = () => { closeAgForm(); drawAdSettings(); $('agEdit').focus(); };
+$('agForm').onsubmit = e => {
+  e.preventDefault();
+  const url = $('agUrl').value.trim(), user = $('agUser').value, password = $('agPassword').value;
+  const error = agCredentials(user, password, url) || (!/^(?:http:\/\/(?:127\.0\.0\.1|localhost):\d+|https:\/\/[a-z0-9.-]+(?::\d+)?)\/?$/i.test(url) && agReason('adguard_invalid'));
+  if (error) { linkAG.error = error; $('agError').textContent = error; return; }
+  $('agPassword').value = '';
+  requestAgLink('connect', { url, user, password });
+};
+$('agForget').onclick = async () => {
+  const epoch = linkAG.epoch;
+  const yes = await ask({ title: 'Disconnect AdGuard Home?', ok: 'Disconnect',
+    body: 'The router forgets the saved address and sign-in details. DNS and blocking settings stay the same.' });
+  if (yes && epoch === linkAG.epoch) requestAgLink('disconnect');
+};
+window.addEventListener('pagehide', resetAgLink);
+
 const MBs = b => `${Math.max(1, Math.round((b || 0) / 1048576))} MB`;
 const AG_WHY = {
   flash: g => `Needs about ${MBs((g.installed || 0) + 8388608)} of free storage; this router has ${MBs(g.free)}.`,
@@ -429,13 +546,13 @@ function agRows(a) {   // the Settings rows about AdGuard Home ('' when there is
       + sRow('AdGuard Home', `<a href="${esc(a.link || '#')}" target="_blank" rel="noopener">Open ↗</a><button class="btn2 ghost" id="agPass">Copy password</button>`, 'Sign in to its page as lookout. Rules per device, its query log and more lists are set there.', 'agui')
       + `<div tabindex="0" data-k="agback" data-tip="Removes AdGuard Home and frees its storage. The built-in list and your allowed domains come back."><span class="k">Built-in list instead</span><span class="v"><button class="btn2 ghost" id="agRemove"${busy ? ' disabled' : ''}>${busy ? 'Switching back' : 'Switch back'}</button></span></div>`;
   }
-  if (a.engine === 'adguard' || !g) return '';
-  if (!g.can) return sRow('AdGuard Home', '<span class="dimv">Not available</span>', esc((AG_WHY[g.why] || (() => "This router can't run it."))(g)), 'agno');
+  if (a.engine === 'adguard' || !g || (!agCanInstall() && AG.busy !== 'install')) return '';
+  if (!g.can) return sRow('Install AdGuard Home', '<span class="dimv">Not available</span>', esc((AG_WHY[g.why] || (() => "This router can't run it."))(g)), 'agno');
   const busy = AG.busy === 'install';
   return `<div tabindex="0" data-k="agoffer" data-tip="Blocks about 200,000 domains with its own list, and adds rules per device and its own query log. Uses about ${MBs(g.mem)} of memory and ${MBs(g.installed)} of storage."><span class="k">AdGuard Home</span><span class="v"><button class="btn2 ghost" id="agInstall"${busy || AG.busy ? ' disabled' : ''}>${busy ? 'Installing' : 'Switch to AdGuard Home'}</button></span></div>`;
 }
 async function agInstall() {
-  const g = (D.adblock || {}).adguard; if (!g || !g.can || AG.busy) return;
+  const g = (D.adblock || {}).adguard; if (!g || !g.can || AG.busy || !agCanInstall()) return;
   const free = (b, what) => b ? `${MBs(what)}; ${MBs(b)} is free now.` : `${MBs(what)}.`;
   const yes = await ask({ title: 'Switch to AdGuard Home?', ok: 'Install AdGuard Home',
     body: 'It takes over from the built-in list: about 200,000 domains blocked with its own list, rules per device and its own query log. The built-in list turns off.',
@@ -443,7 +560,7 @@ async function agInstall() {
       ['Downloads', `${MBs(g.download)} now from the OpenWrt package feed, then its list (about 5 MB) every day.`],
       ['Name lookups', "Every device's lookups go through it. They pause for a few seconds while it starts."],
       ['Switching back', 'Here, at any time. It removes AdGuard Home and frees its memory and storage; the built-in list and your allowed domains come back.']] });
-  if (!yes) return;
+  if (!yes || !agCanInstall()) return;
   AG.busy = 'install'; drawAdSettings(); toast('Installing AdGuard Home. This can take a minute or two.');
   try { await call('x', 'adguard_install', {}, undefined, { long: true }); toast('AdGuard Home is on. Copy password signs you in to its page.'); AG.until = Date.now() + 60000; }
   catch (f) { failed(f, "Couldn't switch to AdGuard Home."); AG.busy = null; }
@@ -489,6 +606,8 @@ const sSt = (k, t) => `${SI(k)}<span>${t}</span>`;
 const adUpd = { at: 0, focus: false };   // Update now: show it as running for a few seconds even if the router finishes between two refreshes
 function drawAdSettings() {
   const a = adState(), q = D.dns.today;
+  drawAgLink(a);
+  put('adH2', a?.managed && a.engine !== 'adguard' && !$('agLink').hidden ? 'Ad blocker · Built-in list' : 'Ad blocker');
   offCard($('adOn2').closest('.card2'), 'Ad blocker', a ? '' : D.why('adblock'), apOff('adblock')); offCard($('allowForm').closest('.card2'), 'Allowed domains', a ? '' : D.why('adblock'), apOff('adblock'));
   if (!a) return;
   const loading = a.on && a.busy && !a.count, busy = a.busy || Date.now() - adUpd.at < 4000, ro = !a.managed; $('adOn2').checked = a.on; $('adOn2').disabled = ro;
@@ -1969,7 +2088,11 @@ function render() {
   document.querySelectorAll('.rail button[data-view]').forEach(b => { const f = NEED[b.dataset.view], off = !!f && !can(f); b.classList.toggle('off', off); b.hidden = (!!f && apOff(f)) || (['aps', 'vpn'].includes(b.dataset.view) && D.ap);
     b.dataset.tip = b.getAttribute('aria-label') + (off ? ' (not available here)' : ''); });
   drawBanner();
-  if (S.view !== 'settings') peerReset();   // Settings left: Other lookouts takes its order again
+  if (S.view !== 'settings') {
+    peerReset();   // Other lookouts takes its order again
+    if (linkAG.busy) resetAgLink();
+    else if (linkAG.visited) { closeAgForm(); linkAG.visited = false; }
+  }
   const viewAt = S.view, wait = needScripts(viewAt);
   if (wait) wait.then(() => { lazyErr.delete(viewAt); if (D) render(); }).catch(() => {
     if (!lazyErr.has(viewAt)) { lazyErr.add(viewAt); toast('Could not load this page. Trying again.', 'bad'); }

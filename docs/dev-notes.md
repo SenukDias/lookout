@@ -2007,6 +2007,19 @@ parses `cmd/df_-k_<path>`. `M.own` now defaults to `{}`, so `sys` works before `
 | `sync/libsql.lua` | Hrana over HTTP (`POST /v2/pipeline`): `https://` through `openssl s_client` like `turso-send.sh` (request in a mode-600 file, never the token on a command line; `-verify_hostname` so the certificate must name the host; the URL's port goes to `-connect` and `Host:`; `sys.run_for` kills it after `TIMEOUT_S`, 30 s, without a `timeout` binary), `http://` through `sys.http`. Layout inspection, the upgrade plan, the transactional batch, queue conversion. |
 | `ident.lua` | `router_id`: config, else `/etc/lookout/router-id` (package) or `<data>/router-id`, else 8 random hex digits written there. The Airtel profile pins `airtel`. `node_id(cfg)`: 16 random hex digits in `node-id` next to it, made once; what a node calls itself toward other lookouts (see "Other lookouts"). |
 
+Settings' **existing installation** connection is separate from probe selection.
+`adguard_connection.lua` handles status/connect/disconnect in a background job under
+the installer’s `adguard` lock. Never set `adguard_managed`, share this password with
+the DNS probes or use the managed login action for it. Only a validated pair of
+GETs to `/control/status` and `/control/filtering/status` may replace
+`/etc/lookout/adguard-connection.json` (root, 0600; retained across upgrades).
+Only a summary goes to the web process, not the raw responses or rules. The
+connection does not import query logs. Discovery reads local configuration and
+service evidence, not LAN scans. A bare auth challenge is not proof of identity.
+`adguard_http.lua` uses bounded loopback HTTP or certificate-verified HTTPS via
+curl with a private IPv4 address pinned for each request. No redirects or proxies.
+This is deliberately separate from the original plain HTTP probe transport above.
+
 Config (`config.lua`, UCI section in brackets): `[dns] source` (`dnsmasq`/`adguard`/`none`),
 `adguard_url`, `adguard_user`, `adguard_pass_file`; `[adblock] engine` (`hosts`/`adguard`);
 `[flows] source` (`procfs`/`nlbwmon`); `[storage] mode`, `write_budget_mb` (25),

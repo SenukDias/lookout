@@ -92,6 +92,19 @@ Configure router details, upstream DNS provider (Google, Cloudflare, or your ISP
 
 ![Settings page](/screens/settings.png)
 
+#### Connect an existing AdGuard Home
+
+Open **Settings → Ad blocker → Existing AdGuard Home** and choose **Connect**. Lookout checks the router for an existing installation, including its configured web port. It doesn't scan other devices. You can also enter the address yourself.
+
+- **On the router:** Use the local web address, such as `http://127.0.0.1:3000`. Only leave both sign-in fields blank if that local service requires no sign-in.
+- **On another device:** Use an HTTPS address such as `https://dns.home.arpa:8443`. The name must resolve to a private IPv4 address. The router needs `curl` and must trust the server certificate. Enter both the username and password. Don't include a path or sign-in details in the address.
+
+Choose **Verify and connect** to see the version, protection and filtering status, enabled lists and rule count. **Refresh** checks again. **Reconnect** replaces the saved connection only after verification. **Disconnect** forgets it without stopping or uninstalling the server.
+
+[Connection form on a phone](/screens/adguard-connect.png) · [Connected status](/screens/adguard-status.png)
+
+This connection is read-only. It doesn't change which DNS server devices use, enable query logging or replace the built-in blocker. If Lookout installed AdGuard Home for you, use the existing controls instead. See [how the sign-in is stored](/docs/privacy-and-security#security-model).
+
 ## What depends on your router
 
 Run `lookout doctor` over SSH to check which capabilities your router supports and see the command to fix missing items.
