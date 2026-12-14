@@ -1395,7 +1395,7 @@ class H(SimpleHTTPRequestHandler):
                 H = LT.get('h') or LT.setdefault('h', ins(200, 30)); time.sleep(.4)
                 answer = (200, {'days': {k: v for k, v in H['days'].items() if k >= f}, 'out': []})
             return self.j(202, {'queued': mock_spool.submit(answer)}) if OPT.get('queue') else self.j(*answer)
-        if op in ('sync', 'history_hello'): return self.j(*mock_sync.route(op, {}, FEATURES, len(FX['devices'])))
+        if op in ('sync', 'history_hello'): return self.j(*mock_sync.route(op, {'known_client': q.get('known_client', [''])[0]}, FEATURES, len(FX['devices'])))
         if op == 'remote':   # lib/lookout/remote_status.lua: read only
             if not OPT.get('remote'): return self.j(200, {'managed': False, 'tailscale': {'installed': False, 'running': False}, 'cloudflare': {'installed': False, 'running': False}})
             return self.j(200, {'managed': False,

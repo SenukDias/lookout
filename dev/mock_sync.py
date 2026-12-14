@@ -140,7 +140,8 @@ def route(op, body, features, ndev):
         S['clients'].update(mode=mode, active='curl' if mode == 'auto' else mode)
         return 200, {'ok': True, 'clients': S['clients']}
     if op == 'sync':
-        return 200, {'can_install': S['can_install'], 'clients': S['clients'], 'sinks': S['sinks'], 'where': 'file', 'per_device_domains': bool(features.get('per_device_domains')) or any(s['level'] == 'full' for s in S['sinks']),
+        capabilities = {} if body.get('known_client') == S['clients']['mode'] else {'can_install': S['can_install'], 'clients': S['clients']}
+        return 200, {**capabilities, 'sinks': S['sinks'], 'where': 'file', 'per_device_domains': bool(features.get('per_device_domains')) or any(s['level'] == 'full' for s in S['sinks']),
                      'history_source': 'auto', 'queue_mb': 4, 'router_id': 'home', 'collector': True, 'levels': LABEL}
     if op == 'history_hello':
         return (200, {'n': 210, 'first': '2026-05-11', 'last': time.strftime('%Y-%m-%d', time.localtime(time.time() - 86400))}) if any(s['type'] == 'libsql' and s['enabled'] for s in S['sinks']) else (404, {'error': 'no libSQL destination'})
@@ -150,7 +151,6 @@ def route(op, body, features, ndev):
     sink = dict(cur); sink.update({k: v for k, v in d.items() if v is not None})
     if op == 'sync_preview': return 200, preview(sink)
     if op == 'sync_estimate': return 200, estimate(sink, ndev, features.get('per_device_domains'))
-    if op in ('sync_test', 'sync_apply') and again(cur, sink, (body or {}).get('token')): return again(cur, sink, body.get('token'))
     if op == 'sync_test':
         time.sleep(.5)
         if sink.get('type') == 'metrics':
@@ -160,9 +160,13 @@ def route(op, body, features, ndev):
         if not re.match(r'^https://[\w.-]+', u, re.I):
             if sink.get('type') != 'libsql': return 200, {'ok': False, 'detail': 'Start the webhook URL with https://.'}
             if not re.match(r'^(libsql|turso)://[\w.-]+', u, re.I): return 200, {'ok': False, 'detail': 'Start the database URL with turso://, libsql:// or https://.'}
+        retry = again(cur, sink, body.get('token'))
+        if retry: return retry
         if 'fail' in u: return 200, {'ok': False, 'detail': 'The receiver answered HTTP 401. Check that it uses the same shared secret.'}
         return 200, ({'ok': True, 'detail': 'Connected. The tables are up to date.', 'layout': 'current'} if sink.get('type') == 'libsql' else {'ok': True, 'detail': 'The receiver accepted a signed test batch (HTTP 200).'})
     if op == 'sync_apply':
+        retry = again(cur, sink, body.get('token'))
+        if retry: return retry
         if not re.fullmatch(r'[A-Za-z0-9_]{1,24}', sink.get('id') or ''): return 400, {'ok': False, 'detail': 'Use only letters, digits and _ in the id, 24 at most.'}
         if sink.get('type') != 'metrics' and not body.get('token') and not cur.get('has_token'):
             return 400, {'ok': False, 'detail': 'Enter the shared secret. The receiver uses it to check each batch.' if sink.get('type') == 'webhook' else 'Enter the database token.'}

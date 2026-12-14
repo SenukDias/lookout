@@ -59,14 +59,26 @@ function why(s) {
 const retry = st => st.next_retry ? `Retrying in ${mins(st.next_retry - Date.now() / 1000)}.` : 'Retrying soon.';
 
 /* ---------- data ---------- */
-async function load() {
-  if (Y.busy) return; Y.busy = 'load';
-  try { Y.v = await call('x', 'sync'); Y.err = ''; }
-  catch (f) { if (f.kind !== 'auth') Y.err = errTxt(f); }
-  Y.busy = ''; Y.at = Date.now();
-  if (cur() && Y.d) Y.d.enabled = cur().enabled;
-  if (Y.v && (Y.sel == null || (Y.sel !== '' && !cur()))) pick(sinks().length ? sinks()[0].id : '');
-  paint(false);
+// Status reads can overlap a write. Only the newest read may update the page.
+let loading, clientsAt = 0;
+async function load(afterWrite = false) {
+  if (loading && !afterWrite) return;
+  const mode = Date.now() - clientsAt < 300000 ? Y.v?.clients?.mode : undefined;
+  const request = loading = call('x', 'sync', undefined, { known_client: mode });
+  try {
+    const view = await request;
+    if (loading !== request) return;
+    // A removal in another tab must not redirect an in-flight edit to a different destination.
+    if (Y.busy && !afterWrite && cur() && !arr(view.sinks).some(s => s.id === Y.sel)) return;
+    if (view.clients) clientsAt = Date.now();
+    Y.v = { ...Y.v, ...view }; Y.err = '';
+    if (cur() && Y.d) Y.d.enabled = cur().enabled;
+    if (Y.sel == null || (Y.sel !== '' && !cur())) pick(sinks().length ? sinks()[0].id : '');
+  } catch (f) {
+    if (loading === request && f.kind !== 'auth') Y.err = errTxt(f);
+  } finally {
+    if (loading === request) { loading = null; Y.at = Date.now(); paint(false); }
+  }
 }
 function pick(id) {
   Y.sel = id; Y.tok = ''; Y.test = null; Y.msg = null; Y.made = null; Y.rm = false; Y.consent = false; Y.enableConsent = false;
@@ -116,7 +128,7 @@ async function save(enabled) {
       Y.consent = false; Y.enableConsent = false;
       if (!switching || r.token) Y.msg = ['ok', r.token ? 'Saved. Copy the token below now. It is shown only once.' : d.enabled ? 'Saved. Sending starts within a minute.' : 'Saved. It is off, so nothing is sent.'];
       toast(switching ? `${off ? 'Disabled' : 'Enabled'} ${name(cur())}` : `Saved ${d.label}`);
-      Y.sel = d.id; Y.busy = ''; await load();
+      Y.sel = d.id; await load(true);
     }
   } catch (f) {
     if (f.kind !== 'auth') { Y.msg = ['bad', errTxt(f)]; askTok(f); }
@@ -126,8 +138,8 @@ async function save(enabled) {
 }
 async function remove() {
   if (!Y.rm) { Y.rm = true; return paint(true); }
-  const n = name(cur()); Y.busy = 'rm';
-  try { await call('x', 'sync_remove', { id: Y.sel, forget_queue: true }); toast(`Removed ${n}`); Y.sel = null; Y.v = null; Y.busy = ''; await load(); }
+  const n = name(cur()); Y.busy = 'rm'; paint(true);
+  try { await call('x', 'sync_remove', { id: Y.sel, forget_queue: true }); toast(`Removed ${n}`); Y.sel = null; Y.v = null; await load(true); }
   catch (f) { if (f.kind !== 'auth') toast(`Couldn't remove ${n}. ${errTxt(f)}`, 'bad'); }
   Y.busy = ''; paint(true);
 }
@@ -155,7 +167,8 @@ async function setClient(client, install = false) {
   Y.busy = install ? 'install' : 'client'; Y.test = null; paint(true);
   try {
     const r = await call('x', 'sync_client', { client, install: install || undefined }, undefined, { long: install });
-    Y.v.clients = r.clients; Y.install = '';
+    loading = null; // Ignore any status reply that predates this change.
+    clientsAt = Date.now(); Y.v.clients = r.clients; Y.install = '';
     toast(install ? `Installed and switched to ${CLIENTS[client]}` : 'HTTPS client saved');
   } catch (f) { if (f.kind !== 'auth') Y.clientError = errTxt(f); }
   Y.busy = ''; paint(true);
@@ -232,7 +245,7 @@ function editCard() {
   const checked = Y.busy === 'enable' || (Y.busy !== 'disable' && d.enabled);
   const state = Y.busy === 'enable' ? 'Enabling…' : Y.busy === 'disable' ? 'Disabling…' : d.enabled ? 'Enabled' : 'Disabled';
   return `<div class="card2 a-edit">
-    <div class="th"><h2>${isNew ? 'New destination' : esc(name(s))}</h2>${!isNew ? `<div class="r"><label for="yOn" id="yState" role="status">${state}</label><label class="sw"><input type="checkbox" id="yOn" role="switch"${Y.busy ? ' disabled' : ''} aria-label="Send to ${esc(name(s))}"${checked ? ' checked' : ''}><i aria-hidden="true"></i></label></div>` : ''}</div>
+    <div class="th"><h2>${isNew ? 'New destination' : esc(name(s))}</h2>${!isNew ? `<div class="r"><span id="yState" role="status">${state}</span><label class="sw"><input type="checkbox" id="yOn" role="switch"${Y.busy ? ' disabled' : ''} aria-label="Send to ${esc(name(s))}"${checked ? ' checked' : ''}><i aria-hidden="true"></i></label></div>` : ''}</div>
     ${M && M[0] === 'bad' ? `<p class="red2" role="alert">${esc(M[1])}</p>` : ''}
     ${isNew ? `<div class="seg2 ytype" role="group" aria-label="Kind of destination">${TYPES.map(([k, t]) => `<button data-ty="${k}" aria-pressed="${d.type === k}">${t}</button>`).join('')}</div>` : ''}
     <p class="sub">${esc(L.boxed(TY(d.type)[3]))}</p>

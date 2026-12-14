@@ -573,6 +573,12 @@ T.test("Turso dashboard URLs work for testing, saving and reusing a token at the
   T.eq(SK.get(cfg, "turso").url, url)
   T.eq(ADM.origin(url), ADM.origin("libsql://example-org.aws-ap-south-1.turso.io:8443"))
   T.eq(ADM.origin("turso://db.turso.io"), ADM.origin("https://db.turso.io:443/"))
+  for _, invalid in ipairs({ "ftp://db.turso.io", "not a URL", "" }) do
+    local test = ADM.test(cfg, { id = "turso", url = invalid })
+    T.eq(test.ok, false)
+    T.eq(test.error, nil, "invalid URLs should not prompt for a token")
+    T.eq(test.detail, select(2, SK.check_url(invalid, "libsql")))
+  end
   T.eq(ADM.test(cfg, { id = "turso", url = "turso://other.turso.io" }).error, "secret_again")
   T.eq(ADM.test(cfg, { id = "turso", url = "turso://example-org.aws-ap-south-1.turso.io" }).error, "secret_again")
   with_stub("ok", function(dir)
@@ -596,6 +602,8 @@ T.test("cloud HTTPS choice persists independently, with working curl preferred a
     local _, cfg = base("config sync 'sync'\n option queue_mb '8'\nconfig sink 'db'\n option type 'libsql'\n option url 'libsql://db.example.test'\n")
     local save = ADM.handlers({ cfg = cfg }).sync_client
     T.eq(ADM.view(cfg).clients.active, "openssl", "broken vendor curl")
+    local poll = ADM.view(cfg, "auto")
+    T.eq(poll.clients, nil); T.eq(poll.can_install, nil); T.eq(poll.sinks[1].id, "db")
     T.eq(save({ client = "curl" }).ok, false)
     T.eq(save({ client = "invalid" }).ok, false)
     T.writef(d .. "/curl", "#!/bin/sh\necho 'curl stub'\necho 'Protocols: http'\n")
@@ -604,7 +612,7 @@ T.test("cloud HTTPS choice persists independently, with working curl preferred a
     T.eq(ADM.view(cfg).clients.active, "curl")
     T.eq(save({ client = "openssl" }).ok, true)
     T.eq(SK.settings(cfg).queue_mb, 8)
-    T.eq(ADM.view(cfg).clients.active, "openssl")
+    T.eq(ADM.view(cfg, "auto").clients.active, "openssl", "mode change refreshes capability data")
     T.eq(SK.get(cfg, "db").https_client, "openssl")
     T.ok(T.readf(cfg.run_dir .. "/sync.reload"))
     T.eq(save({ client = "auto" }).clients.active, "curl")
@@ -767,7 +775,10 @@ T.test("admin: a saved secret, token or extra header is used only at the address
     T.eq(ADM.test(cfg, { id = "h", url = "https://HOOK.example.test:443/other" }).ok, true)
     local a, req = sent(); T.ok(a, "sent"); T.match(req, "Authorization: Bearer hdr%-secret")
     -- another host, port or scheme: refused before anything is sent
-    for _, u in ipairs({ "https://evil.example.test/in", "https://hook.example.test:8443/in", "http://hook.example.test/in" }) do
+    local invalid = ADM.test(cfg, { id = "h", url = "http://hook.example.test/in" })
+    T.eq(invalid.ok, false); T.match(invalid.detail, "Use https://")
+    T.eq(sent(), nil, "invalid URL never receives a request")
+    for _, u in ipairs({ "https://evil.example.test/in", "https://hook.example.test:8443/in", "http://192.168.1.2/in" }) do
       local t = ADM.test(cfg, { id = "h", url = u })
       T.eq(t.ok, false, u); T.eq(t.error, "secret_again", u); T.match(t.detail, "shared secret again")
       T.eq(sent(), nil, "nothing sent to " .. u)

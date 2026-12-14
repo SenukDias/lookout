@@ -346,7 +346,7 @@ local function result(req) return res(D.result(req.q("id") or "")) end
 -- (the Worker's answers): the collector's copy of the last answer (an hour) when it may be
 -- served, else the sync_history action (it reads the token).
 local function ADM() return require "lookout.sync.admin" end
-local function sync_view() return res("200 OK", ADM().view(cfg)) end
+local function sync_view(req) return res("200 OK", ADM().view(cfg, req.q("known_client"))) end
 local function history(req)
   local from = req.q("op") == "history" and (req.q("from") or "") or nil
   if from and not from:match("^%d%d%d%d%-%d%d%-%d%d$") then return res("400 Bad Request", { error = "from=YYYY-MM-DD" }) end

@@ -6,7 +6,7 @@
 -- answer ever contains one, except a metrics token lookout generated, returned once.
 --
 -- Public:
---   view(cfg) -> { sinks = [...], clients, where, per_device_domains, history_source, levels }
+--   view(cfg, known_client?) -> { sinks = [...], clients, where, per_device_domains, history_source, levels }
 --   test(cfg, draft, token) -> { ok, detail, layout?, scrape? }   (test and apply: a saved token,
 --                     secret or header is used only at the address it was saved for; elsewhere
 --                     { ok = false, error = "secret_again" })
@@ -40,7 +40,7 @@ local function syncjson(cfg) return sys.loadjson(cfg.run_dir .. "/sync.json", ni
 local function rid(cfg) return require("lookout.ident").router_id(cfg) end
 local function ctx(cfg) return { cfg = cfg, run = cfg.run_dir, data = cfg.data_dir, base = cfg.base, scriptenv = "", persist = SINKS.settings(cfg).queue_persist } end
 
-function M.view(cfg)
+function M.view(cfg, known_client)
   local sj = syncjson(cfg) or {}
   local st = {}
   for _, x in ipairs(type(sj.sinks) == "table" and sj.sinks or {}) do st[x.id] = x end
@@ -52,10 +52,15 @@ function M.view(cfg)
                       migrated_from = s.migrated_from or (s.legacy and "turso.env") or nil }
   end
   local set = SINKS.settings(cfg)
-  return { can_install = require("lookout.platform").open({ cfg = cfg }).manager ~= "none",
-           clients = HTTPS.clients(set.https_client), sinks = out, where = SINKS.where(cfg),
-           per_device_domains = perdom(cfg), history_source = set.history_source,
-           queue_mb = set.queue_mb, router_id = rid(cfg), collector = sj.t ~= nil, levels = LV.LABEL }
+  local view = { sinks = out, where = SINKS.where(cfg), per_device_domains = perdom(cfg),
+                 history_source = set.history_source, queue_mb = set.queue_mb, router_id = rid(cfg),
+                 collector = sj.t ~= nil, levels = LV.LABEL }
+  -- A dashboard with fresh capability data can skip both process probes on status polls.
+  if known_client ~= set.https_client then
+    view.can_install = require("lookout.platform").open({ cfg = cfg }).manager ~= "none"
+    view.clients = HTTPS.clients(set.https_client)
+  end
+  return view
 end
 
 -- where a destination is: scheme (libsql and turso use https), host, port. A saved token, shared secret or
@@ -93,12 +98,12 @@ function M.test(cfg, d, token)
     return { ok = true, detail = "Prometheus reads /api/x?op=metrics with the bearer token. Add this to prometheus.yml:",
              scrape = M.scrape(cfg) }
   end
+  local ok, why = SINKS.check_url(s.url, s.type)
+  if not ok then return { ok = false, detail = why } end
   if token == nil or token == "" then
     if moved(s, cur) then return again(s) end
     token = cur and SINKS.read_token(cur) or nil
   end
-  local ok, why = SINKS.check_url(s.url, s.type)
-  if not ok then return { ok = false, detail = why } end
   if s.type == "libsql" then
     local r = LIB.test(s, token, cfg.run_dir)
     return r

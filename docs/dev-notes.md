@@ -2559,7 +2559,11 @@ access point sentence on an access point. Details:
 - The history read-back is served from the collector's cache file (`admin.peek`, under an hour
   old) without a round trip; only a miss goes through the spool.
 - `op=sync` reports `has_token` from the token file's existence when the web user cannot read
-  it (`sinks.has_token`).
+  it (`sinks.has_token`). Status polls send `known_client` for up to five minutes after
+  a capability check. If the configured mode still matches, the reply omits `clients`
+  and `can_install` and the dashboard keeps its previous values. A mode change, page
+  reload or expired check triggers fresh probes. Tests and installs check availability
+  independently. A post-write refresh supersedes older status reads.
 - `/metrics` is answered by the web server, so the metrics sink's token file is `root:lookout
   0640` on a package install (`sinks.save`); database and webhook secrets stay `0600 root`.
 - A generated metrics token comes back once in the action's result file (`cmd-done/`, root,
