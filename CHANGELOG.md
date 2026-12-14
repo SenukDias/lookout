@@ -69,8 +69,10 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
   there.
 - **Setup**: after `lookout setup --reset`, opening the new setup link in the same browser tab now
   starts setup from the first step, instead of showing the earlier run's result or First data.
-- **Devices** retries failed icon loads without blocking edits. A remembered type can
-  fill in an offline device, but cannot override new clues when a MAC address is reused.
+- **Devices** retries failed icon loads without blocking edits. Only offline devices with
+  a valid MAC address and no current type clues can use a remembered type.
+- Device recognition keeps complete records from truncated local announcements and
+  uses manufacturer hints even when the device reports a blank manufacturer.
 - Dropdown arrows have consistent spacing across the dashboard and setup.
 - **Using now** and **Insights**: idle background apps keeping control sockets open (such as
   Netflix or YouTube on a TV) no longer steal streaming attribution from active apps or mirror

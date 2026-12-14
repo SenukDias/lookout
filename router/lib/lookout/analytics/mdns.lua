@@ -73,7 +73,7 @@ local function mdns_parse(d, ip, owner, now)
     local nm, j = dnsname(d, i)
     if not nm or j + 10 > #d + 1 then break end
     local ty, rl, rd = u16(j), u16(j + 8), j + 10
-    if rd + rl > #d + 1 then return end
+    if rd + rl > #d + 1 then break end  -- truncated reply: keep complete records
     if ty == 1 and rl == 4 and table.concat({ d:byte(rd, rd + 3) }, ".") == ip then
       e.host = hostname(nm) or e.host
     elseif ty == 12 then
@@ -89,7 +89,7 @@ local function mdns_parse(d, ip, owner, now)
       local k = rd
       while k < rd + rl do
         local l = d:byte(k) or 0
-        if k + l >= rd + rl then return end
+        if k + l >= rd + rl then break end  -- resume at the next record
         local key, val = d:sub(k + 1, k + l):match("^([^=]+)=(.*)$")
         k = k + 1 + l
         -- AirPlay/device-info "model" (55C6K, Mac16,12) is more exact than Cast/HomeKit "md" (Smart TV Pro)

@@ -48,6 +48,10 @@ const ok = (what, v) => check(what, !!v, true);
     check(prefix + " beats TV in name", classify({ mac: prefix + ":00:00:01", name: "tv" }).ic, /^(24|44:a6)/.test(prefix) ? "camera" : "light");
   }
   check("WiZ downlight", classify(device).ic, "light");
+  const blankMaker = classify({ mac: device.mac, mdns: { maker: "   " } });
+  check("blank maker preserves the manufacturer's type hint", [blankMaker.maker, blankMaker.ic], ["WiZ", "light"]);
+  check("a different reported maker suppresses the prefix hint",
+    classify({ mac: device.mac, mdns: { maker: "Other" } }).ic, "unknown");
   check("unnamed device keeps its maker", classify({ mac: "60:32:b1:70:93:89" }).label, "TP-Link 70:93:89");
   check("mDNS printer", classify({ ...device, mdns: { services: ["printer"] } }).ic, "printer");
   check("manual type wins without replacing model", classify({ ...device, device_type: "plug", mdns: { model: "AppleTV14,1" } }).model, "AppleTV14,1");
@@ -106,6 +110,15 @@ const ok = (what, v) => check(what, !!v, true);
   const store = { getItem: () => saved, setItem: (_, v) => { saved = v; }, removeItem: () => { saved = null; } };
   const mac = "02:00:00:00:00:01", online = { mac, name: "Office", mdns: { services: ["printer"] } };
   const gone = { mac, offline: true };
+  for (const missing of ["", undefined, "invalid", 42]) {
+    const detected = { ...online, mac: missing }, other = { mac: missing, offline: true };
+    memory(store).apply([detected, other], 0);
+    check("no shared type without a valid MAC: " + missing, [detected._c.ic, other._c.ic, !!saved], ["printer", "unknown", false]);
+  }
+  saved = JSON.stringify({ version: rules.version, entries: [["", { ic: "printer", time: 0 }]] });
+  const anonymous = { mac: "", offline: true };
+  memory(store).apply([anonymous], 1);
+  check("old empty keys are purged before lookup", [anonymous._c.ic, saved], ["unknown", null]);
   memory(store).apply([online], 0);
   ok("remember type, not name or model", saved && !saved.includes("Office"));
   memory(store).apply([gone], 1000);

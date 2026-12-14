@@ -46,7 +46,7 @@ function brandFor(maker, model, d) {
 }
 
 function classify(d, remembered) {
-  const md = d.mdns || {}, mac = (d.mac || '').toLowerCase();
+  const md = d.mdns || {}, mac = typeof d.mac === 'string' ? d.mac.toLowerCase() : '';
   const prefix = mac.slice(0, 8).replace(/:/g, '');
   const [vendor, hint] = makers.get(prefix) || [];
   const model = md.model || '';
@@ -88,7 +88,7 @@ function classify(d, remembered) {
   if (match) vote(match[1], 'model', 7);
   else words(model, 'model', 6);
   for (const service of services) vote(rules.services[service], 'advertised service', 5);
-  if (hint && (!md.maker || md.maker.toLowerCase().includes(vendor.toLowerCase()))) vote(hint, 'manufacturer', hint === 'iot' ? 1 : 4);
+  if (hint && reported.toLowerCase().includes(vendor.toLowerCase())) vote(hint, 'manufacturer', hint === 'iot' ? 1 : 4);
   words(d.host, 'hostname', 3);
   words(md.name, 'advertised name', 3);
   words(d.name, 'custom name', 2);
@@ -110,6 +110,7 @@ function classify(d, remembered) {
 // Keep only reliable automatic types, not names, models or traffic. Refresh at most hourly.
 function memory(storage) {
   const key = 'lookout_device_types', hour = 3600000;
+  const validMac = mac => typeof mac === 'string' && /^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/i.test(mac);
   let entries = new Map();
   try {
     const saved = JSON.parse(storage.getItem(key));
@@ -125,9 +126,10 @@ function memory(storage) {
   function apply(devices, now = Date.now()) {
     let dirty = false;
     for (const [mac, v] of entries) {
-      if (!valid(v?.ic) || !(v.time <= now && now - v.time < 24 * hour)) { entries.delete(mac); dirty = true; }
+      if (!validMac(mac) || !valid(v?.ic) || !(v.time <= now && now - v.time < 24 * hour)) { entries.delete(mac); dirty = true; }
     }
     for (const d of devices) {
+      if (!validMac(d.mac)) { d._c = classify(d); continue; }
       const old = entries.get(d.mac);
       d._c = classify(d, old?.ic);
       if (!d.private && !d.offline && d._c.confidence === 'Identified') {

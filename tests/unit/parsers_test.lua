@@ -321,14 +321,23 @@ T.test("mdns: AirPlay PTR + TXT answer", function()
   local function rr(nm, ty, rdata) return nm .. u16(ty) .. u16(1) .. "\0\0\0\120" .. u16(#rdata) .. rdata end
   local inst = name("Living Room._airplay._tcp.local")
   local txt = string.char(#"model=AppleTV14,1") .. "model=AppleTV14,1" .. string.char(#"srcvers=1") .. "srcvers=1"
-  local pkt = "\0\0\132\0" .. u16(0) .. u16(2) .. u16(0) .. u16(0) .. rr(name("_airplay._tcp.local"), 12, inst) .. rr(inst, 16, txt)
+  local function packet(...)
+    return "\0\0\132\0" .. u16(0) .. u16(select("#", ...)) .. u16(0) .. u16(0) .. table.concat({ ... })
+  end
+  local service = rr(name("_airplay._tcp.local"), 12, inst)
+  local model = rr(inst, 16, txt)
   local ip = "192.0.2.77"
-  MD.parse(pkt, ip)
   local ok, err = pcall(function()
+    MD.parse(packet(service, model:sub(1, -2)), ip)
+    T.same(MD.info(ip), { n = "Living Room", s = { "airplay" } }, "truncated record keeps earlier service")
+    MD.state.byip[ip] = nil
+    MD.parse(packet(service, rr(inst, 16, "\20fn=bad"), model), ip)
+    T.same(MD.info(ip), { n = "Living Room", m = "AppleTV14,1", s = { "airplay" } }, "skip malformed TXT field and continue")
+    MD.state.byip[ip] = nil
+    MD.parse(packet(service, model), ip)
     T.same(MD.info(ip), { n = "Living Room", m = "AppleTV14,1", s = { "airplay" } })
     local hap = name("Desk._hap._tcp.local")
-    MD.parse("\0\0\132\0" .. u16(0) .. u16(3) .. u16(0) .. u16(0) ..
-      rr(name("_hap._tcp.local"), 12, hap) .. rr(hap, 16, "\4ci=5") .. rr(inst, 16, "\5ci=17"), ip)
+    MD.parse(packet(rr(name("_hap._tcp.local"), 12, hap), rr(hap, 16, "\4ci=5"), rr(inst, 16, "\5ci=17")), ip)
     T.eq(MD.info(ip).category, 5, "only an accessory's own service supplies its category")
     T.eq(MD.info("192.0.2.78"), nil)
     MD.parse("\0\0\132\0\0\0\0\1\0\0\0\0\192\12\0\12", "192.0.2.79")   -- pointer loop: ignored, no crash
