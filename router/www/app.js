@@ -159,7 +159,8 @@ let typeStore;
 try { typeStore = window.sessionStorage; } catch (_) { /* Storage disabled. */ }
 const identity = window.LOOKOUT_IDENTITY.memory(typeStore);
 const SVC = { airplay: 'AirPlay', raop: 'AirPlay audio', cast: 'Google Cast', homekit: 'HomeKit', spotify: 'Spotify Connect', printer: 'printing', firetv: 'Fire TV', androidtv: 'Android TV remote' };
-const devIcon = (d, s = 20, inSvg = false) => brandSvg(d._c.brand, s, inSvg) || svgI(d._c.ic, s);
+const defaultIcon = (d, s = 20, inSvg = false) => brandSvg(d._c.brand, s, inSvg) || svgI(d._c.ic, s);
+const devIcon = (d, s = 20, inSvg = false) => customIcon(deviceIcons.get(d.mac), s, inSvg) || defaultIcon(d, s, inSvg);
 
 /* ---------- state ---------- */
 const VIEWS = ['dash', 'ins', 'map', 'wifi', 'channels', 'topo', 'radios', 'aps', 'clients', 'vpn', 'flows', 'perf', 'logs', 'settings', 'sync', 'remote'];
@@ -187,10 +188,89 @@ function apFirstPaint() {
 if (!root.dataset.theme) root.dataset.theme = 'light';
 const saveUI = () => saveKit({ range: S.range, deviceSort: S.deviceSort });
 
+// Device icons are private to this router. Load them separately from the live feed.
+let deviceIcons = new Map(), iconRequest, iconEdit, iconLoadFailed = false;
+function loadDeviceIcons() {
+  if (!iconRequest) {
+    const target = deviceIcons;
+    iconRequest = call('x', 'device_icons').then(({ icons }) => {
+      if (target !== deviceIcons) return;
+      for (const [mac, png] of Object.entries(icons || {})) target.set(mac, png);
+      if (target.size && D) render();
+    }).catch(f => {
+      if (target === deviceIcons) iconRequest = null;
+      throw f;
+    });
+  }
+  return iconRequest;
+}
+function customIcon(png, size, inSvg) {
+  if (!png) return '';
+  const src = 'data:image/png;base64,' + esc(png.replace(/-/g, '+').replace(/_/g, '/'));
+  const attrs = `class="user-icon sen" width="${size}" height="${size}"`;
+  return inSvg ? `<image ${attrs} href="${src}"/>` : `<img ${attrs} alt="" src="${src}">`;
+}
+
+// Drawing a fresh bitmap keeps the original file and its metadata off the router.
+async function resizeIcon(file) {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw Error('Choose a PNG, JPEG or WebP image.');
+  if (file.size > 5 * 1024 * 1024) throw Error('Choose an image up to 5 MB.');
+  const bitmap = await createImageBitmap(file).catch(() => null);
+  if (!bitmap) throw Error('Could not read that image. Try another file.');
+  try {
+    const canvas = document.createElement('canvas'), size = 48;
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d'), scale = size / Math.max(bitmap.width, bitmap.height);
+    const w = bitmap.width * scale, h = bitmap.height * scale;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, (size - w) / 2, (size - h) / 2, w, h);
+    return canvas.toDataURL('image/png').split(',')[1].replace(/\+/g, '-').replace(/\//g, '_');
+  } finally { bitmap.close(); }
+}
+function previewIcon() {
+  const { device, value } = iconEdit;
+  const png = value ?? deviceIcons.get(device.mac);
+  $('iconPreview').innerHTML = customIcon(png, 32) || defaultIcon(device, 28);
+  $('iconPick').textContent = png ? 'Change icon' : 'Upload icon';
+  $('iconRemove').hidden = !png;
+}
+$('iconPick').onclick = () => $('iconFile').click();
+$('iconRemove').onclick = () => {
+  iconEdit.value = '';
+  previewIcon();
+  $('iconStatus').textContent = 'Save to use the default icon.';
+  $('iconPick').focus();
+};
+$('iconFile').onchange = async e => {
+  const file = e.target.files[0], edit = iconEdit;
+  e.target.value = '';
+  if (!file || !edit) return;
+  $('dlgOk').disabled = $('iconPick').disabled = $('iconRemove').disabled = true;
+  $('iconStatus').textContent = 'Preparing icon…';
+  try {
+    const value = await resizeIcon(file);
+    if (edit !== iconEdit) return;
+    edit.value = value;
+    previewIcon();
+    $('iconStatus').textContent = 'Save to use this icon.';
+  } catch (err) {
+    if (edit === iconEdit) $('iconStatus').textContent = err.message;
+  } finally {
+    if (edit === iconEdit) $('dlgOk').disabled = $('iconPick').disabled = $('iconRemove').disabled = false;
+  }
+};
+
 /* ---------- in-page dialog (replaces prompt/confirm) ---------- */
 const dlg = $('dlg');
 let pend = null;
-const fin = v => { const r = pend; pend = null; if (dlg.open) dlg.close(); if (r) r(v); };
+const fin = v => {
+  const r = pend;
+  pend = null;
+  iconEdit = null;
+  $('dlgType').onchange = null;
+  if (dlg.open) dlg.close();
+  if (r) r(v);
+};
 function ask(o) {
   if (!dlg.showModal) return Promise.resolve(o.input ? prompt(o.title + '\n' + o.body, o.value || '') : (confirm([o.title, o.body, ...(o.list || []).map(r => r.join(': '))].join('\n')) || null));
   fin(null);
@@ -199,24 +279,40 @@ function ask(o) {
     const dl = $('dlgL'); dl.hidden = !o.list; dlg.setAttribute('aria-describedby', o.list ? 'dlgB dlgL' : 'dlgB'); dl.innerHTML = (o.list || []).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
     const inp = $('dlgI'), ok = $('dlgOk'); inp.hidden = !o.input; inp.maxLength = o.max || 40; inp.value = o.value || ''; inp.placeholder = o.hint || ''; inp.setAttribute('aria-label', o.label || o.title);
     const type = $('dlgType'), note = $('dlgTypeNote');
-    type.hidden = note.hidden = $('dlgTypeLabel').hidden = $('dlgName').hidden = !o.device;
+    type.hidden = note.hidden = $('dlgTypeLabel').hidden = !o.device;
     if (o.device) {
       const d = o.device, current = d.device_type || 'auto';
       const auto = d.device_type ? window.LOOKOUT_IDENTITY.classify({ ...d, device_type: null }) : d._c;
       type.innerHTML = `<option value="auto">Automatic (${esc(auto.kind)})</option>` + Object.entries(TYPES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
       type.value = current;
       if (!type.value) type.value = 'auto';
-      const explain = () => { note.textContent = typeNote(d, auto, type.value); };
-      type.addEventListener('change', explain);
-      dlg.addEventListener('close', () => type.removeEventListener('change', explain), { once: true });
-      explain();
+      const explain = () => {
+        note.textContent = typeNote(d, auto, type.value);
+        iconEdit.device = { ...d, _c: type.value === 'auto' ? auto : window.LOOKOUT_IDENTITY.classify({ ...d, device_type: type.value }) };
+        previewIcon();
+      };
+      type.onchange = explain;
+    }
+    dlg.classList.toggle('device-edit', !!o.device);
+    $('dlgIcon').hidden = $('dlgName').hidden = !o.device;
+    ok.disabled = $('iconPick').disabled = $('iconRemove').disabled = false;
+    $('iconStatus').textContent = $('iconPreview').textContent = '';
+    if (o.device) {
+      iconEdit = { device: o.device };
+      type.onchange();
     }
     ok.textContent = o.ok || 'OK'; ok.className = 'btn ' + (o.danger ? 'dngf' : 'pri');
     pend = res; dlg.showModal();
     if (o.input) { inp.focus(); inp.select(); } else (o.danger ? $('dlgX') : ok).focus();
   });
 }
-$('dlgF').addEventListener('submit', e => { e.preventDefault(); fin($('dlgI').hidden ? true : $('dlgI').value); });
+$('dlgF').addEventListener('submit', e => {
+  e.preventDefault();
+  if ($('dlgOk').disabled) return;
+  const input = $('dlgI');
+  if (iconEdit) fin({ name: input.value, device_type: $('dlgType').value, icon: iconEdit.value });
+  else fin(input.hidden ? true : input.value);
+});
 $('dlgX').addEventListener('click', () => fin(null));
 dlg.addEventListener('cancel', e => { e.preventDefault(); fin(null); });
 dlg.addEventListener('close', () => fin(null));
@@ -226,6 +322,10 @@ dlg.addEventListener('mousedown', e => { if (e.target === dlg) fin(null); });
 // POST op=login sets an HttpOnly cookie, so page scripts never hold the key. Any request answered
 // 401 brings this box up (call.js onAuth); requests and their failures are call.js's.
 function showKey(err) {
+  deviceIcons = new Map();
+  iconRequest = null;
+  iconLoadFailed = false;
+  $('iconPreview').textContent = '';
   identity.clear();
   fin(null);
   const was = $('keybox').hidden; $('keybox').hidden = false; $('app').inert = true; $('keyerr').textContent = err || '';
@@ -337,6 +437,7 @@ async function poll(force) {
     }
     setLive(false, 'Live');
     loadBg(staleFast);
+    if (!iconRequest && !iconLoadFailed) loadDeviceIcons().catch(() => { iconLoadFailed = true; });
   } catch (f) {
     if (f.status === 403 && f.code === 'setup') { busy = false; location.replace('setup.html' + location.hash); return; }
     if (f.status === 403 && f.code === 'feeder') { feederStopped = true; busy = false; feederPage(f.body && f.body.main, f.body && f.body.port); return; }
@@ -2111,12 +2212,18 @@ async function act(kind) {
     return window.LK_APS && window.LK_APS.add({ mac, name: d.name || d._c.label, back: () => back(kind) }); }
   try {
     if (kind === 'rename') {
-      let n = await ask({ title: 'Name and type', body: `${mac}${d.ip ? ' · ' + d.ip : ''}. Leave the name blank to use the automatic name.`, input: true, label: 'Device name', hint: d.host || d._c.label, value: d.name || '', device: d, ok: 'Save' });
-      if (n === null) return back(kind);
-      n = n.replace(/[\x00-\x1f<>"]/g, '').trim().slice(0, 40);
-      const device_type = dlg.showModal ? $('dlgType').value : d.device_type || 'auto';
-      await call('x', 'rename', { mac, name: n, device_type });
-      Object.assign(D.byMac[mac] || d, { name: n || null, device_type: device_type === 'auto' ? null : device_type });
+      await loadDeviceIcons();
+      if (S.view !== 'clients' || S.sel !== mac) return;
+      const result = await ask({ title: 'Name and type', body: `${mac}${d.ip ? ' · ' + d.ip : ''}. Leave the name blank to use the automatic name.`, input: true, label: 'Device name', hint: d.host || d._c.label, value: d.name || '', device: d, ok: 'Save' });
+      if (result === null) return back(kind);
+      const { name, icon, device_type } = typeof result === 'string' ? { name: result } : result;
+      const n = name.replace(/[\x00-\x1f<>"]/g, '').trim().slice(0, 40);
+      await call('x', 'rename', { mac, name: n, icon, device_type });
+      if (icon) deviceIcons.set(mac, icon);
+      else if (icon === '') deviceIcons.delete(mac);
+      const current = D.byMac[mac] || d;
+      current.name = n || null;
+      if (device_type) current.device_type = device_type === 'auto' ? null : device_type;
       toast('Device updated');
     } else if ((kind === 'block' && !D.has('block')) || (kind === 'capture' && !D.has('capture'))) {
       return toast(D.why(kind), 'bad');

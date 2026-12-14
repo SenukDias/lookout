@@ -370,6 +370,18 @@ local function fakes(log, ro)
                                                       allow = function(_, d, yes) log[#log + 1] = "allow " .. d .. " " .. tostring(yes); return d ~= "bad" end } }
 end
 
+T.test("actions: a full icon store refuses a new icon without changing the name", function()
+  local _, run, data = fresh()
+  local H = actions.new({ cfg = {}, base = "/nonexistent", data = data, run = run })
+  local mac, path = "02:00:5e:00:00:01", data .. "/names.json"
+  local full = { [mac] = "Old", ["icon:02:00:5e:00:00:02"] = string.rep("a", 256 * 1024) }
+  T.writef(path, sys.json.stringify(full))
+  T.eq(select(2, H.rename({ mac = mac, name = "New", icon = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAZElEQVR4nO3PMQ0AIADAMCQhC_0YABEcDcmO_d2Ya5-fGxrQgAY0oAENaEADGtCABjSgAQ1oQAMa0IAGNKABDWhAAxrQgAY0oAENaEADGtCABjSgAQ1oQAMa0IAGNKABDWjAaxeV0NJLd7ddhAAAAABJRU5ErkJggg==" })), "icons_full")
+  T.eq(sys.loadjson(path)[mac], "Old")
+  H.rename({ mac = "02:00:5e:00:00:02", icon = "" })
+  T.same(sys.loadjson(path), { [mac] = "Old" })
+end)
+
 T.test("actions: names, blocks and kicks through the chosen probes, ad block, Wi-Fi rooms, capture", function()
   local _, run, data = fresh()
   local ran = {}

@@ -11,6 +11,8 @@
   [{"host":"smart_plug"}, "plug"],
   [{"host":"thermostat"}, "climate"],
   [{"host":"PS5-123"}, "console"],
+  [{"mac":"90:47:48:00:00:01"}, "console"],
+  [{"mac":"92:47:48:00:00:01"}, "unknown"],
   [{"host":"Office-Printer","name":"Office"}, "printer"],
   [{"host":"home-server"}, "server"],
   [{"host":"NAS"}, "storage"],

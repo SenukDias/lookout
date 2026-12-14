@@ -178,10 +178,10 @@ file is at most 10 min older than the reboot.
 
 `router/www/identity.js` classifies the view model in the browser. `device-rules.js` holds
 the versioned local data, shipped by the `router/www` tree and stamped separately by
-`packaging/stage.sh`. No new discovery requests. `analytics/mdns.lua` reads `ci` only from
+`packaging/stage.sh`. The router also asks unnamed neighbours for their local hostname over mDNS. `analytics/mdns.lua` reads `ci` only from
 accessory TXT records. `normalize.lua` exposes it as optional `mdns.category`.
 
-Manual type wins. Automatic evidence ranks explicit model and accessory category first,
+Manual type wins for classification. Automatic evidence ranks explicit model and accessory category first,
 then model words, type-specific services, specialist maker hints, hostname and advertised
 name, custom name, and generic words. Independent sources break ties within a rank.
 An unresolved tie stays unknown. A tab remembers only identified types, up to 256 entries
@@ -191,7 +191,8 @@ Brand and type are independent. `device-rules.js` maps product families and bran
 to bundled `LOOKOUT_BRAND` keys in `icons.js`. An automatic device uses the brand mark
 when available; otherwise `devIcon` uses the type or question mark. Manual type selection
 suppresses the mark without changing maker or model. Topology uses the same renderer
-with `inSvg` for embedded PNGs. Do not add runtime image requests.
+with `inSvg` for embedded PNGs. Uploaded icons take precedence in both views.
+The signed-in dashboard loads them once from `device_icons`, separately from live state.
 
 To contribute a rule:
 
@@ -2557,7 +2558,7 @@ refuses a handler for a name its feature is not listed for):
 | Action | Arguments (kinds) | Handler |
 |---|---|---|
 | `block`, `unblock`, `kick` | `mac` | chosen `fw` probe `:block/:unblock`, `wifi` probe `:kick`; `blocked.json` |
-| `rename` | `mac`, `name?` (no control chars, `<>"`, 40), `device_type?` (`auto` clears it, omitted keeps it) | `names.json`: MAC for the name, `type:<mac>` for the optional icon, saved in one write |
+| `rename` | `mac`, `name?` (no control chars, `<>"`, 40), `device_type?` (auto clears), `icon?` (48 × 48 PNG as URL-safe base64, empty clears, omitted preserves) | `names.json` stores `type:<mac>` and `icon:<mac>` alongside names. Signed-in `GET op=device_icons` returns just the icons outside the state feed. Limit 13 KiB encoded per icon and 256 KiB total. |
 | `capture` | `mac`, `ip` (dotted quad, inside `lan4`; checked as root) | tcpdump 30 s into `<run>/cap-<mac>.pcap` |
 | `adblock`, `adblock_update`, `adblock_allow` | `on` bool; -; `domain` (`[a-z0-9.-_]`), `allow?` | chosen `adblock` probe (AdGuard Home: refused) |
 | `wifi_save`, `wifi_del` | `room`, `band?` 2.4/5/6, `sig? link? rt?` numbers, `dev?` mac, `only?` | `wifi.json` |
@@ -2993,6 +2994,20 @@ typed habit, an old copy of `start.sh` restored by a rollback, notes in the READ
 `stop.sh` and `rename-from-netdash.sh` both look for it. `tests/unit/golden_test.lua` runs the shim
 against the golden oneshot output, so it cannot rot. Delete it (and drop it from `build.sh` and
 `install.sh`'s chmod line) one release after the Airtel rename has been deployed.
+
+## Remembering device metadata
+
+`analytics/identity.lua` keeps up to 256 MACs in `P.device_meta` in the normal local
+`hist.json` save cycle. Each field expires 24 hours after observation. IPv4 and IPv6
+leases with a MAC can supply a hostname. The mDNS parser records each fresh answer before
+combining live service records, and drops IP associations when the neighbour changes.
+The regular mDNS query rotates through up to eight unnamed main-LAN neighbours for reverse
+PTR records. Private devices are excluded from these questions and from the saved cache.
+Only address records matching the reply source can supply a local hostname.
+
+`normalize.build` fills missing fields on online and offline dashboard rows. The original
+samples used by cloud sync stay unchanged. Manual names take priority on the dashboard.
+Erasing history clears both the MAC entry and any live mDNS entry for it.
 
 ## Per-device privacy
 

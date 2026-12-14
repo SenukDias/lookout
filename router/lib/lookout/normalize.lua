@@ -326,6 +326,7 @@ end
 
 function M.build(L, x)
   local MD = require "lookout.analytics.mdns"
+  local identity = require "lookout.analytics.identity"
   local cfg, P, rsys, live, ct = L.cfg, L.P, L.rsys, L.live, US.ct
   local t = x.t
   local b = L.board or {}
@@ -397,6 +398,7 @@ function M.build(L, x)
     for _, d in ipairs(other_devices(L, x, perdom, MD)) do devices[#devices + 1] = roam_of(d) end
   end
   for _, d in ipairs(devices) do
+    identity.fill(L, d, floor(x.t))
     if L.privacy and L.privacy[d.mac] then
       d.private = true
       d.first_seen, d.act, d.sig_hist, d.spark_down_mbps = nil, nil, nil, nil
@@ -421,6 +423,7 @@ function M.build(L, x)
       -- segment: on a router that reads every network it serves (lans.lua), the network it was
       -- last on (analytics/devices.lua keeps it with the device's history, every tick)
       local e = { mac = o.mac, last_seen = o.last, name = o.name, ip4 = o.ip, blocked = o.blocked, mdns = mdns(o.md) }
+      identity.fill(L, e, floor(x.t))
       if L.lans then e.segment = o.seg end   -- (set after: the vendor documents keep their key order)
       if vpn then e.vpn = vpn:device(o.mac) end
       if fwd then e.fwd = fwd[o.mac] end

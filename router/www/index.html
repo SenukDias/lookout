@@ -681,7 +681,7 @@ dialog::backdrop{background:var(--shade)}
         <div class="pane list">
           <div class="ph"><b>Devices</b><span class="dim small" id="clistCount"></span><span class="r nv"><button class="btn" id="fToggle" aria-expanded="false" aria-controls="fpane">Filters</button><button class="icbtn" id="cMore" data-menu="clientsmore" aria-label="Device list options" aria-haspopup="menu" aria-expanded="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button></span></div>
           <div class="listtools">
-            <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="q" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Search devices" aria-label="Search devices"></label>
+            <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="q" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Search" aria-label="Search devices"></label>
             <select class="field" id="cSort" aria-label="Sort devices"><option value="traffic">Most traffic</option><option value="name">Name A–Z</option><option value="seen">Last seen</option></select>
           </div>
           <ul class="clist" id="clist" role="listbox" aria-label="Devices"></ul>
@@ -719,7 +719,7 @@ dialog::backdrop{background:var(--shade)}
       <section class="view" id="v-flows" aria-label="Live connections">
         <div class="vh"><h1>Live connections</h1><span class="dim">New internet connections, newest first</span></div>
         <div class="flowfilters" id="flowFilters" hidden>
-          <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><input id="flowQ" type="search" placeholder="Search connections" aria-label="Search connections" autocomplete="off" spellcheck="false"></label>
+          <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><input id="flowQ" type="search" placeholder="Search" aria-label="Search connections" autocomplete="off" spellcheck="false"></label>
           <select class="field" id="flowProto" aria-label="Protocol"><option value="">All protocols</option></select>
         </div>
         <div class="card tblwrap" tabindex="0" role="region" aria-label="Connections table"><table class="log t-wide"><thead><tr><th>Time</th><th>Device</th><th>Destination</th><th>Protocol</th><th class="r">Port</th><th class="r" id="flowData">Data</th></tr></thead><tbody id="log"></tbody></table></div>
@@ -871,6 +871,15 @@ dialog::backdrop{background:var(--shade)}
     <h2 id="dlgT"></h2>
     <p class="muted" id="dlgB"></p>
     <dl class="dlgl" id="dlgL" hidden></dl>
+    <div id="dlgIcon" hidden>
+      <div class="icon-row">
+        <span id="iconPreview" aria-hidden="true"></span>
+        <input type="file" id="iconFile" accept="image/png,image/jpeg,image/webp" hidden>
+        <button type="button" class="btn" id="iconPick" aria-describedby="iconStatus">Upload icon</button>
+        <button type="button" class="linkbtn" id="iconRemove" aria-label="Remove custom icon" hidden>Remove</button>
+      </div>
+      <p class="muted small" id="iconStatus" role="status"></p>
+    </div>
     <label for="dlgI" id="dlgName" hidden>Device name</label>
     <input class="field" id="dlgI" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done">
     <label for="dlgType" id="dlgTypeLabel" hidden>Device type</label>

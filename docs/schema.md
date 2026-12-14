@@ -697,7 +697,7 @@ The collector resolves a station's interface or logical radio name to this same 
 | `ip4` | string | | `ip` |
 | `ip6` | string[] | IPv6 addresses seen for it in the neighbour table. | new |
 | `host`, `name` | string | Hostname from DHCP / hosts (on an access point: from the main router's DNS); the owner's name for it. | `host`, `name` |
-| `device_type` | string | Owner-selected type and icon, also on `offline[]`. Absent for automatic recognition. | new |
+| `device_type` | string | Owner-selected type, also on `offline[]`. Absent for automatic recognition. | new |
 | `segment` | string | `lan.segments[].id`: the network its Wi-Fi name belongs to, or the one this box's own address is on (on a router with stock firmware, the network the router saw it on: guest, IoT and VLAN networks as well as the main LAN); null for a cabled device with no address whose network cannot be told (a VLAN that is none of the listed networks, or several networks on one bridge and a table that gives no VLAN). | new |
 | `first_seen` | int | | `first` |
 | `blocked` | bool | Internet blocked by lookout. | `blocked` |
@@ -866,7 +866,8 @@ use. `POST op=login {"handoff":"<code>"}` signs in with it. While setup is unfin
 | `wifi` | GET | saved coverage rooms and the asking device's link |
 | `pcap&mac=` | GET | the last capture, as a `.pcap` file |
 | `login`, `logout` | POST | see above |
-| `rename` | POST | `{ mac, name, device_type? }` → `{ ok, name }`. Empty name restores automatic naming. Omit `device_type` to keep the current choice, or send `auto` to clear it. See the `device_type` enum in [the state schema](schema/state.v2.schema.json) for all choices. |
+| `device_icons` | GET | `{ icons }` with URL-safe base64 PNGs keyed by MAC. Requires sign-in. |
+| `rename` | POST | `{ mac, name, device_type?, icon? }` → `{ ok, name }`. An empty name restores automatic naming. Omit a type or icon to preserve it. Send `auto` for automatic type detection or an empty icon to remove the uploaded image. See the `device_type` enum in [the state schema](schema/state.v2.schema.json) for all choices. |
 | `block`, `unblock` | POST | `{ mac, ... }` → `{ ok }` |
 | `capture` | POST | `{ mac, ip? }` → `{ ok }`: with `ip`, on the network that holds it (the main LAN, or another one a router with stock firmware serves); without, by MAC, for a device seen over IPv6 only |
 | `adblock`, `adblock_update`, `adblock_allow` | POST | ad blocker switch, list update, allowlist |

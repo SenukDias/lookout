@@ -475,6 +475,18 @@ local function feed(req)
   return res("200 OK", FD.answer(f.doc, f.ring, since, boot, up))
 end
 
+-- Load custom icons once per dashboard session, outside the two-second state feed.
+local function device_icons()
+  local names, why = sys.loadjson_checked(DATA .. "/names.json")
+  if not names then return res("503 Service Unavailable", { error = why }) end
+  local icons, check = {}, require("lookout.actions").KINDS.device_icon
+  for key, value in pairs(names) do
+    local mac = type(key) == "string" and validmac(key:match("^icon:(.+)$"))
+    if mac and value ~= "" and check(value) then icons[mac] = value end
+  end
+  return res("200 OK", { icons = icons })
+end
+
 -- The op table: op -> { method (when only one is accepted), auth ("open", "bearer"; default the
 -- key cookie), run(req) -> res | action (commands.lua) with args(req) (default the JSON body) }
 local function features(req) return { set = req.body } end
@@ -484,6 +496,7 @@ local OPS = {
   hello = { method = "GET", why = "GET", auth = "open", run = hello },
   metrics = { auth = "bearer", run = metrics },
   feed = { method = "GET", why = "GET", auth = "bearer", run = feed },
+  device_icons = { method = "GET", why = "GET", run = device_icons },
   state = { run = state }, day = { run = day }, doctor = { run = doctor }, ins = { run = ins },
   wifi = { run = wifi }, channels = { run = channels }, perf = { run = perf }, pcap = { run = pcap }, remote = { run = remote_status }, result = { run = result },
   update = { method = "GET", why = "GET", run = update },

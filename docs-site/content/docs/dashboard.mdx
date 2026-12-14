@@ -29,6 +29,10 @@ Open any device to see:
 
 Devices show a brand logo when Lookout recognizes the brand and has its logo. Otherwise, they show a device type icon or a question mark if the type is unknown. The device header shows the type and manufacturer when known. Select **Daily usage** to open **Logs** filtered to that device.
 
+Lookout uses names from DHCPv4 and DHCPv6 leases and local announcements such as AirPlay, Google Cast and HomeKit. It also asks unnamed neighbours on the main LAN for their local hostname. When a device sleeps, changes IP address or stops announcing its name, Lookout can reuse details it learned for the same MAC address in the last 24 hours.
+
+If a device still has no name, open Lookout on that device over your home Wi-Fi and find the **You** badge. Rename it from the device page. Your name takes priority. A device that changes its private Wi-Fi address can appear as a new device.
+
 Select the pencil beside the type to open **Name and type**. The dialog shows the model and advertised services when available and explains how Lookout chose the type.
 
 - **Confirmed by you** means you chose the type.
@@ -36,11 +40,13 @@ Select the pencil beside the type to open **Name and type**. The dialog shows th
 - **Likely** means clues such as the hostname or manufacturer suggest a type. For example, Lookout can recognize "Downlight TV left" as a light.
 - **Unknown device** means the clues are missing or conflict. A manufacturer can be known even when the type is not.
 
-To use a type icon, choose a **Device type** and select **Save**. The router remembers your choice by MAC address, even while the device is offline. Choose **Automatic** to restore brand logos and type detection. Leave the name blank to keep automatic naming. Renaming a device does not hide its original hostname from detection.
+To use a type icon, choose a **Device type** and select **Save**. The router remembers your choice by MAC address, even while the device is offline. Choose **Automatic** to restore type detection. Leave the name blank to keep automatic naming. Renaming a device does not hide its original hostname from detection.
+
+To use your own image, choose **Upload icon** in **Name and type**. Pick a PNG, JPEG or WebP up to 5 MB, check the preview and select **Save**. The image replaces the logo or type icon without changing the type. Select **Change icon** to replace it or **Remove** and **Save** to restore the default icon.
 
 ![Downlight TV left with its editable Light and WiZ label and Daily usage shortcut](/screens/device-recognition.png)
 
-[Wide desktop](/screens/device-wide.png) · [Phone](/screens/device-phone.png) · [Name and type](/screens/device-type.png) · [Active apps](/screens/devices.png)
+[Wide desktop](/screens/device-wide.png) · [Phone](/screens/device-phone.png) · [Name and type](/screens/device-type.png) · [Custom icon preview](/screens/device-icon.png) · [Active apps](/screens/devices.png)
 
 ### Insights
 

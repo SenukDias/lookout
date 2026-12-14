@@ -199,8 +199,7 @@
 #detail .vpnc .vk label{cursor:default}
 #detail .vpnq{margin:0; padding:12px 20px; border-top:1px solid var(--line); color:var(--t2); font-size:13px; line-height:20px}
 #detail .vpnq .linkbtn{font-size:inherit; padding:0; min-height:0; height:auto; color:var(--blue)}
-#detail .vsel{height:32px; max-width:320px; padding:0 30px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); text-overflow:ellipsis;
-  appearance:none; -webkit-appearance:none; cursor:pointer; background:var(--card) no-repeat right 10px center / 10px 6px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2371717A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+#detail .vsel{height:32px; max-width:320px; padding:0 32px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); background-color:var(--card)}
 #detail .vpnc .vsel{min-width:200px}   /* the choices line up on one edge */
 :root[data-theme="dark"] #detail .vsel{background-color:rgba(255,255,255,.035)}
 #detail .vsel:focus-visible{outline:2px solid var(--blue); outline-offset:1px}

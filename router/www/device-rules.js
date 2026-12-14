@@ -1,6 +1,6 @@
 /* Local device labels. See docs/dev-notes.md, "Device recognition", before adding rules. */
 window.LOOKOUT_DEVICE_RULES = {
-  version: 2,
+  version: 3,
   // Brand evidence is separate from type evidence. Product families can supply a
   // mark even when the device uses a private address. Never infer brands from apps.
   products: [
@@ -55,6 +55,7 @@ window.LOOKOUT_DEVICE_RULES = {
     ['Enphase', 'energy', '001dc0'],
     ['SMA Solar', 'energy', '0015bb'],
     ['Sonos', 'speaker', '000e58 347e5c 542a1b 74ca60 7828ca f0f6c1'],
+    ['Sony Interactive Entertainment', 'console', '00041f 001315 0015c1 0019c5 001d0d 001fa7 00248d 00d9d1 00e421 04f778 0c7043 0cfe45 280dfc 2840dd 2c9e00 2ccc44 50b03b 54e6fd 5c843c 5c9666 68286c 70662a 709e29 78c881 78e04d 84e657 904748 98fa2e 9c37cb a8e3ee b40ad8 b41f4d bc3329 bc60a7 c0151b c84aa0 c863f1 d4f7d5 e86e3a ec748c f46412 f8461c f8d0ac fc0fe6 fcca40'],
     ['Nintendo', 'console', '00241e 002444 002659 40d28a 8c56c5 a45c27 1c4586 601ac7 702c09 bc9ebb cc5b31 e8a0cd'],
     ['TCL', null, '389b73 345180 3c591e 5c36b8 cca12b d814df'],
     ['Roku', null, '105932 345e08 9cf1d4 a8b57c b0ee7b d83134 000d4b 080581 88dea9 b0a737 b8a175 d04d2c'],

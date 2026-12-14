@@ -65,12 +65,17 @@ const ok = (what, v) => check(what, !!v, true);
     [{ mac: "24:0F:9B:00:00:01", name: "Samsung TV" }, "hikvision"],
     [{ apps: [["Apple", 8]] }, null], [device, "wiz"], [{ ...device, device_type: "light" }, null]
   ]) check(`brand: ${JSON.stringify(input)}`, classify(input).brand, expected);
-  const renderContext = { window: assets, ICON: icons };
+  const renderContext = { window: assets, ICON: icons, deviceIcons: new Map(), esc: String };
   const renderIcon = vm.runInNewContext(app.slice(app.indexOf("const svgI ="), app.indexOf("const appLogo =")) +
-    app.slice(app.indexOf("const devIcon ="), app.indexOf("/* ---------- state ----------")) + "\ndevIcon", renderContext);
-  const draw = (data, topology = false) => renderIcon({ _c: classify(data) }, 16, topology);
+    app.slice(app.indexOf("function customIcon("), app.indexOf("\n}", app.indexOf("function customIcon(")) + 2) + "\n" +
+    app.slice(app.indexOf("const defaultIcon ="), app.indexOf("/* ---------- state ----------")) + "\ndevIcon", renderContext);
+  const draw = (data, topology = false) => renderIcon({ mac: data.mac, _c: classify(data) }, 16, topology);
   ok("PNG brand uses the right element for the view", draw(device).startsWith("<img ") && draw(device, true).startsWith("<image "));
   ok("manual selection replaces a known brand", draw({ ...device, device_type: "plug" }).includes(icons.plug));
+  renderContext.deviceIcons.set(device.mac, "demo-_");
+  ok("custom icon overrides a brand and manual type in the list and topology",
+    draw(device).includes("data:image/png;base64,demo+/") && draw({ ...device, device_type: "plug" }, true).includes('<image class="user-icon'));
+  renderContext.deviceIcons.clear();
   ok("unbundled maker falls back to type", draw({ host: "printer", mdns: { maker: "Unlisted" } }).includes(icons.printer));
   ok("unknown maker and type use question mark", draw({ mac: "02:00:00:00:00:01" }).includes(icons.unknown));
   ok("vector logo instead of laptop shape", draw({ host: "MacBookPro" }).includes(logos.apple.p));

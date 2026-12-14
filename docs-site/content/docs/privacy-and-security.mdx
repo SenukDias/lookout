@@ -5,6 +5,8 @@ description: Local-first privacy defaults, authentication, privilege separation,
 
 Lookout records network activity on your LAN, including device names, bandwidth, presence, and (when enabled) DNS lookups.
 
+Lookout keeps recently reported device names, models, manufacturers and services in local history for up to 24 hours after each observation. It matches these details by MAC address. Device privacy mode stops remembering them, and erasing device history removes the saved details. Names and icons you set yourself are separate. Your browser sends only a 48 × 48 pixel copy of an uploaded icon. Lookout stores it with the device name on the router and excludes it from cloud sync. To delete it, remove the icon in the device editor and save. The local discovery request can include the LAN addresses of unnamed neighbours, so other devices on that LAN can see the request.
+
 <Callout type="warn" title="Inform people on your network">
   Tell household members or guests that network activity on your router is being monitored.
 </Callout>
