@@ -207,6 +207,16 @@
 #detail .vsel:hover{background-color:var(--soft)}
 #detail .hop .hi svg.li{fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round}
 
+/* Device Controls -> VPN box: keep label/description stacked cleanly above full-width selects */
+#detail .lk-ctl-box .vpnc{padding:0; border-top:0}
+#detail .lk-ctl-box .vpnc .vr{display:flex; flex-direction:column; align-items:stretch; gap:8px; padding:10px 0 0}
+#detail .lk-ctl-box .vpnc .vr:first-child{padding-top:2px; border-top:0}
+#detail .lk-ctl-box .vpnc .vr.vr-sw{flex-direction:row; align-items:center; justify-content:space-between; gap:12px}
+#detail .lk-ctl-box .vpnc .vr .vv{width:100%}
+#detail .lk-ctl-box .vpnc .vr.vr-sw .vv{width:auto; flex-shrink:0}
+#detail .lk-ctl-box .vpnc .vsel{width:100%; max-width:100%; min-width:0; box-sizing:border-box}
+#detail .lk-ctl-box .vpnq{padding:6px 0 0; border-top:0}
+
 /* ---------- phones ---------- */
 @media (max-width:760px){
   #v-vpn .btn2,#v-vpn .icbtn.more,:root[data-redesign] #v-vpn .vdl .btn2.ghost{height:36px}

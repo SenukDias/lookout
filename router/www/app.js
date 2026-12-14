@@ -1015,7 +1015,7 @@ function vpnCtl(d) {
   const ctl = one
     ? `<label class="sw"><input type="checkbox" role="switch" data-vpn="via" value="${esc(c1.id)}" aria-labelledby="vpnH" aria-describedby="vpnS"${c ? ' checked' : ''}${dis ? ' disabled' : ''}><i aria-hidden="true"></i></label>`
     : `<select class="vsel" data-vpn="via" aria-labelledby="vpnH" aria-describedby="vpnS"><option value="">Off</option>${cs.map(x => `<option value="${esc(x.id)}"${c && c.id === x.id ? ' selected' : ''}${VPN_NOT[x.state] && !(c && c.id === x.id) ? ' disabled' : ''}>${esc(x.name)}${VPN_NOT[x.state] && !(c && c.id === x.id) ? ` (${VPN_NOT[x.state].replace(' first', '')})` : ''}</option>`).join('')}</select>`;
-  let h = `<div class="vr"><div class="vk"><b id="vpnH">Send through a VPN</b><small id="vpnS">${esc(sub)}</small></div><div class="vv">${ctl}</div></div>`;
+  let h = `<div class="vr${one ? ' vr-sw' : ''}"><div class="vk"><b id="vpnH">Send through a VPN</b><small id="vpnS">${esc(sub)}</small></div><div class="vv">${ctl}</div></div>`;
   if (c) {
     const v = d.vpn, opt = (val, t, on) => `<option value="${val}"${on ? ' selected' : ''}>${esc(t)}</option>`;
     h += `<div class="vr"><div class="vk"><label for="dvVpnDown"><b>If the VPN stops</b></label><small id="dvVpnDownS">${esc(`${c.name}’s setting: ${VPN_DOWN[c.down]}.`)}</small></div><div class="vv"><select class="vsel" id="dvVpnDown" data-vpn="down" aria-describedby="dvVpnDownS">${opt('inherit', `Same as ${c.name}`, !v.down)}${opt('block', 'No internet', v.down === 'block')}${opt('direct', 'Normal connection', v.down === 'direct')}</select></div></div>`;
@@ -2009,35 +2009,115 @@ function drawDetail(force) {
       `<div class="lk-topo-ic">${ic}</div>` +
       `<div class="lk-topo-txt"><b>${esc(title)}</b>${sub1 ? `<span>${sub1}</span>` : ''}${sub2 ? `<span class="mono">${sub2}</span>` : ''}</div>` +
     `</div>`;
-  const topoWire = (lbl, active) =>
-    `<div class="lk-topo-wire${active ? ' flow' : ''}">${lbl ? `<em>${esc(lbl)}</em>` : ''}</div>`;
+  const topoWire = (lbl, active, revDir) =>
+    `<div class="lk-topo-wire${revDir ? ' rev' : ''}${active ? ' flow' : ''}">${lbl ? `<em>${esc(lbl)}</em>` : ''}</div>`;
 
-  const viaNode = d.offline ? topoNode(svgI('radio'), 'Network', 'Not connected', '', false)
+  const vpnHop = !d.offline && vpnDv(d) && vpnDv(d).hop ? vpnDv(d).hop : null;
+  const ispNodeData = D.ap && !D.bridge
+    ? { ic: svgI('gw'), title: 'Main Router', sub1: U.gateway_ip4 || '', sub2: '', active: !d.offline }
+    : { ic: ispGlyph(18), title: ispName(), sub1: D.wan.ip4 || '', sub2: '', active: !d.offline };
+  const routerNodeData = {
+    ic: svgI(D.ap ? 'radio' : 'gw'),
+    title: D.router.model || Box(),
+    sub1: D.ap ? (U.ip4 || D.router.lan_ip || '') : ((segOf(d) || {}).ip4 || D.router.lan_ip || ''),
+    sub2: '',
+    active: !d.offline
+  };
+  const devNodeData = {
+    ic: devIcon(d, 18),
+    title: d._c.label,
+    sub1: d.ip || d.ip6.find(a => !/^fe80:/i.test(a)) || '—',
+    sub2: esc(d.mac),
+    active: !d.offline
+  };
+  const viaNodeData = d.offline
+    ? { ic: svgI('radio'), title: 'Network', sub1: 'Not connected', sub2: '', active: false }
     : up ? null
-    : wifi && d.node ? topoNode(svgI('ap'), apName(d), d.held ? 'Link unknown' : `${d.band} GHz · Ch. ${d.channel || r.channel || '—'}`, '', !d.offline)
-    : wifi ? topoNode(svgI('radio'), `${d.band} GHz Radio`, `Ch. ${d.channel || r.channel || '—'}, ${r.width_mhz || '—'} MHz`, '', !d.offline)
-    : wired && d.node ? topoNode(svgI('ap'), apName(d), d.port ? `Cable · Port ${d.port}` : 'Cable', '', !d.offline)
-    : wired ? topoNode(svgI('eth'), 'Wired', d.port ? `Port ${d.port}` : 'Connected by cable', '', !d.offline)
-    : topoNode(svgI('unknown'), 'Local Network', 'Wi-Fi or cable', '', !d.offline);
+    : wifi && d.node ? { ic: svgI('ap'), title: apName(d), sub1: d.held ? 'Link unknown' : `${d.band} GHz · Ch. ${d.channel || r.channel || '—'}`, sub2: '', active: true }
+    : wifi ? { ic: svgI('radio'), title: `${d.band} GHz Radio`, sub1: `Ch. ${d.channel || r.channel || '—'}, ${r.width_mhz || '—'} MHz`, sub2: '', active: true }
+    : wired && d.node ? { ic: svgI('ap'), title: apName(d), sub1: d.port ? `Cable · Port ${d.port}` : 'Cable', sub2: '', active: true }
+    : wired ? { ic: svgI('eth'), title: 'Wired', sub1: d.port ? `Port ${d.port}` : 'Connected by cable', sub2: '', active: true }
+    : { ic: svgI('unknown'), title: 'Local Network', sub1: 'Wi-Fi or cable', sub2: '', active: true };
 
-  const routerNode = topoNode(svgI(D.ap ? 'radio' : 'gw'), D.router.model || Box(), D.ap ? (U.ip4 || D.router.lan_ip || '') : ((segOf(d) || {}).ip4 || D.router.lan_ip || ''), '', !d.offline);
-  const ispNode = D.ap && !D.bridge
-    ? topoNode(svgI('gw'), 'Main Router', U.gateway_ip4 || '', '', !d.offline)
-    : topoNode(ispGlyph(18), ispName(), D.wan.ip4 || '', '', !d.offline);
-  const devNode = topoNode(devIcon(d, 18), d._c.label, d.ip || d.ip6.find(a => !/^fe80:/i.test(a)) || '—', esc(d.mac), !d.offline);
-
+  // Build full ordered hop chain (supports 2..N chained nodes including VPN and AP parent chains)
   const ispLat = num(D.wan.latency_ms.isp) && !D.bridge ? Math.round(D.wan.latency_ms.isp) + ' ms' : '';
-  const topoWireRev = (lbl, active) =>
-    `<div class="lk-topo-wire rev${active ? ' flow' : ''}">${lbl ? `<em>${esc(lbl)}</em>` : ''}</div>`;
+  const chainNodes = [];
+  const chainWires = [];
+  const pushHop = (nodeData, wireLabel, wireActive) => {
+    if (chainNodes.length) chainWires.push({ label: wireLabel || '', active: wireActive });
+    chainNodes.push(nodeData);
+  };
+
+  if (vpnHop) {
+    pushHop({ ic: `<svg class="li" viewBox="0 0 24 24" width="18" height="18">${VPN_SHIELD}</svg>`, title: vpnHop.name, sub1: vpnHop.server || 'VPN tunnel', sub2: '', active: true });
+    pushHop(ispNodeData, 'VPN', true);
+  } else {
+    pushHop(ispNodeData);
+  }
+
+  if (up) {
+    pushHop(routerNodeData, num(U.latency_ms) ? Math.round(U.latency_ms) + ' ms' : '', !d.offline);
+    pushHop(devNodeData, '', !d.offline);
+  } else {
+    pushHop(routerNodeData, D.ap && !D.bridge ? (num(U.latency_ms) ? Math.round(U.latency_ms) + ' ms' : '') : ispLat, !d.offline);
+
+    // Walk any upstream AP parent chain (Router -> AP1 -> AP2 -> ... -> leaf AP)
+    const apChain = [];
+    if (!d.offline && d.node && apn) {
+      const seen = new Set();
+      let cur = apn;
+      while (cur && !seen.has(PM.nodeKey(cur))) {
+        seen.add(PM.nodeKey(cur));
+        apChain.unshift(cur);
+        const pid = cur.parent && cur.parent.node;
+        cur = pid ? D.nodes.find(x => !x.self && PM.nodeKey(x) === pid) : null;
+      }
+    }
+    const apWireLabel = ap => ap && ap.parent && ap.parent.port ? 'Port ' + ap.parent.port : (ap && num(ap.latency_ms) ? Math.round(ap.latency_ms) + ' ms' : '');
+    if (apChain.length > 1) {
+      for (let i = 0; i < apChain.length - 1; i++) {
+        const apMid = apChain[i];
+        pushHop({
+          ic: svgI('ap'),
+          title: apMid.name,
+          sub1: apMid.ip || (apMid.state === 'ok' ? 'Access Point' : PM.apState(apMid).t),
+          sub2: '',
+          active: apMid.state !== 'down'
+        }, apWireLabel(apMid), apMid.state !== 'down');
+      }
+      const leafAp = apChain[apChain.length - 1];
+      if (viaNodeData) pushHop(viaNodeData, apWireLabel(leafAp), !d.offline);
+    } else if (viaNodeData) {
+      pushHop(viaNodeData, apWireLabel(apn), !d.offline);
+    }
+    pushHop(devNodeData, wire1, !d.offline);
+  }
+
+  // Render aligned 2-column serpentine layout with intact row-turn dashed bridges for any hop count
+  const renderNodeHtml = nd => topoNode(nd.ic, nd.title, nd.sub1, nd.sub2, nd.active);
+  const topoRows = [];
+  const totalRows = Math.ceil(chainNodes.length / 2);
+  for (let rIdx = 0; rIdx < totalRows; rIdx++) {
+    const i0 = rIdx * 2, i1 = i0 + 1;
+    const hasSecond = i1 < chainNodes.length;
+    const rev = (rIdx % 2) === 1;
+    const n0 = chainNodes[i0], n1 = hasSecond ? chainNodes[i1] : null;
+    const w = hasSecond ? (chainWires[i0] || { label: '', active: false }) : null;
+    if (!rev) {
+      topoRows.push(renderNodeHtml(n0) + (hasSecond ? topoWire(w.label, w.active, false) + renderNodeHtml(n1) : '<div></div><div></div>'));
+    } else {
+      topoRows.push((hasSecond ? renderNodeHtml(n1) + topoWire(w.label, w.active, true) : '<div></div><div></div>') + renderNodeHtml(n0));
+    }
+    if (rIdx < totalRows - 1) {
+      const bw = chainWires[i1] || { label: '', active: !d.offline };
+      const bCell = `<div class="lk-topo-bcell"><div class="lk-topo-vline${bw.active ? ' flow' : ''}"></div>${bw.label ? `<em>${esc(bw.label)}</em>` : ''}</div>`;
+      topoRows.push(`<div class="lk-topo-brow">${rev ? bCell + '<div></div><div></div>' : '<div></div><div></div>' + bCell}</div>`);
+    }
+  }
+
   const pathCardHtml = `<div class="card pad" style="display:flex;flex-direction:column;justify-content:space-between;">` +
-    `<div><div class="lk-sec-hd"><span class="lk-sec-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 6.8M7.5 12.8l9 4.4"/></svg></span><b>Connection Topology</b><span class="grow"></span>${d.offline ? '<span class="dim small">Offline</span>' : ''}</div>` +
-    (up
-      ? `<div class="lk-topo-grid">${ispNode}${topoWire('', !d.offline)}${devNode}</div>`
-      : `<div class="lk-topo-grid">` +
-          `${ispNode}${topoWire(ispLat, !d.offline)}${routerNode}` +
-          `<div class="lk-topo-bridge-r"><div class="lk-topo-vline${!d.offline ? ' flow' : ''}"></div></div>` +
-          `${devNode}${topoWireRev(wire1, !d.offline)}${viaNode || ''}` +
-        `</div>`) +
+    `<div><div class="lk-sec-hd"><span class="lk-sec-ico"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 11.2 16.5 6.8M7.5 12.8l9 4.4"/></svg></span><b>Connection Topology</b><span class="grow"></span><span class="dim small">${d.offline ? 'Offline' : `${chainNodes.length} hops`}</span></div>` +
+    `<div class="lk-topo-grid">${topoRows.join('')}</div>` +
     `</div></div>`;
 
   const statBox = (lbl, valHtml) => `<div class="lk-stat-box"><span class="dim small">${lbl}</span><b>${valHtml}</b></div>`;
@@ -2064,9 +2144,10 @@ function drawDetail(force) {
       .lk-sec-ico{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;background:rgba(37,99,235,.12);color:var(--blue,#2563eb);flex-shrink:0;}
       .lk-ctl-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:4px;}
       @media(max-width:960px){.lk-ctl-grid{grid-template-columns:1fr;}}
-      .lk-ctl-box{border:1px solid var(--line,rgba(128,128,128,.22));border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;background:rgba(128,128,128,.03);}
+      .lk-ctl-box{border:1px solid var(--line,rgba(128,128,128,.22));border-radius:10px;padding:12px;display:flex;flex-direction:column;justify-content:flex-start;gap:10px;background:rgba(128,128,128,.03);min-width:0;}
+      .lk-ctl-box > .btn{margin-top:auto;}
       .lk-ctl-box .btn{width:100%;justify-content:center;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 8px;font-size:12px;}
-      .lk-dm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+      .lk-dm-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:auto;}
       .lk-topo-grid{display:grid;grid-template-columns:minmax(0,1fr) 54px minmax(0,1fr);align-items:center;gap:0;}
       .lk-topo-box{min-width:0;min-height:58px;box-sizing:border-box;border:1px solid var(--line,rgba(128,128,128,.22));border-radius:10px;padding:9px 11px;display:flex;align-items:center;gap:9px;background:rgba(128,128,128,.03);overflow:hidden;}
       .lk-topo-box.on{border-color:rgba(37,99,235,.4);}
@@ -2076,7 +2157,9 @@ function drawDetail(force) {
       .lk-topo-txt span{display:block;font-size:11px;line-height:1.25;opacity:.72;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
       .lk-topo-wire{position:relative;height:2px;background:rgba(128,128,128,.28);}
       .lk-topo-wire em{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);font-style:normal;font-size:10px;font-weight:600;opacity:.82;white-space:nowrap;pointer-events:none;background:var(--card,#fff);padding:0 4px;border-radius:4px;}
-      .lk-topo-bridge-r{grid-column:3 / 4;display:flex;justify-content:center;padding:0;}
+      .lk-topo-brow{grid-column:1 / -1;display:grid;grid-template-columns:inherit;}
+      .lk-topo-bcell{position:relative;display:flex;justify-content:center;align-items:center;padding:0;}
+      .lk-topo-bcell em{position:absolute;left:calc(50% + 8px);top:50%;transform:translateY(-50%);font-style:normal;font-size:10px;font-weight:600;opacity:.82;white-space:nowrap;pointer-events:none;background:var(--card,#fff);padding:0 4px;border-radius:4px;}
       @media(max-width:560px){
         .lk-topo-grid{grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr);}
         .lk-topo-box{min-height:48px;padding:6px 7px;gap:6px;border-radius:8px;}
@@ -2084,11 +2167,12 @@ function drawDetail(force) {
         .lk-topo-ic svg{width:14px;height:14px;}
         .lk-topo-txt b{font-size:11px;}
         .lk-topo-txt span{font-size:9.5px;}
-        .lk-topo-wire em{font-size:9px;bottom:4px;padding:0 2px;}
+        .lk-topo-wire em,.lk-topo-bcell em{font-size:9px;padding:0 2px;}
+        .lk-topo-wire em{bottom:4px;}
       }
       @keyframes lkDashFlowRev{from{background-position:16px 0;}to{background-position:0 0;}}
       .lk-topo-wire.rev.flow{animation:lkDashFlowRev .9s linear infinite;}
-      .lk-topo-vline{width:2px;height:18px;background:rgba(128,128,128,.28);}
+      .lk-topo-vline{width:2px;height:22px;background:rgba(128,128,128,.28);}
       @keyframes lkVFlow{from{background-position:0 0;}to{background-position:0 14px;}}
       
       .lk-topo-vline.flow{background:repeating-linear-gradient(180deg,#2563eb 0 4px,transparent 4px 8px);background-size:2px 14px;animation:lkVFlow .9s linear infinite;}

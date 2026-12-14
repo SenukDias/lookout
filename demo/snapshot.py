@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, 'dev'))
 import mock
-mock.configure(['--showcase'])   # every feature on: access points, roaming, VPN, VLANs, updates
+mock.configure(['--showcase', '--ap-chain'])   # every feature on: AP chains, roaming, VPN, VLANs, updates
 mock.time.sleep = lambda s: None     # the mock waits to look like a router
 
 
