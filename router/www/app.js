@@ -2061,11 +2061,12 @@ function drawDetail(force) {
   } else {
     pushHop(routerNodeData, D.ap && !D.bridge ? (num(U.latency_ms) ? Math.round(U.latency_ms) + ' ms' : '') : ispLat, !d.offline);
 
-    // Walk any upstream AP parent chain (Router -> AP1 -> AP2 -> ... -> leaf AP)
+    // Walk any upstream AP parent chain (Router -> AP1 -> AP2 -> ... -> leaf AP), for both Wi-Fi and wired devices
+    const leafApNode = d.node ? apOf(d) : null;
     const apChain = [];
-    if (!d.offline && d.node && apn) {
+    if (!d.offline && leafApNode) {
       const seen = new Set();
-      let cur = apn;
+      let cur = leafApNode;
       while (cur && !seen.has(PM.nodeKey(cur))) {
         seen.add(PM.nodeKey(cur));
         apChain.unshift(cur);
@@ -2088,7 +2089,7 @@ function drawDetail(force) {
       const leafAp = apChain[apChain.length - 1];
       if (viaNodeData) pushHop(viaNodeData, apWireLabel(leafAp), !d.offline);
     } else if (viaNodeData) {
-      pushHop(viaNodeData, apWireLabel(apn), !d.offline);
+      pushHop(viaNodeData, apWireLabel(leafApNode), !d.offline);
     }
     pushHop(devNodeData, wire1, !d.offline);
   }
