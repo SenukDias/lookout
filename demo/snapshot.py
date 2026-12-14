@@ -1,13 +1,14 @@
 """Builds the static demo in demo/public: the dashboard (router/www) plus one snapshot of what
-dev/mock.py answers, taken when this runs. demo.js answers the page's API calls from that snapshot
-in the browser, so the demo needs no server.
+dev/mock.py answers (enriched with Lookout-Mxv 30-day per-device flow history), taken when this
+runs. demo.js answers the page's API calls from that snapshot in the browser, so the demo needs
+no server.
 
   python3 demo/snapshot.py
 
 Every GET the pages make is asked of the mock once (op=state several times, so live numbers move)
 and saved in public/demo-data.json; demo.js is stamped with the snapshot's time, which becomes the
 page's clock, so an old snapshot still reads as "now"."""
-import io, json, os, re, shutil, sys, time
+import hashlib, io, json, os, random, re, shutil, sys, time
 
 os.environ['TZ'] = 'Asia/Kolkata'   # the fixture is a home in India: its days and evenings line up
 time.tzset()
@@ -39,8 +40,89 @@ def ask(path):
     return [int(head.split(b' ')[1]), json.loads(body or b'{}')]
 
 
+def enrich_day(dt, day_doc, dev_meta, now_ts, is_recent):
+    """Add MvX per-device rx/tx/hr/ab2/dom2/dst2/flw so 30-day device history and Live Activity work."""
+    r = random.Random('mvx-' + dt)
+    devs = day_doc.get('dev') or {}
+    y, m, dd = map(int, dt.split('-'))
+    day_start = int(time.mktime((y, m, dd, 0, 0, 0, 0, 0, -1)))
+    day_end = min(int(now_ts), day_start + 86390)
+    tot_rx, tot_tx = 0, 0
+    for mac, x in devs.items():
+        if not isinstance(x, dict):
+            continue
+        b = int(x.get('b') or 0)
+        if b <= 0:
+            continue
+        tx = max(int(b * (0.06 + r.random() * 0.08)), 1024)
+        rx = max(b - tx, 1024)
+        x['rx'] = rx
+        x['tx'] = tx
+        tot_rx += rx
+        tot_tx += tx
+
+        # 24-hour distribution
+        hr = {}
+        weights = [0.2 if h < 7 else (1.5 if 19 <= h <= 23 else 0.9) for h in range(24)]
+        max_h = time.localtime(now_ts).tm_hour if dt == time.strftime('%Y-%m-%d', time.localtime(now_ts)) else 23
+        wsum = sum(weights[:max_h + 1]) or 1.0
+        for h in range(max_h + 1):
+            frac = (weights[h] / wsum) * (0.8 + r.random() * 0.4)
+            hr[str(h)] = [int(rx * frac), int(tx * frac)]
+        x['hr'] = hr
+
+        # Per-app breakdown (ab2: [rx, tx, flows, last_ts])
+        apps = x.get('app') if isinstance(x.get('app'), dict) else {}
+        ab2 = {}
+        app_sum = sum(apps.values()) or 1
+        for ap, cnt in apps.items():
+            share = cnt / app_sum
+            arx = int(rx * share)
+            atx = int(tx * share)
+            ts = r.randint(max(day_start, day_end - 21600), day_end)
+            ab2[ap] = [arx, atx, max(1, int(cnt)), ts]
+        if not ab2:
+            ab2['Other'] = [rx, tx, max(1, int(x.get('q') or 1)), day_end]
+        x['ab2'] = ab2
+
+        # Per-domain and destination breakdown (dom2 / dst2)
+        doms = x.get('dom') if isinstance(x.get('dom'), dict) and x.get('dom') else {}
+        if not doms:
+            ip4 = (dev_meta.get(mac) or {}).get('ip4')
+            src_doms = mock.DOMS.get(ip4, []) if ip4 else []
+            if src_doms:
+                doms = {dm: max(1, cnt * r.randint(2, 8)) for dm, cnt in src_doms}
+            else:
+                doms = {'connectivitycheck.gstatic.com': 12, 'api.github.com': 6}
+            x['dom'] = doms
+        dom2, dst2, flw = {}, {}, []
+        dom_items = sorted(doms.items(), key=lambda kv: -kv[1])[:10]
+        dom_sum = sum(v for _, v in dom_items) or 1
+        for idx, (dm, cnt) in enumerate(dom_items):
+            share = cnt / dom_sum
+            drx = int(rx * share)
+            dtx = int(tx * share)
+            ts = r.randint(max(day_start, day_end - 3600 if is_recent else day_end - 28800), day_end)
+            dom2[dm] = [drx, dtx, max(1, int(cnt)), ts]
+            ip = f'104.{16 + (idx * 7) % 100}.{20 + (sum(ord(c) for c in dm) % 200)}.{10 + idx}'
+            dst2[f'{dm}|{ip}'] = [drx, dtx, max(1, int(cnt)), ts]
+            if is_recent and len(flw) < 12:
+                ap = mock.appof(dm) or next(iter(apps), 'Web')
+                flw.append([ts, ap, dm, ip, 'tcp' if idx % 4 else 'udp', 443, max(4096, drx // 4), max(512, dtx // 4)])
+        x['dom2'] = dom2
+        x['dst2'] = dst2
+        if flw:
+            x['flw'] = sorted(flw, key=lambda row: -row[0])
+
+    if tot_rx > 0:
+        day_doc['rx'] = max(int(day_doc.get('rx') or 0), tot_rx)
+    if tot_tx > 0:
+        day_doc['tx'] = max(int(day_doc.get('tx') or 0), tot_tx)
+
+
 now = time.time()
 days = [time.strftime('%Y-%m-%d', time.localtime(now - 86400 * i)) for i in range(40)]
+days_30 = sorted(days[:31])
 paths = ['/api/x?op=ins', '/api/x?op=ins&map=1', '/api/x?op=wifi', '/api/x?op=channels', '/api/x?op=sync',
          '/api/x?op=vpn', '/api/x?op=perf', '/api/x?op=update',
          '/api/x?op=history_hello', '/api/x?op=remote', '/api/x?op=doctor',
@@ -52,7 +134,45 @@ real_time = time.time
 for i in range(60, 0, -1):   # Live connections fill up one poll at a time: play the last few minutes first
     time.time = lambda t=now - i * 4: t; ask('/api/x?op=state')
 time.time = real_time
-data = {'t': int(now * 1000), 'a': {p: ask(p) for p in paths}, 's': [ask('/api/x?op=state')[1] for _ in range(4)]}
+answers = {p: ask(p) for p in paths}
+states = [ask('/api/x?op=state')[1] for _ in range(4)]
+
+# Enrich states with full 30-day list, active feed, and per-device using/flows for Live Activity
+dev_meta = {d['mac']: d for d in (states[0].get('devices') or [])}
+for idx, st in enumerate(states):
+    st['days'] = days_30
+    feed = list(st.get('feed') or [])
+    for d in (st.get('devices') or []):
+        ip4 = d.get('ip4')
+        doms = mock.DOMS.get(ip4, [])
+        if doms:
+            apps_seen = []
+            sites_seen = []
+            flows = list(d.get('flows') or [])
+            for dm, cnt in doms[:5]:
+                ap = mock.appof(dm)
+                if ap and ap not in [x[0] for x in apps_seen]:
+                    apps_seen.append([ap, max(1, cnt // 10)])
+                elif not ap and dm not in [x[0] for x in sites_seen]:
+                    sites_seen.append([dm, max(1, cnt // 10)])
+                if len(flows) < 4:
+                    flows.append([dm, 'tcp', 443, (cnt * 12000) + idx * 1500, ap or None])
+                if len(feed) < 40:
+                    feed.append([int(now) - len(feed) * 5, ip4, dm, 'tcp', 443, cnt * 8500])
+            u = d.setdefault('using', {'apps': [], 'sites': [], 'ips': 2, 'p2p': None, 'cast': None, 'castto': None, 'media': []})
+            if not u.get('apps'):
+                u['apps'] = apps_seen
+            if not u.get('sites'):
+                u['sites'] = sites_seen
+            d['flows'] = flows
+    st['feed'] = sorted(feed, key=lambda f: -f[0])[:60]
+
+for idx, dt in enumerate(days):
+    resp = answers.get(f'/api/x?op=day&date={dt}')
+    if resp and resp[0] == 200 and isinstance(resp[1], dict):
+        enrich_day(dt, resp[1], dev_meta, now, is_recent=(idx < 3))
+
+data = {'t': int(now * 1000), 'a': answers, 's': states}
 
 out = os.path.join(HERE, 'public')
 shutil.rmtree(out, ignore_errors=True)
@@ -60,11 +180,29 @@ shutil.copytree(os.path.join(ROOT, 'router', 'www'), out)
 with open(os.path.join(out, 'demo-data.json'), 'w') as f: json.dump(data, f, separators=(',', ':'))
 js = open(os.path.join(HERE, 'demo.js')).read().replace('__SNAPSHOT_MS__', str(data['t']))
 with open(os.path.join(out, 'demo.js'), 'w') as f: f.write(js)
+
+# Stamp ?v=<md5> and lookout-version onto html pages like packaging/stage.sh
+ver_path = os.path.join(ROOT, 'packaging', 'VERSION')
+ver = open(ver_path).read().strip() if os.path.isfile(ver_path) else ''
+hashes = {}
+for fn in os.listdir(out):
+    if fn.endswith(('.js', '.css')) and fn != 'demo.js':
+        hashes[fn] = hashlib.md5(open(os.path.join(out, fn), 'rb').read()).hexdigest()[:8]
+
 tag = '<script src="demo.js"></script>\n<link rel="preload" href="demo-data.json" as="fetch" crossorigin>\n'
 for page in ('index.html', 'setup.html'):
     p = os.path.join(out, page); s = open(p).read()
     s, n = re.subn(r'(<title>[^<]*</title>\n)', lambda m: m.group(1) + tag, s, count=1)
     if n != 1: raise SystemExit(f'snapshot.py: no <title> line in {page}')
+    if ver:
+        s = s.replace('<meta name="lookout-version" content="">', f'<meta name="lookout-version" content="{ver}">')
+    for fn, h8 in hashes.items():
+        s = s.replace(f'src="{fn}"', f'src="{fn}?v={h8}"').replace(f'href="{fn}"', f'href="{fn}?v={h8}"')
     open(p, 'w').write(s)
+
+# GitHub Pages SPA fallback + bypass Jekyll processing
+shutil.copyfile(os.path.join(out, 'index.html'), os.path.join(out, '404.html'))
+open(os.path.join(out, '.nojekyll'), 'w').close()
+
 print(f'demo/public: {len(data["a"])} answers, {len(data["s"])} states, '
       f'{os.path.getsize(os.path.join(out, "demo-data.json")) // 1024} KiB of data')
