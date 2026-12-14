@@ -880,6 +880,10 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
          /hit = N\.filter/.test(chs) && /N = nbs\(R\)/.test(chs), /Your access points \(\$\{Y\.length\}\)/.test(chs), /uses'\} \$\{c\.cs\.length > 1 \? 'these channels' : 'this channel'\} too/.test(chs)], [true, true, true, true, true]);
       check("ui: a device with no name is called by its maker (TP-Link 70:93:89), never 'Device' when the maker is known",
         [/\$\{MAKER\[OUI\[\(d\.mac \|\| ''\)\.slice\(0, 8\)\]\] \|\| 'Device'\} \$\{d\.mac\.slice\(-8\)\}/.test(app), /tplink: 'TP-Link'/.test(app)], [true, true]);
+      const classifyDevice = vm.runInNewContext(app.slice(app.indexOf("const OUI ="), app.indexOf("const devIcon =")) + "\nclassify");
+      check("ui: Sony Interactive Entertainment prefix suggests hardware without assuming a model or matching a private address",
+        [classifyDevice({ mac: "90:47:48:00:00:01" }).kind, classifyDevice({ mac: "92:47:48:00:00:01" }).brand,
+         classifyDevice({ mac: "90:47:48:00:00:01", name: "Family room" }).label], ["Likely PlayStation hardware", null, "Family room"]);
       check("ui: the device page names its access point twice at most (the line under the name, the path), a wired one behind it as on it, cable port lan2",
         [/<span>Access point<b>/.test(app), /wired && d\.node \? hop\(svgI\('ap'\), esc\(apName\(d\)\), d\.port \? `Cable, port \$\{esc\(d\.port\)\}`/.test(app), /`Wired\$\{d\.node \? `, on \$\{apName\(d\)\}` : ''\}/.test(app)], [false, true, true]);
       check("ui: the Wi-Fi page measures from the access point a device is on and saves which one", [/W\.meas\.node = s\.node \|\| null/.test(wf), /\.\.\.\(m\.node \? \{ node: m\.node \} : \{\}\)/.test(wf), /measured by \$\{esc\(apNm\(sta\.node\)\)\}/.test(wf)], [true, true, true]);
