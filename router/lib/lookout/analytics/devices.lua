@@ -45,7 +45,7 @@ function M.erase(mac)
   for _, k in ipairs({ "devspark", "retry", "lastip", "sigwarn", "heavy" }) do live[k][mac] = nil end
 end
 
-local function devices_step(t, dt, st)
+local function devices_step(t, dt, st, ports, prates, flow_ok)
   pcall(MD.tick, t)
   -- devices
   local b = math.floor(t / DEVB) * DEVB
@@ -207,6 +207,43 @@ local function devices_step(t, dt, st)
   end
   -- (a device seen on an access point: kept while it is listed or in the offline list)
   for mac in pairs(L.apseen or {}) do if not st[mac] and not P.seen[mac] then L.apseen[mac] = nil end end
+  -- wired / non-Wi-Fi LAN hosts with a live rate source (switch/bridge port, conntrack flows, or nlbwmon):
+  -- accumulate daily bytes, 15-min activity buckets, per-minute history, and sparklines just like Wi-Fi stations
+  if dt > 0 then
+    local seen_w = {}
+    local function wired_acct(mac, key)
+      if st[mac] or seen_w[mac] or (L.privacy and L.privacy[mac]) then return end
+      seen_w[mac] = true
+      local port = ports and ports[mac]
+      local r = (port and prates and prates[port])
+                or (key and flow_ok and L.flowrate and L.flowrate[key])
+                or (L.nlbwrate and L.nlbwrate[mac])
+      if not r then
+        -- Keep 15-min activity buckets time-aligned during idle intervals for tracked wired devices
+        if P.dev[mac] and P.dev[mac].wlast then
+          P.dev[mac].wlast = math.floor(t)
+          if not devacc.b[mac] then devacc.b[mac] = { bytes = 0, sig = 0, n = 0 } end
+        end
+        return
+      end
+      local down, up = r.down or 0, r.up or 0
+      local mm = H.minute.dev[mac] or { d = 0, u = 0 }; H.minute.dev[mac] = mm
+      mm.d = mm.d + down * dt / 8; mm.u = mm.u + up * dt / 8
+      if (down + up) / 8 > 2000 then mm.a = (mm.a or 0) + dt end
+      local sp = live.devspark[mac] or {}
+      ring(sp, r2(down / 1e6), 30); live.devspark[mac] = sp
+      local pd = P.dev[mac] or { act = {}, sig = {}, first = math.floor(t) }
+      pd.wlast = math.floor(t)
+      P.dev[mac] = pd
+      local da = devacc.b[mac] or { bytes = 0, sig = 0, n = 0 }; devacc.b[mac] = da
+      local b_tot = (down + up) * dt / 8
+      insq.bsince[mac] = (insq.bsince[mac] or 0) + b_tot; insq.usince[mac] = (insq.usince[mac] or 0) + up * dt / 8
+      da.bytes = da.bytes + b_tot
+      local dd = Days.daydev(mac); dd.b = dd.b + math.floor(b_tot)
+    end
+    for mac, ip in pairs(L.mac2ip or {}) do wired_acct(mac, ip) end
+    for mac in pairs(L.v6only or {}) do wired_acct(mac, mac) end
+  end
   BX.push(t, bbs)
   if roll then
     for mac, da in pairs(devacc.b) do
@@ -219,13 +256,18 @@ local function devices_step(t, dt, st)
     devacc = { start = b, b = {} }
   end
 
-  -- offline devices seen in the last 24 h
+  -- offline devices seen in the last 24 h (and prune stale wired P.dev entries)
   local offline = {}
   for mac, ts in pairs(P.seen) do
     if not st[mac] then
       if t - ts > 86400 then P.seen[mac] = nil; P.dev[mac] = nil
       else offline[#offline + 1] = { mac = mac, last = ts, name = L.names[mac], ip = L.mac2ip[mac], blocked = (cfg.topology ~= "ap" and L.blocked[mac]) or false, md = MD.info(L.mac2ip[mac]),
                                      seg = P.dev[mac] and P.dev[mac].seg } end
+    end
+  end
+  for mac, pd in pairs(P.dev) do
+    if not st[mac] and not P.seen[mac] and type(pd) == "table" and pd.wlast and t - pd.wlast > 86400 then
+      P.dev[mac] = nil
     end
   end
 

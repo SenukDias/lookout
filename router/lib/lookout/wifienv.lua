@@ -224,7 +224,14 @@ function M.plan(doc, a, now, last)
     if R.band == "5" and not w then w = tonumber(R.width_set_mhz) end
   end
   if not ch then return nil, "channel" end
-  if w and not (WIDTHS[R.band] or {})[w] then return nil, "width" end
+  if w then
+    local okw = (WIDTHS[R.band] or {})[w]
+    if okw and type(R.widths_mhz) == "table" and #R.widths_mhz > 0 then
+      okw = false
+      for _, sw in ipairs(R.widths_mhz) do if tonumber(sw) == w then okw = true; break end end
+    end
+    if not okw then return nil, "width" end
+  end
   local cs = M.block(R.band, ch, w)
   if not cs then return nil, "width" end
   local al = {}

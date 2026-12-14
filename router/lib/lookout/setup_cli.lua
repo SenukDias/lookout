@@ -155,7 +155,7 @@ function M.run(a, env)
   for _, c in ipairs(consents) do if c == "dns_restart" then has_dns = true end end
   for _, x in ipairs(p.actions) do
     if x.id == "dns_restart" and not a.auto and not a.answers and not has_dns then
-      local w = ask(say, "DNS activity restarts DNS once (about 1 s without DNS). When: now, 04:00 or never", "04:00")
+      local w = ask(say, "DNS activity restarts DNS once (a few seconds without DNS). When: now, 04:00 or never", "04:00")
       if w == "now" or w == "04:00" then consents[#consents + 1] = "dns_restart"; schedule.dns_restart = w end
     elseif x.consent ~= SETUP.NULL and x.consent and x.kind == "install" and not a.auto and not a.answers then
       if yes(say, x.text .. "?", false) then consents[#consents + 1] = x.consent end
@@ -170,6 +170,7 @@ function M.run(a, env)
   if not a.auto and not a.answers and not a.yes and not yes(say, "Apply?", true) then say("Nothing was changed."); return 1 end
   local ctx = SETUPD.step_ctx(cfg, base, cfg.run_dir, d, probes, rep, nil)
   ctx.inventory = inv
+  ctx.cli = true   -- no Retry here: setup.lua's dns_restart step keeps no memory and words its failures for a second run
   ctx.progress = function(j)
     for _, s in ipairs(j.steps) do if s.status == "running" and not s.said then s.said = true; io.write("  ", s.text, " ... "); io.flush() end
       if s.said and s.status ~= "running" and not s.done_said then s.done_said = true; say(s.status, s.detail and s.detail ~= SETUP.NULL and (": " .. s.detail) or "") end end

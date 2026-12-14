@@ -100,6 +100,68 @@ function M.parse_phy(t, band)
   return out
 end
 
+-- Supported channel widths (MHz) for `band` parsed from `iw phy <phy> info`.
+-- Returns a sorted array (e.g. {20, 40, 80}) when hardware capability lines are present,
+-- or nil when the output has no decoded capability section (so callers fall back to band defaults).
+function M.parse_phy_widths(t, band)
+  if type(t) ~= "string" or t == "" or not band then return nil end
+  local blocks, cur = {}, nil
+  for line in t:gmatch("[^\n]+") do
+    if line:match("^%s*Band %d+:") then
+      cur = { lines = {}, band = nil }
+      blocks[#blocks + 1] = cur
+    elseif cur then
+      cur.lines[#cur.lines + 1] = line
+      if not cur.band then
+        local f = line:match("%* (%d+)[%.%d]* MHz %[%d+%]")
+        if f then local _, b = W.freq_ch(tonumber(f)); cur.band = b end
+      end
+    end
+  end
+  local legal = band == "2.4" and { 20, 40 } or band == "6" and { 20, 40, 80, 160, 320 } or { 20, 40, 80, 160 }
+  local w, decoded, he_seen, he_decoded = { [20] = true }, false, false, false
+  for _, blk in ipairs(blocks) do
+    if blk.band == band then
+      for _, line in ipairs(blk.lines) do
+        if line:find("HT20/HT40", 1, true) then decoded = true; w[40] = true
+        elseif line:find("HT20", 1, true) then decoded = true end
+        if line:find("VHT Capabilities", 1, true) then decoded = true; w[40], w[80] = true, true end
+        if line:find("Supported Channel Width:", 1, true) then
+          decoded = true
+          if not line:find("neither 160", 1, true) and (line:find("160", 1, true) or line:find("80+80", 1, true)) then
+            w[40], w[80], w[160] = true, true, true
+          end
+        end
+        if line:find("HE PHY Capabilities", 1, true) then he_seen = true end
+        if line:find("HE40/2.4GHz", 1, true) or line:find("40MHz/2%.4GHz") then
+          decoded, he_decoded = true, true
+          if band == "2.4" then w[40] = true end
+        end
+        if line:find("HE40/HE80/", 1, true) or line:find("40/80MHz", 1, true) then
+          decoded, he_decoded = true, true
+          if band ~= "2.4" then w[40], w[80] = true, true end
+        end
+        if line:find("HE160/", 1, true) or line:find("HE160/HE80+80/", 1, true)
+           or line:find("160MHz/5GHz", 1, true) or line:find("160/80+80MHz/5GHz", 1, true) then
+          decoded, he_decoded = true, true
+          if band ~= "2.4" then w[40], w[80], w[160] = true, true, true end
+        end
+        if line:find("320MHz", 1, true) then
+          decoded, he_decoded = true, true
+          if band == "6" then w[40], w[80], w[160], w[320] = true, true, true, true end
+        end
+      end
+    end
+  end
+  -- If an older `iw` prints HE PHY Capabilities only as raw hex without decoded width strings,
+  -- don't cap a 5/6 GHz Wi-Fi 6/7 radio based on VHT alone.
+  if he_seen and not he_decoded and band ~= "2.4" then return nil end
+  if not decoded then return nil end
+  local out = {}
+  for _, mhz in ipairs(legal) do if w[mhz] then out[#out + 1] = mhz end end
+  return #out > 0 and out or nil
+end
+
 function M.uci_radio(st, ifn)
   if type(st) ~= "table" then return {} end
   for _, r in pairs(st) do
@@ -186,9 +248,11 @@ function M.radios(ctx)
       end
     end
     local busy = M.parse_survey(sys.sh("iw dev " .. i.id .. " survey dump"))
+    local phy_txt = i.phy and sys.sh("iw phy " .. i.phy .. " info") or nil
     out[#out + 1] = { id = i.id, band = band, ssid = i.ssid, channel = ch or i.channel, width_mhz = i.width,
                       width_set_mhz = u.width_set_mhz, channel_set = u.channel_set,
-                      allowed = i.phy and M.parse_phy(sys.sh("iw phy " .. i.phy .. " info"), band) or {},
+                      widths_mhz = phy_txt and M.parse_phy_widths(phy_txt, band) or nil,
+                      allowed = phy_txt and M.parse_phy(phy_txt, band) or {},
                       busy = busy, busy_src = next(busy) and "survey" or nil, nets = nets,
                       scanned_at = newest and math.floor(ctx.now - newest / 1000) or nil }
   end

@@ -617,3 +617,30 @@ T.test("api: conditional rev returns 204 when unchanged, fast=1 skips stale wait
   os.execute("rm -rf " .. S.tmp)
   if not ok then error(err, 0) end
 end)
+
+T.test("api: op=wifi reads local station from collector wifi-live.json in spooled mode and resolves IPv4-mapped/IPv6 clients", function()
+  local J = require "luci.jsonc"
+  local S = site()
+  local now = os.time()
+  local MAC = "02:00:5e:00:11:22"
+  T.writef(S.run .. "/state.json", J.stringify({
+    v = 2, ts = now,
+    devices = { { mac = MAC, ip4 = "192.168.1.44", ip6 = { "fd00::44" },
+                  link = { type = "wifi", band = "5", ssid = "Home5G", signal_dbm = -58, tx_rate_bps = 433e6, rx_rate_bps = 390e6 } } },
+  }))
+  T.writef(S.run .. "/wifi-live.json", J.stringify({
+    t = now, sta = { [MAC] = { sig = -54, band = "5", ssid = "Home5G", link = 433, rx = 390, txp = 100, txr = 2, idle = 50 } },
+  }))
+  local call = inproc(S.base, { spool = true, wait = 0 })
+  local st1, j1 = call({ QUERY_STRING = "op=wifi", HTTP_COOKIE = "lookout_key=k3y", REMOTE_ADDR = "::ffff:192.168.1.44" })
+  T.eq(st1, "200 OK")
+  T.eq(j1.ip, "192.168.1.44"); T.eq(j1.mac, MAC)
+  T.ok(j1.sta ~= nil and j1.sta.sig == -54 and j1.sta.band == "5", "local station read from wifi-live.json")
+  T.ok(require("lookout.sys").stat(S.run .. "/wifi.want") ~= nil, "wifi.want touched for collector")
+  os.remove(S.run .. "/wifi-live.json")
+  local st2, j2 = call({ QUERY_STRING = "op=wifi", HTTP_COOKIE = "lookout_key=k3y", REMOTE_ADDR = "fd00::44" })
+  T.eq(st2, "200 OK")
+  T.eq(j2.mac, MAC)
+  T.ok(j2.sta ~= nil and j2.sta.sig == -58, "falls back to state.json on first poll")
+  os.execute("rm -rf " .. S.tmp)
+end)

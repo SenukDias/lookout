@@ -3,6 +3,17 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## 1.0.5
+
+- **USB history free-space check** (#57): check storage space on the active history drive (`data_dir` / USB mount) instead of router flash, eliminating false "low space" warnings when history is stored on USB.
+- **Wired device & WAN speed on `swconfig` routers with flow offloading** (#57): read single-MAC `swconfig` LAN ports via `arl_table` + MIB counters, accumulate daily/minute/sparkline bytes for wired devices, and support optional `wan_port` and `device_ports` in `config network 'network'`.
+- **Wi-Fi hardware channel widths** (#57): detect actual HT/VHT/HE/EHT supported widths from `iw phy <phy> info` so unsupported widths (such as 160 MHz on 802.11ac Wave 1 / QCA9880 radios) are hidden from radio cards, excluded from channel suggestions, and rejected by `chan_set`.
+- **Dashboard Wi-Fi traffic with Access Points** (#57): include validated client Wi-Fi download bytes from wired-backhaul paired access points in the main dashboard's Wi-Fi traffic history and totals.
+- **ISP ping on Static/DHCP IPv4 WAN** (#57): fall back to the WAN default-route gateway when no PPPoE peer address exists.
+- **Wi-Fi coverage on the router's own Wi-Fi** (#57): serve 1-second local station readings from the root collector (`wifi-live.json`) so the unprivileged `lookout` web user no longer shows a blank gauge; normalize `::ffff:` IPv4-mapped IPv6 addresses, skip incomplete ARP entries, and resolve IPv6 clients.
+- **Stale dashboard HTML after upgrade & transient topology guard** (#57): stamp build version into packaged HTML and emit `version` in `state.json` for a single cache-busting reload when stale HTML is cached; preserve configured router topology across transient missing WAN probes.
+- **Setup dnsmasq recovery** (#65): verify a new dnsmasq daemon is running after enabling DNS query logging, recover a stopped dnsmasq automatically, and make **Retry failed step** redo the restart cleanly.
+
 ## 1.0.4
 
 - Using now: live per-app speeds, media-CDN gating, and conntrack skip fix
@@ -41,6 +52,18 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ### Fixed
 
+- **Setup**: turning on DNS query logging now checks that a new dnsmasq is running after the
+  restart, instead of trusting the restart's exit code. If a running dnsmasq stops during the
+  restart, setup starts it once. **Retry failed step** now restarts or starts dnsmasq again
+  where the step left it, rather than reporting query logging as on while the old dnsmasq still
+  runs. Failure messages say what state dnsmasq is in and give the command to run on the router.
+- The wizard and the DNS check now say a dnsmasq restart stops DNS for a few seconds, not about
+  one second.
+- **Setup**: after **Continue without it**, a left-out DNS step now says what happened and the one
+  command to run on the router, instead of telling you to press a Retry button that is no longer
+  there.
+- **Setup**: after `lookout setup --reset`, opening the new setup link in the same browser tab now
+  starts setup from the first step, instead of showing the earlier run's result or First data.
 - **Using now** and **Insights**: idle background apps keeping control sockets open (such as
   Netflix or YouTube on a TV) no longer steal streaming attribution from active apps or mirror
   streams; major streaming and download apps now require an open media-delivery connection when

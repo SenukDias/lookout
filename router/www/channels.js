@@ -74,9 +74,13 @@ const busyOf = (R, c) => { const v = obj(R.busy)[String(c)]; return v == null ? 
    channels 1, 6 and 11 (the three that do not overlap) */
 function choices(R) {
   const b = R.band, al = allowed(R), N = nbs(R), Y = yoursOf(R), set = +R.width_set_mhz || +R.width_mhz;
+  const sup = Array.isArray(R.widths_mhz) && R.widths_mhz.length ? R.widths_mhz.map(Number) : null;
   let C0 = [];
-  if (b === '5') G5.forEach(g => [160, 80].forEach(w => { for (let i = 0; i + w / 20 <= g.length; i += w / 20) C0.push([g[i], w]); }));
-  else C0 = [[1, 20], [6, 20], [11, 20]];
+  if (b === '5') {
+    const ws = sup ? [160, 80].filter(w => sup.includes(w)) : [160, 80];
+    if (!ws.length) ws.push(+R.width_mhz || 40);
+    G5.forEach(g => ws.forEach(w => { for (let i = 0; i + w / 20 <= g.length; i += w / 20) C0.push([g[i], w]); }));
+  } else C0 = [[1, 20], [6, 20], [11, 20]];
   return C0.filter(([ch, w]) => chans(b, ch, w).every(c => al.includes(c))).map(([ch, w]) => {
     const cs = chans(b, ch, w), rg = range(b, ch, w), hit = N.filter(r => crosses(rg, range(b, r.ch, r.width_mhz, r.below))), aps = Y.filter(r => crosses(rg, range(b, r.ch, r.width_mhz, r.below)));
     const bs = cs.map(c => busyOf(R, c)).filter(v => v != null);

@@ -47,7 +47,13 @@ const num = v => typeof v === 'number' && isFinite(v);
 const mbpsOr = v => v == null ? '—' : mbps(v);   // a device with no rate source shows a dash, never 0
 const mb = b => kb(b / 1024);                      // bytes, shown the way the kB figures always were
 const BANDS = ['5', '2.4', '6'];
-const widths = b => b === '2.4' ? [20, 40] : b === '6' ? [20, 40, 80, 160, 320] : [20, 40, 80, 160];
+const widths = (b, r) => {
+  const def = b === '2.4' ? [20, 40] : b === '6' ? [20, 40, 80, 160, 320] : [20, 40, 80, 160];
+  const list = r && Array.isArray(r.widths_mhz) && r.widths_mhz.length ? [...r.widths_mhz] : def;
+  const cur = r && +r.width_mhz;
+  if (cur && !list.includes(cur)) { list.push(cur); list.sort((a, c) => a - c); }
+  return list;
+};
 const CONN = { '5': '5 GHz', '2.4': '2.4 GHz', '6': '6 GHz', wired: 'Wired', up: 'On the main router', unknown: 'Other' };
 const connOf = d => away(d) ? 'up' : d.link === 'wifi' ? d.band || 'unknown' : d.link;
 const connName = k => k === 'up' ? AWAY() : CONN[k];
@@ -319,7 +325,19 @@ async function poll(force) {
       const sig = stateSig(raw);
       // skip model rebuild + DOM repaint when the collector snapshot has not changed since last render
       if (force || !D || !lastStateRendered || !sig || sig !== lastStateSig) {
-        D = window.LOOKOUT_MODEL.load(raw); apNote(D.ap); prep();
+        D = window.LOOKOUT_MODEL.load(raw);
+        // If an intermediate cache served an older HTML after an upgrade, force one cache-busting reload.
+        const pageVer = (document.querySelector('meta[name="lookout-version"]') || {}).content || '';
+        if (pageVer && D.version && pageVer !== D.version) {
+          let reloaded = null;
+          try { reloaded = sessionStorage.getItem('lookout_reloaded_ver'); } catch (e) {}
+          if (reloaded !== D.version) {
+            try { sessionStorage.setItem('lookout_reloaded_ver', D.version); } catch (e) {}
+            const u = new URL(location.href); u.searchParams.set('_v', D.version);
+            busy = false; location.replace(u.toString()); return;
+          }
+        }
+        apNote(D.ap); prep();
         // don't wipe text the user is selecting to copy; a selection left behind (15 s untouched, or the tab
         // just came back) no longer holds the page still, or it would never update again
         const s = getSelection();
@@ -609,10 +627,10 @@ function hser() {
   return [{ k: 'd', a: cut(h.d), col: '--cat-1', name: 'Download', unit: 'Mbps', fill: true }, { k: 'u', a: cut(h.u), col: '--cat-2', name: 'Upload', unit: 'Mbps' }];
 }
 function drawChartHead() {
-  if ((S.series === 'flows' && !D.has('flows')) || (S.series === 'wifi' && !D.has('wifi'))) S.series = 'wan';
+  if ((S.series === 'flows' && !D.has('flows')) || (S.series === 'wifi' && !wifiAny())) S.series = 'wan';
   const wifiOnly = D.ap && D.uplink && D.uplink.counted === 'wifi';   // then the first series already is the Wi-Fi
   if (S.series === 'wifi' && wifiOnly) S.series = 'wan';
-  document.querySelectorAll('#cTab .chip').forEach(b => { b.hidden = (b.dataset.s === 'flows' && !D.has('flows')) || (b.dataset.s === 'wifi' && (!D.has('wifi') || wifiOnly)); if (b.dataset.s === 'wan') b.textContent = wanName(); });
+  document.querySelectorAll('#cTab .chip').forEach(b => { b.hidden = (b.dataset.s === 'flows' && !D.has('flows')) || (b.dataset.s === 'wifi' && (!wifiAny() || wifiOnly)); if (b.dataset.s === 'wan') b.textContent = wanName(); });
   $('cTab').hidden = [...$('cTab').children].filter(b => !b.hidden).length < 2;   // one choice is no choice
   $('cH2').textContent = wifiOnly ? 'Wi-Fi traffic' : 'Traffic';
   const [N, step, name] = HR[S.range], rawTt = D.history.totals[S.range], tt = (() => {
@@ -735,7 +753,7 @@ function drawWho() {
   placeRadios(alone);
   const wired = devs.filter(d => d.link === 'wired').length;
   put('tRn', D.radios.length ? plural(D.radios.length, 'radio') : '');
-  put('tRad', D.radios.map(x => { const b = x.band, n = devs.filter(d => d.band === b && !d.node).length, opts = widths(b);
+  put('tRad', D.radios.map(x => { const b = x.band, n = devs.filter(d => d.band === b && !d.node).length, opts = widths(b, x);
     return `<button data-go="radios" aria-label="${b} GHz, ${esc(x.ssid)}, channel ${esc(x.channel)}, ${esc(x.width_mhz)} MHz wide, ${plural(n, 'device')}"><span class="sq">${svgI('radio', 18)}</span>
       <span class="l1"><b>${b} GHz</b><span>${plural(n, 'device')}</span></span>
       <span class="l2"><span><span class="sen">${esc(x.ssid)}</span> · channel ${esc(x.channel)}</span></span>
@@ -2305,7 +2323,7 @@ function drawRadioBands() {
   if (none && D.apRadios.length) return put('rBands', `<div class="card2" style="grid-column:1 / -1"><div class="th"><h2>Wi-Fi radios</h2></div><p class="note" style="margin:0">This ${BOX()} has no Wi-Fi of its own; showing your access points.</p></div>`);
   if (none) return put('rBands', `<div class="card2" style="grid-column:1 / 3"><div class="th"><h2>Wi-Fi radios</h2></div><div class="wait"><div class="xbig">${D.has('wifi') ? 'No radios reported' : 'Not available'}</div><div class="sub">${D.has('wifi') ? `The ${BOX()} did not list any Wi-Fi radios.` : esc(D.why('wifi'))}</div></div></div>`);
   put('rBands', D.radios.map(r => { const b = r.band, ds = devs.filter(d => d.band === b), ws = ds.filter(d => d.sig), avg = ws.length ? Math.round(ws.reduce((s, d) => s + d.sig, 0) / ws.length) : null;
-    const dn = ds.reduce((s, d) => s + (d.down_bps || 0), 0), up = ds.reduce((s, d) => s + (d.up_bps || 0), 0), on = chOn(r), opts = widths(b), mhz = r.freq_mhz || chMhz(b, r.channel);
+    const dn = ds.reduce((s, d) => s + (d.down_bps || 0), 0), up = ds.reduce((s, d) => s + (d.up_bps || 0), 0), on = chOn(r), opts = widths(b, r), mhz = r.freq_mhz || chMhz(b, r.channel);
     const far = ws.filter(d => d.sig <= -70).length, bad = ds.filter(d => (d.retry || 0) >= 10).sort((x, y) => y.retry - x.retry);
     const ret = LB.map(l => `<span class="h">${l}</span>`).join('') + TH.map((t, i) => { const a = ds.filter(d => (d.retry || 0) >= t && (i === 6 || (d.retry || 0) < TH[i + 1])), cls = i >= 5 ? ' d' : i >= 2 ? ' s' : '', show = a.slice(0, a.length > 8 ? 7 : 8);
       return `<span class="c${a.length ? ' on' : ''}${cls}" role="img" aria-label="${LB[i]} retries: ${plural(a.length, 'device')}">${show.map(d => `<i tabindex="0" data-tip="${esc(`<b>${esc(d._c.label)}</b><br>${(d.retry || 0).toFixed(1)}% of packets resent`)}"></i>`).join('')}${a.length > show.length ? `<span style="font-size:8px">+${a.length - show.length}</span>` : ''}</span>`; }).join('');
@@ -3228,5 +3246,6 @@ function feederPage(main, port) {
 kitTheme(root.dataset.theme, false); setRedact(root.classList.contains('redact')); apFirstPaint(); render();
 // first run (plan 16.2): op=state answers 403 { error: "setup" } until setup is complete and
 // 403 { error: "feeder" } in feeder mode, so boot goes straight to poll() without an extra RTT.
+try { const u = new URL(location.href); if (u.searchParams.has('_v')) { u.searchParams.delete('_v'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } } catch (e) {}
 if (!luciCode) poll();
 })();

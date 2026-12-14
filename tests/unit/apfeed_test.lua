@@ -1128,3 +1128,35 @@ T.test("devices: another access point's station with no address here is listed, 
   os.execute("rm -rf " .. tmp)
   if not ok then error(err, 0) end
 end)
+
+T.test("apfeed: take_wifi_bytes aggregates validated AP station download bytes and drains cleanly", function()
+  local F = require "lookout.apfeed"
+  local tmp = T.tmpdir()
+  F.init({ cfg = { run_dir = tmp, base = tmp } }, { exec = function() end, mono = function() return 100 end, event = function() end, on = true })
+  local MAC = "02:00:5e:00:00:11"
+  local UP = "02:00:5e:00:00:99"
+  F.rate_step("ap1", { stations = {
+    [MAC] = { read_at = 100, read_ap = 100, rx_bytes = 1000, tx_bytes = 10000, ifname = "wlan0", assoc_id = 1, tx_rate = 866e6, rx_rate = 866e6 },
+    [UP]  = { read_at = 100, read_ap = 100, rx_bytes = 1000, tx_bytes = 10000, ifname = "wlan0", assoc_id = 1, uplink = true },
+  } })
+  T.eq(F.take_wifi_bytes(), 0, "first reading has no prior sample")
+  F.rate_step("ap1", { stations = {
+    [MAC] = { read_at = 110, read_ap = 110, rx_bytes = 2000, tx_bytes = 5010000, ifname = "wlan0", assoc_id = 1, tx_rate = 866e6, rx_rate = 866e6 },
+    [UP]  = { read_at = 110, read_ap = 110, rx_bytes = 2000, tx_bytes = 9010000, ifname = "wlan0", assoc_id = 1, uplink = true },
+  } })
+  T.eq(F.take_wifi_bytes(), 5000000, "validated client TX bytes counted, uplink ignored")
+  T.eq(F.take_wifi_bytes(), 0, "drained to zero")
+  -- Wireless-backhaul AP (WDS/repeater with uplink station in st.up) is excluded to avoid double-counting
+  have(F, "ap2", "Repeater", doc({ up = 120, stations = {
+    [UP] = sta({ uplink = true, read_at = 110, read_ap = 110 }),
+  } }))
+  F.merge(120, {}, { now = 120 })
+  F.rate_step("ap2", { stations = {
+    [MAC] = { read_at = 100, read_ap = 100, rx_bytes = 1000, tx_bytes = 10000, ifname = "wlan0", assoc_id = 1, tx_rate = 866e6, rx_rate = 866e6 },
+  } })
+  F.rate_step("ap2", { stations = {
+    [MAC] = { read_at = 110, read_ap = 110, rx_bytes = 2000, tx_bytes = 3010000, ifname = "wlan0", assoc_id = 1, tx_rate = 866e6, rx_rate = 866e6 },
+  } })
+  T.eq(F.take_wifi_bytes(), 0, "wireless-backhaul AP bytes excluded so main router Wi-Fi TX is not double-counted")
+  os.execute("rm -rf " .. tmp)
+end)

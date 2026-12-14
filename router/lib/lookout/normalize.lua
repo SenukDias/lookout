@@ -292,6 +292,13 @@ local function other_devices(L, x, perdom, MD)
         if r then d.down_bps, d.up_bps, d.rate_src = floor(r.down), floor(r.up), "nlbwmon" end
       end
     end
+    if d.rate_src then
+      local pd = L.P and L.P.dev and L.P.dev[mac]
+      local sp = L.live and L.live.devspark and L.live.devspark[mac]
+      if sp then d.spark_down_mbps = sp end
+      if pd and pd.act then d.act = pd.act end
+      if pd and pd.first then d.first_seen = pd.first end
+    end
     d.app_bytes = dev_app_bytes(L, mac)
     out[#out + 1] = d
   end
@@ -325,8 +332,15 @@ function M.build(L, x)
 
   -- router
   local stor, BASE = rsys.storage or {}, cfg.base
-  local data_tier = cfg.data_tier or tier_of(L.storage, BASE)
-  local sd, sr = stor[BASE] or {}, stor["/tmp"] or {}
+  local ss = ST.state
+  local dp = (ss and ss.fallback and ss.ram_dir)
+          or (ss and ss.mode == "ram" and ss.snapshot_dir)
+          or (ss and ss.path)
+          or cfg.data_dir
+          or BASE
+  local spath = (not dp or dp == BASE or dp:sub(1, #BASE + 1) == BASE .. "/") and BASE or dp
+  local data_tier = cfg.data_tier or tier_of(L.storage, spath)
+  local sd, sr = stor[spath] or stor[BASE] or {}, stor["/tmp"] or {}
   local router = {
     model = b.model, vendor = b.vendor, soc = b.soc, firmware = L.vcall("firmware") or b.firmware, openwrt = b.openwrt,
     target = b.target, kernel = b.kernel, hostname = b.hostname,
@@ -335,7 +349,7 @@ function M.build(L, x)
     conntrack = { count = ct.count, max = (ct.max or 0) > 0 and ct.max or nil },
     cpu_hist = rsys.cpuh, mem_hist = rsys.memh,
     storage = {
-      { role = "data", path = BASE, tier = data_tier, total_bytes = sd.total, used_bytes = sd.used, free_bytes = sd.free },
+      { role = "data", path = spath, tier = data_tier, total_bytes = sd.total, used_bytes = sd.used, free_bytes = sd.free },
       { role = "run", path = "/tmp", tier = "ram", total_bytes = sr.total, used_bytes = sr.used, free_bytes = sr.free },
     },
     self = { collector_rss_bytes = kb2b(rsys.self_kb), httpd_rss_bytes = kb2b(rsys.httpd_kb),
@@ -369,7 +383,7 @@ function M.build(L, x)
       bss[#bss + 1] = { ifname = s.ifname, ssid = s.ssid, bssid = s.bssid, segment = s.segment, hidden = s.hidden, stations = nsta[s.ifname] or 0 }
     end
     radios[#radios + 1] = { id = r.id, phy = r.phy, band = r.band, channel = r.channel, freq_mhz = r.freq_mhz, width_mhz = r.width_mhz,
-                            txpower_dbm = r.txpower_dbm, noise_dbm = r.noise_dbm, standard = r.standard, mesh = r.mesh, bss = bss }
+                            widths_mhz = r.widths_mhz, txpower_dbm = r.txpower_dbm, noise_dbm = r.noise_dbm, standard = r.standard, mesh = r.mesh, bss = bss }
   end
   -- the connected access points' radios (apfeed.lua), after this router's: node says whose
   if x.nodes then for _, r in ipairs(require("lookout.apfeed").radios(x.stations)) do radios[#radios + 1] = r end end
@@ -453,9 +467,12 @@ function M.build(L, x)
                shared = (u.port ~= nil and u.counted == "port" and u.port ~= cfg.bridge and not pm.dsa and not (pm.wifi and pm.wifi[u.port])) or nil }
   end
 
+  if not sys.replay and L._ver == nil then
+    L._ver = (sys.readf((cfg.base or "") .. "/VERSION") or ""):match("^%s*(%d+%.%d+%.%d+)") or false
+  end
   local health = require("lookout.health").items({ data_free = sd.free, t = math.floor(t), dns_status = ds })
   local doc = {
-    schema = M.SCHEMA, ts = floor(t), interval_s = x.interval_s,
+    schema = M.SCHEMA, version = (not sys.replay and L._ver) or nil, ts = floor(t), interval_s = x.interval_s,
     caps = L.caps,
     router = router, wan = wan, lan = { segments = segments(x.topo, L.lans) },
     radios = radios, devices = devices, offline = offline,

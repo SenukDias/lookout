@@ -986,7 +986,7 @@ function load(raw) {
   const segments = arr(obj(raw.lan).segments).map(obj), lanSeg = segments.find(s => s.role === 'lan' && s.ip4) || segments.find(s => s.ip4) || segments[0] || {}, ct = obj(r.conntrack), h = obj(raw.history);
   const q = obj(raw.dns), qt = obj(q.today), ab = raw.adblock && typeof raw.adblock === 'object' ? raw.adblock : null;
   const D = {
-    schema: 2, ts: num(raw.ts) || Math.floor(Date.now() / 1000), interval_s: num(raw.interval_s), you,
+    schema: 2, version: str(raw.version), ts: num(raw.ts) || Math.floor(Date.now() / 1000), interval_s: num(raw.interval_s), you,
     router: { model: str(r.model), soc: str(r.soc), firmware: str(r.firmware), kernel: str(r.kernel), hostname: str(r.hostname), uptime_s: num(r.uptime_s),
       cpu_pct: num(r.cpu_pct), load1: num(r.load1), temp_c: num(r.temp_c), mem_total_bytes: num(r.mem_total_bytes), mem_avail_bytes: num(r.mem_avail_bytes),
       conntrack: { count: num(ct.count), max: num(ct.max) }, cpu_hist: nums(r.cpu_hist), mem_hist: nums(r.mem_hist),
@@ -997,7 +997,8 @@ function load(raw) {
       today_tx_bytes: num(w.today_tx_bytes), spark_down_mbps: nums(w.spark_down_mbps), latency_ms: { cloudflare: num(lat.cloudflare), google: num(lat.google), isp: num(lat.isp) } },
     segments,
     radios: arr(raw.radios).map(obj).map(x => { const bss = arr(x.bss).map(obj);
-      return { id: str(x.id), phy: str(x.phy), band: band(x.band), channel: num(x.channel), freq_mhz: num(x.freq_mhz), width_mhz: num(x.width_mhz), txpower_dbm: num(x.txpower_dbm),
+      const ws = Array.isArray(x.widths_mhz) ? x.widths_mhz.map(Number).filter(n => n > 0) : null;
+      return { id: str(x.id), phy: str(x.phy), band: band(x.band), channel: num(x.channel), freq_mhz: num(x.freq_mhz), width_mhz: num(x.width_mhz), widths_mhz: ws && ws.length ? ws : null, txpower_dbm: num(x.txpower_dbm),
         noise_dbm: num(x.noise_dbm), standard: str(x.standard), mesh: x.mesh === true, wifi_tx_bps: num(x.wifi_tx_bps), bss, ssid: str((bss.find(b => b.ssid && !b.hidden) || bss[0] || {}).ssid),
         // (an access point's: its id; one with an id that is not one is left out, not taken for this box's)
         node: x.node == null ? null : AP_ID.test(str(x.node) || '') ? x.node : false, busy_pct: num(x.busy_pct) != null && x.busy_pct >= 0 && x.busy_pct <= 100 ? x.busy_pct : null }; })

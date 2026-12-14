@@ -676,8 +676,10 @@ null there. The first segment is the one that leads to the main router.
 `listed: true` marks the networks whose devices are listed (a router on stock firmware that reads
 every network it serves); absent on the vendor firmware and on an access point.
 
-`radios[]`: `{ id, band, channel, freq_mhz, width_mhz, txpower_dbm, bss[] }` (plus `phy`,
-`noise_dbm`, `standard` when a probe knows them). `id` is the AP interface with `iw`, the
+`radios[]`: `{ id, band, channel, freq_mhz, width_mhz, widths_mhz?, txpower_dbm, bss[] }` (plus `phy`,
+`noise_dbm`, `standard` when a probe knows them). `widths_mhz` lists the channel widths the
+radio's hardware actually supports (from `iw phy <phy> info`, e.g. `[20, 40, 80]` on an 802.11ac
+Wave 1 radio with no 160 MHz support); absent when unknown. `id` is the AP interface with `iw`, the
 OpenWrt radio name (`radio0`) with `wifi_hostapd`.
 Optional `mesh: true` means the probe detected an active 802.11s interface on the radio.
 Absence is not proof that the radio has no mesh interface. Mesh interfaces are not client BSSs.
@@ -942,7 +944,7 @@ first ask waits up to 3 s for it. Building it scans nothing and changes nothing.
 ```
 { v: 1, t, unsupported?: true, pending?: true, error?, can_change?: true,
   change?: { at, radio, band, ch, width?, restore?: true, eta_s },
-  radios: [ { id, band: "2.4"|"5"|"6", ssid?, channel, width_mhz, width_set_mhz?, channel_set?: <ch>|"auto",
+  radios: [ { id, band: "2.4"|"5"|"6", ssid?, channel, width_mhz, width_set_mhz?, widths_mhz?: int[], channel_set?: <ch>|"auto",
               allowed: [ { ch, dfs?: true, barred?: true } ],
               busy: { "<ch>": <% of time busy> }, busy_src?: "survey"|"chan_info",
               nets: [ { bssid, ssid?, ch, width_mhz, below?: true, signal_dbm, gen?: 4|5|6|7 } ],

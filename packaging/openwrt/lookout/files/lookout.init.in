@@ -60,7 +60,7 @@ prepare_dirs() {
 		# requests that may hold a token in private/ (root only)
 		mkdir -p "$run_dir/remote/private"
 		chown "root:$g" "$run_dir/remote"; chmod 0750 "$run_dir/remote"; chmod 0700 "$run_dir/remote/private"
-		for f in viewer mapview channels.want perf.want; do
+		for f in viewer mapview channels.want perf.want wifi.want; do
 			[ -L "$run_dir/$f" ] && rm -f "$run_dir/$f"
 			[ -e "$run_dir/$f" ] || : > "$run_dir/$f"
 			chown "$u:$g" "$run_dir/$f"
