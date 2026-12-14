@@ -10,40 +10,125 @@
 Every device, what it's doing, Wi-Fi health, DNS, an ad blocker and a month of history.<br>
 Served by the router itself. No extra hardware, no cloud account, no telemetry.</p>
 
-## Lookout-Mxv (`v1.0.5-mxv`)
+## Lookout-Mxv
 
 **Lookout-Mxv** is a custom OpenWrt fork/overlay of [TheRohit/lookout](https://github.com/TheRohit/lookout) synced with upstream **`v1.0.5`**.
 
-- **Live Demo**: **[https://rvcool5.github.io/Lookout-Mxv/](https://rvcool5.github.io/Lookout-Mxv/)** (static browser preview with 30-day history, Insights, Live Activity, manual Home Country selector, and Erase Data)
+- **Live Demo**: **[https://rvcool5.github.io/Lookout-Mxv/](https://rvcool5.github.io/Lookout-Mxv/)** (interactive static demo with 30-day history, Insights, Live Activity, manual Home Country selector, and Erase Data)
 
-### What's included in `v1.0.5-mxv` (`lookout-mxv_1.0.5-vr1_all.ipk`)
+### Key Enhancements (`lookout-mxv_1.0.5-vr1_all.ipk`)
 
 - **Upstream `v1.0.5` universal backend support**: full `router/api.lua`, `router/lookoutd.lua`, and `router/lib/lookout/` universal router detection, switch port mapping (`switch.lua`), and probe updates.
 - **30-day history & flow retention**: 30-day `P.seen` scan and extended per-device daily flow tracking (`Days.rec_flow` in `analytics/days.lua` and `analytics/using.lua`), plus `store.days() * 86400` offline device retention (`analytics/devices.lua`).
-- **Insights & Live Activity**: enhanced daily/device Insights reconciliation (`insights.js`) and Live Activity monitoring view (`app.js`).
-- **Manual Home Country selector**: `Home country` selector (`map.js` / `home_cc`) for overriding or pinning your home location on the globe map.
-- **`reset_all` / Erase Data hooks**: full history & device-data reset endpoint (`POST /api/x?op=reset_all` via `api.lua`, `actions.lua`, `commands.lua`, `analytics/privacy.lua`, and `skip_save_on_restart` / `reset_restart` in `lookoutd.lua`) wired to the **Erase all data** control in Settings.
+- **Device Overview, Live Activity & Multi-Hop Topology**: stacked Device Controls VPN selector, live connection & historical flow **Live Activity** tab, and aligned multi-row serpentine **Connection Topology** supporting 5+ chained hops (router, chained APs, VPN).
+- **Insights & Manual Home Country selector**: daily/device Insights reconciliation (`insights.js`) and manual `Home country` picker (`map.js` / `home_cc`) on the globe map.
+- **`reset_all` / Erase Data hooks**: full history & device-data reset endpoint (`POST /api/x?op=reset_all` via `api.lua`, `actions.lua`, `commands.lua`, `analytics/privacy.lua`, and `lookoutd.lua`) wired to the **Erase all data** control in Settings.
 
-### OpenWrt `opkg` install (`lookout-mxv_1.0.5-vr1_all.ipk`)
+## First-Time User Installation Guide
 
-Prerequisite: install the base `lookout` package on OpenWrt 24.10 first, then install the `lookout-mxv` overlay package:
+### 1. OpenWrt Prerequisites
+
+- **Firmware**: OpenWrt **24.10** or newer (`opkg`-based) with SSH root access.
+- **Storage**: ~1 MB free overlay flash for the package, ~5 MB for the GeoIP location map (`geo.bin`), and **10–30+ MB** for 30-day per-device history (a USB flash drive is strongly recommended so flash wear is avoided and history survives upgrades).
+- **Internet access** on the router during setup so `opkg` can fetch dependencies and Lookout can fetch `geo.bin`.
+
+### 2. USB `/srv/lookout` Storage Setup (Recommended)
+
+Plug a USB drive formatted as **`ext4`** into your router, verify it is mounted at `/srv/lookout`, and create the persistent data directory:
 
 ```sh
-# Download from GitHub Releases (or scp the .ipk to /tmp on the router)
+# 1. Install USB storage support if not already present
+opkg update
+opkg install kmod-usb-storage block-mount e2fsprogs
+
+# 2. Identify your USB partition (e.g. /dev/sda1 or /dev/sda2)
+block info
+
+# 3. Format if needed (WARNING: erases the selected partition!)
+# mkfs.ext4 -L lookout /dev/sda1
+
+# 4. Mount at /srv/lookout permanently via UCI fstab
+uci add fstab mount
+uci set fstab.@mount[-1].target='/srv/lookout'
+uci set fstab.@mount[-1].device='/dev/sda1'   # adjust to match your USB partition/UUID
+uci set fstab.@mount[-1].fstype='ext4'
+uci set fstab.@mount[-1].options='rw,noatime'
+uci set fstab.@mount[-1].enabled='1'
+uci commit fstab
+/etc/init.d/fstab enable && /etc/init.d/fstab restart
+
+# 5. Create the Lookout data directory and verify space
+mkdir -p /srv/lookout/lookout
+df -h /srv/lookout
+```
+
+### 3. Install `opkg` Dependencies & Base `lookout` Package
+
+`lookout-mxv` overlays and extends the base `lookout` OpenWrt package (`Depends: lookout`). Install the required runtime packages and the base `lookout` package first:
+
+```sh
+opkg update
+opkg install lua luci-lib-jsonc luci-lib-nixio iw uhttpd ca-bundle
+
+# Optional (recommended for better performance & extra features):
+opkg install libubus-lua libuci-lua tcpdump-mini
+
+# Install base lookout (via the upstream installer or base .ipk)
+wget -qO- https://lookout.rohitm.dev/install.sh | sh
+```
+
+### 4. Download & Install `lookout-mxv_1.0.5-vr1_all.ipk`
+
+Download `lookout-mxv_1.0.5-vr1_all.ipk` directly on the router (or copy it from your computer with `scp -O lookout-mxv_1.0.5-vr1_all.ipk root@192.168.1.1:/tmp/`) and install it:
+
+```sh
 wget -O /tmp/lookout-mxv_1.0.5-vr1_all.ipk \
   https://github.com/rvcool5/Lookout-Mxv/releases/download/v1.0.5-mxv/lookout-mxv_1.0.5-vr1_all.ipk
 
 opkg install /tmp/lookout-mxv_1.0.5-vr1_all.ipk
+rm -f /tmp/lookout-mxv_1.0.5-vr1_all.ipk
 ```
 
-- Existing `/etc/config/lookout` settings and `/srv/lookout/lookout` history data remain untouched.
-- Stock files in `/usr/share/lookout/www` and `/usr/lib/lookout` are backed up automatically on install (`www-stock-bak` / `backend-stock-bak`) and restored cleanly if you run `opkg remove lookout-mxv`.
-- Check service status and logs after install:
+> On install, `lookout-mxv` automatically backs up stock files to `/usr/share/lookout/www-stock-bak` and `/usr/share/lookout/backend-stock-bak` and preserves any existing `/etc/config/lookout` or `/srv/lookout/lookout` data.
+
+### 5. Enable & Start `/etc/init.d/lookout`
 
 ```sh
+/etc/init.d/lookout enable
+/etc/init.d/lookout restart
+
+# Verify both the collector and web UI are running cleanly with zero errors
 lookout status
+lookout doctor
 logread -e lookout
 ```
+
+### 6. Complete the First-Time Web Setup Wizard
+
+1. Print the setup URL and one-time setup token from the router shell:
+   ```sh
+   lookout url
+   lookout setup
+   ```
+2. Open `http://<router-ip>:8080/` (for example, `http://192.168.1.1:8080/` or `http://192.168.0.1:8080/`) in your browser.
+3. In the guided setup wizard:
+   - Choose **USB storage** (`/srv/lookout/lookout`) and set retention to **30/31 days** (`option days '31'`).
+   - Enable DNS query logging and GeoIP location map download (or run `lookout geo update` over SSH).
+   - Review the proposed changes and click **Apply**.
+4. Save your dashboard access key (`lookout key` prints it anytime; `lookout key --new` rotates it).
+
+### 7. Upgrading & Uninstalling
+
+- **Upgrading**: Download a newer `lookout-mxv_*.ipk` and run `opkg install /tmp/lookout-mxv_*.ipk`. Your UCI config (`/etc/config/lookout`), access keys (`/etc/lookout/`), and USB history (`/srv/lookout/lookout/`) stay intact.
+- **Uninstalling `lookout-mxv` overlay** (reverts cleanly to stock `lookout`):
+  ```sh
+  opkg remove lookout-mxv
+  ```
+  This automatically restores the backed-up stock web UI and backend Lua files and restarts `/etc/init.d/lookout`.
+- **Uninstalling everything**:
+  ```sh
+  opkg remove lookout-mxv lookout luci-app-lookout
+  ```
 
 ---
 
@@ -84,24 +169,34 @@ logread -e lookout
 
 <table>
   <tr>
-    <td width="33%"><a href="docs/screens/devices.png"><img src="docs/screens/devices.png" alt="Devices list with live bandwidth and apps in use"></a></td>
-    <td width="33%"><a href="docs/screens/map.png"><img src="docs/screens/map.png" alt="Globe showing which countries your traffic reaches"></a></td>
+    <td width="33%"><a href="docs/screens/devices.png"><img src="docs/screens/devices.png" alt="Device Controls, multi-hop Connection Topology, and traffic overview"></a></td>
+    <td width="33%"><a href="docs/screens/live.png"><img src="docs/screens/live.png" alt="Device Live Activity connections and roaming timeline"></a></td>
+    <td width="33%"><a href="docs/screens/insights.png"><img src="docs/screens/insights.png" alt="30-day Insights, evening ping quality, and app breakdown"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Device controls &amp; 6-hop topology</sub></td>
+    <td align="center"><sub>Live Activity &amp; 30-day flows</sub></td>
+    <td align="center"><sub>30-day Insights &amp; usage</sub></td>
+  </tr>
+  <tr>
+    <td width="33%"><a href="docs/screens/map.png"><img src="docs/screens/map.png" alt="Globe map with manual Home Country selector"></a></td>
     <td width="33%"><a href="docs/screens/coverage.png"><img src="docs/screens/coverage.png" alt="Wi-Fi signal measured room by room"></a></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Devices and what they're using</sub></td>
-    <td align="center"><sub>Where your data goes</sub></td>
-    <td align="center"><sub>Wi-Fi coverage by room</sub></td>
-  </tr>
-  <tr>
     <td width="33%"><a href="docs/screens/access-points.png"><img src="docs/screens/access-points.png" alt="Access points page: every box with its devices and channels"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Map with Home Country selector</sub></td>
+    <td align="center"><sub>Wi-Fi coverage by room</sub></td>
+    <td align="center"><sub>Every access point on one page</sub></td>
+  </tr>
+  <tr>
     <td width="33%"><a href="docs/screens/vpn.png"><img src="docs/screens/vpn.png" alt="VPN page: two connections and the devices sent through each"></a></td>
     <td width="33%"><a href="docs/screens/performance.png"><img src="docs/screens/performance.png" alt="Performance page: processor and memory by service"></a></td>
+    <td width="33%"><a href="docs/screens/dashboard.png"><img src="docs/screens/dashboard.png" alt="Home overview with 30-day traffic history"></a></td>
   </tr>
   <tr>
-    <td align="center"><sub>Every access point on one page</sub></td>
     <td align="center"><sub>A VPN for chosen devices</sub></td>
     <td align="center"><sub>Processor and memory by service</sub></td>
+    <td align="center"><sub>30-day home traffic overview</sub></td>
   </tr>
 </table>
 
