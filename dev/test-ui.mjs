@@ -74,6 +74,26 @@ const ok = (what, v) => check(what, !!v, true);
   ok("unbundled maker falls back to type", draw({ host: "printer", mdns: { maker: "Unlisted" } }).includes(icons.printer));
   ok("unknown maker and type use question mark", draw({ mac: "02:00:00:00:00:01" }).includes(icons.unknown));
   ok("vector logo instead of laptop shape", draw({ host: "MacBookPro" }).includes(logos.apple.p));
+  const { deviceHeading, typeNote } = vm.runInNewContext(
+    app.slice(app.indexOf("const SVC ="), app.indexOf("const devIcon =")) +
+    app.slice(app.indexOf("function typeNote("), app.indexOf("const netOf =")) + "({ deviceHeading, typeNote })",
+    { devIcon: () => "", esc: String, netOf: () => "", vpnDv: () => null, away: () => false });
+  const light = { ...device, _c: classify(device) };
+  const heading = deviceHeading(light);
+  ok("type and maker open the editor without putting the reason in the header",
+    heading.includes('data-act="rename"') && heading.includes("Light · WiZ") && !heading.includes(light._c.reason));
+  const offline = deviceHeading({ offline: true, blocked: true, _c: classify({}) });
+  ok("offline header retains status and omits the separator for an unknown maker",
+    offline.includes("Offline") && offline.includes("Blocked") && !offline.includes("Unknown device ·"));
+  const override = { ...device, device_type: "plug" };
+  override._c = classify(override);
+  check("saved manual type is confirmed only for that choice", typeNote(override, light._c, "plug"), "Confirmed by you");
+  check("returning to Automatic explains the detected type", typeNote(override, light._c, "auto"), light._c.reason);
+  ok("a pending manual choice does not claim automatic evidence", !typeNote(light, light._c, "plug").includes(light._c.reason));
+  const speaker = { mdns: { model: "HomePod1,1", services: ["airplay", "raop"] } };
+  speaker._c = classify(speaker);
+  const note = typeNote(speaker, speaker._c, "auto");
+  ok("model and services remain in the editor", note.includes("HomePod1,1") && note.includes("Offers AirPlay") && !note.includes("AirPlay audio"));
   let saved;
   const store = { getItem: () => saved, setItem: (_, v) => { saved = v; }, removeItem: () => { saved = null; } };
   const mac = "02:00:00:00:00:01", online = { mac, name: "Office", mdns: { services: ["printer"] } };

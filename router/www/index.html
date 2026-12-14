@@ -170,14 +170,21 @@ input[type=checkbox]{accent-color:var(--blue); margin:0; width:15px; height:15px
 .dnone{max-width:720px; display:grid; gap:4px} .dnone b{font-size:14px; font-weight:600} .dnone p{margin:0; color:var(--t2); max-width:520px}
 .clist li .chev{display:none; width:14px; height:14px; fill:none; stroke:var(--t3); stroke-width:1.5; flex:none}
 .detail{overflow:auto; height:100%; padding:12px; display:grid; gap:12px; align-content:start; min-width:0; container-type:inline-size}
-.dback{display:none}
-.dhead{display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px 24px; padding:14px 16px}
-.dtitle{display:flex; align-items:center; gap:12px; min-width:0; flex:1 1 220px}
+.dnav{display:none}
+.dhead{display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:14px 16px; padding:14px 16px}
+.dtitle{display:flex; align-items:center; gap:12px; min-width:0}
 .dtitle > div{min-width:0}
 .bigico{width:48px; height:48px; border-radius:12px; background:var(--soft); display:grid; place-items:center; color:var(--t2); flex:none}
 .dtitle h2{margin:0; font-size:17px; line-height:1.25; font-weight:600; overflow-wrap:anywhere}
 .dtitle p{margin:3px 0 0; color:var(--t3); font-size:13px}
-.dstats{display:grid; grid-template-columns:repeat(4,auto); gap:10px 24px}
+.dtype{gap:6px; max-width:100%; min-height:24px; margin:-3px 0; text-align:left; vertical-align:middle}
+.dtype svg{flex:none}
+.dstats{grid-column:1/-1; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px 12px}
+@container (min-width:840px){
+  .dhead{grid-template-columns:minmax(0,1fr) auto auto; column-gap:24px}
+  .dstats{grid-column:2; grid-row:1; grid-template-columns:repeat(4,auto); column-gap:24px}
+  .dusage{grid-column:3; grid-row:1}
+}
 .dstats span{color:var(--t3); font-size:12px; white-space:nowrap}
 .dstats b{display:block; color:var(--t1); font-size:15px; font-weight:600; margin-top:2px}
 .dstats b.yellow{color:var(--yellow-t)}
@@ -197,9 +204,17 @@ input[type=checkbox]{accent-color:var(--blue); margin:0; width:15px; height:15px
   .wire{flex:none; width:0; min-width:0; height:22px; border-top:0; border-left:1.5px solid var(--green); margin:3px 0 3px 9px}
   .wire.dash{border-top:0; border-left:1.5px dashed var(--line-2)}
   .wire span{left:22px; bottom:auto; top:50%; transform:translateY(-50%)}
-  .dstats{grid-template-columns:repeat(4,minmax(0,1fr)); flex:1 1 100%; gap:10px 12px}
 }
-@container (max-width:380px){ .dstats{grid-template-columns:repeat(2,minmax(0,1fr))} }
+@container (max-width:470px){
+  .dhead{grid-template-columns:minmax(0,1fr)}
+  .dusage{grid-row:3; justify-self:start}
+  .dstats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:260px){
+  #v-clients .detail .dhead{padding:12px}
+  .dstats{column-gap:8px}
+  .dstats span{white-space:normal}
+}
 .hhead{display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 14px 0}
 .hhead b{font-weight:500; margin-right:6px}
 .atile.md{width:28px; height:28px; border-radius:7px}
@@ -352,7 +367,10 @@ dialog::backdrop{background:var(--shade)}
   .detail{display:none; height:auto; overflow:visible}
   #v-clients.showd .pane{display:none !important}
   #v-clients.showd .detail{display:grid}
-  .dback{display:inline-flex; justify-self:start; height:36px; padding:0 10px 0 4px; margin:-4px 0; color:var(--blue); font-weight:500}
+  .dnav{display:flex; justify-content:space-between; align-items:center; margin:-4px 0; padding:0 8px 0 4px; color:var(--blue); font-weight:500}
+  .dhead{grid-template-columns:minmax(0,1fr)}
+  .dhead .dusage{display:none}
+  .dtitle .dtype{min-height:32px; margin:-5px 0}
   .dback svg{width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.5}
   .clist li .chev{display:block}
   .clist li.sel{background:none}
@@ -856,7 +874,8 @@ dialog::backdrop{background:var(--shade)}
     <label for="dlgI" id="dlgName" hidden>Device name</label>
     <input class="field" id="dlgI" maxlength="40" autocomplete="off" spellcheck="false" enterkeyhint="done">
     <label for="dlgType" id="dlgTypeLabel" hidden>Device type</label>
-    <select class="field" id="dlgType" hidden></select>
+    <select class="field" id="dlgType" aria-describedby="dlgTypeNote" hidden></select>
+    <p class="muted small" id="dlgTypeNote" aria-live="polite" hidden></p>
     <div class="dlgb"><button class="btn" type="button" id="dlgX">Cancel</button><button class="btn pri" type="submit" id="dlgOk">OK</button></div>
   </form>
 </dialog>

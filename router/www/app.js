@@ -198,12 +198,18 @@ function ask(o) {
     $('dlgT').textContent = o.title; $('dlgB').textContent = o.body;
     const dl = $('dlgL'); dl.hidden = !o.list; dlg.setAttribute('aria-describedby', o.list ? 'dlgB dlgL' : 'dlgB'); dl.innerHTML = (o.list || []).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
     const inp = $('dlgI'), ok = $('dlgOk'); inp.hidden = !o.input; inp.maxLength = o.max || 40; inp.value = o.value || ''; inp.placeholder = o.hint || ''; inp.setAttribute('aria-label', o.label || o.title);
-    const type = $('dlgType');
-    type.hidden = $('dlgTypeLabel').hidden = $('dlgName').hidden = !o.deviceType;
-    if (o.deviceType) {
-      type.innerHTML = '<option value="auto">Automatic</option>' + Object.entries(TYPES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
-      type.value = o.deviceType;
+    const type = $('dlgType'), note = $('dlgTypeNote');
+    type.hidden = note.hidden = $('dlgTypeLabel').hidden = $('dlgName').hidden = !o.device;
+    if (o.device) {
+      const d = o.device, current = d.device_type || 'auto';
+      const auto = d.device_type ? window.LOOKOUT_IDENTITY.classify({ ...d, device_type: null }) : d._c;
+      type.innerHTML = `<option value="auto">Automatic (${esc(auto.kind)})</option>` + Object.entries(TYPES).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+      type.value = current;
       if (!type.value) type.value = 'auto';
+      const explain = () => { note.textContent = typeNote(d, auto, type.value); };
+      type.addEventListener('change', explain);
+      dlg.addEventListener('close', () => type.removeEventListener('change', explain), { once: true });
+      explain();
     }
     ok.textContent = o.ok || 'OK'; ok.className = 'btn ' + (o.danger ? 'dngf' : 'pri');
     pend = res; dlg.showModal();
@@ -945,14 +951,30 @@ function usingNow(d) {
       ${fb ? '' : `<p class="dim small upad unote" tabindex="0" data-tip="${esc(D.why('flow_bytes'))}">Open connections only; per-app speed isn't measured.</p>`}
     </div>`;
 }
-function identityLine(d) {
+function typeNote(d, auto, selected) {
   const c = d._c, ss = d.mdns?.services || [];
   const svc = ss.filter(k => !(k === 'raop' && ss.includes('airplay'))).map(k => SVC[k]).filter(Boolean);
-  const product = c.family && c.model ? `${c.family} (${c.model})` : c.model;
-  const model = product.toLowerCase().startsWith(c.maker.toLowerCase()) ? product : [c.maker, product].filter(Boolean).join(' ');
-  const parts = [model, c.reason, svc.length ? `Offers ${svc.join(', ')}` : ''].filter(Boolean);
-  return parts.map(text => `<p class="dim small mdl">${esc(text)}</p>`).join('');
+  const model = c.family && c.model ? `${c.family} (${c.model})` : c.model;
+  const reason = selected === 'auto' ? auto.reason : selected === d.device_type ? c.reason : 'This choice overrides automatic detection.';
+  return [reason, model, svc.length ? `Offers ${svc.join(', ')}` : ''].filter(Boolean).join(' · ');
 }
+
+function deviceHeading(d) {
+  const c = d._c, type = [c.kind, c.maker].filter(Boolean).join(' · ');
+  const vpn = !d.offline && vpnDv(d);
+  const state = d.offline ? '<span class="tag">Offline</span>'
+    : vpn ? `<span class="tag${vpn.tag.cls ? ' ' + vpn.tag.cls : ''}">${esc(vpn.tag.t)}</span>` : '';
+  return `<div class="dtitle">
+    <span class="bigico">${devIcon(d, 28)}</span>
+    <div><h2>${esc(c.label)}</h2>
+      <p><button class="linkbtn dtype" data-act="rename" aria-haspopup="dialog" aria-label="${esc(type)} — edit name and type" title="Name and type">${esc(type)}
+        <svg class="li" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 16 17 3a2.8 2.8 0 0 1 4 4L8 20l-5 1Z"/></svg></button>${netOf(d)}${d.node && !d.offline ? ` · on ${esc(apName(d))}` : ''}
+        ${d.me ? '<span class="tag blu">This device</span>' : ''} ${d.blocked ? '<span class="tag red">Blocked</span>' : ''} ${state}</p>
+      ${away(d) ? `<p class="dim small">${onMain(d) ? 'On the main router, not on this access point.' : 'On a cable here or on the main router. This access point can only tell for Wi-Fi.'}</p>` : ''}
+    </div>
+  </div>`;
+}
+
 // Which of the box's networks a device is on (guest, a VLAN's name), said only when it is not
 // the main one (the first segment), and not for a device that is not connected here.
 const netOf = d => D.segments.length > 1 && d.segment && d.segment !== D.segments[0].id && !d.offline && !away(d) ? ` · ${esc(netLabel(d.segment))} network` : '';
@@ -1143,10 +1165,15 @@ function drawDetail(force) {
     : wired ? hop(svgI('eth'), 'Wired', d.port ? `Port ${esc(d.port)}` : 'Connected by cable')
     : hop(svgI('unknown'), 'Local network', D.has('wifi') ? 'Wi-Fi or cable, not known' : esc(D.why('wifi')));
   const wire1 = wifi && d.tx_bps && !d.held ? Math.round(d.tx_bps / 1e6) + ' Mbps' : wired && d.speed_mbps ? d.speed_mbps + ' Mbps' : '';
+  const usage = `Daily usage <svg class="li" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>`;
   box.innerHTML = `
-    <button class="linkbtn dback" data-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Devices</button>
+    <div class="dnav">
+      <button class="linkbtn dback" data-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Devices</button>
+      <button class="linkbtn" data-k="mobile" data-usage="${esc(d.mac)}">${usage}</button>
+    </div>
     <div class="card dhead">
-      <div class="dtitle"><span class="bigico">${devIcon(d, 28)}</span><div><h2>${esc(d._c.label)}</h2><p>${esc(d._c.kind)}${netOf(d)}${d.node && !d.offline ? ` · on ${esc(apName(d))}` : ''}${d.me ? ' <span class="tag blu">This device</span>' : ''}${d.blocked ? ' <span class="tag red">Blocked</span>' : ''}${d.offline ? ' <span class="tag">Offline</span>' : vpnDv(d) ? ` <span class="tag${vpnDv(d).tag.cls ? ' ' + vpnDv(d).tag.cls : ''}">${esc(vpnDv(d).tag.t)}</span>` : ''}</p>${up ? `<p class="dim small mdl">${onMain(d) ? 'On the main router, not on this access point.' : 'On a cable here or on the main router. This access point can only tell for Wi-Fi.'}</p>` : ''}${identityLine(d)}<p><button class="linkbtn blue" data-usage="${esc(d.mac)}">Traffic history</button></p></div></div>
+      ${deviceHeading(d)}
+      <button class="btn dusage" data-k="desktop" data-usage="${esc(d.mac)}">${usage}</button>
       <div class="dstats">
         ${bare ? '' : `<span>Download<b>${rate(d.down_bps)}</b></span><span>Upload<b>${rate(d.up_bps)}</b></span>`}
         ${stats}
@@ -1176,7 +1203,6 @@ function drawDetail(force) {
       <div class="btns">
         ${d.offline || up ? '' : `<button class="btn" data-act="capture" ${left > 0 || !canCap ? 'aria-disabled="true"' : ''}${canCap ? '' : ` data-tip="${esc(D.why('capture'))}"`}>${left > 0 ? `Capturing… ${left} s` : 'Capture 30 seconds'}</button>`}
         ${cap && left <= 0 ? `<a class="btn" data-dl href="api/x?op=pcap&mac=${encodeURIComponent(d.mac)}" download="${d.mac.replace(/:/g, '')}.pcap">Download capture</a>` : ''}
-        <button class="btn" data-act="rename">Name and type</button>
         <span class="grow"></span>
         ${canBlock || d.blocked ? `<button class="btn ${d.blocked ? '' : 'dng'}" data-act="${d.blocked ? 'unblock' : 'block'}">${d.blocked ? 'Unblock' : 'Block internet'}</button>`
           : apOff('block') ? ''
@@ -2085,7 +2111,7 @@ async function act(kind) {
     return window.LK_APS && window.LK_APS.add({ mac, name: d.name || d._c.label, back: () => back(kind) }); }
   try {
     if (kind === 'rename') {
-      let n = await ask({ title: 'Name and type', body: `${mac}${d.ip ? ' · ' + d.ip : ''}. Leave the name blank to use the automatic name.`, input: true, label: 'Device name', hint: d.host || d._c.label, value: d.name || '', deviceType: d.device_type || 'auto', ok: 'Save' });
+      let n = await ask({ title: 'Name and type', body: `${mac}${d.ip ? ' · ' + d.ip : ''}. Leave the name blank to use the automatic name.`, input: true, label: 'Device name', hint: d.host || d._c.label, value: d.name || '', device: d, ok: 'Save' });
       if (n === null) return back(kind);
       n = n.replace(/[\x00-\x1f<>"]/g, '').trim().slice(0, 40);
       const device_type = dlg.showModal ? $('dlgType').value : d.device_type || 'auto';

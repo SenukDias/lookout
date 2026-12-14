@@ -37,7 +37,6 @@
 
 /* surfaces: cards are a 1 px border on the card tone, 12 px corners */
 [data-redesign] .card,[data-redesign] :is(#v-clients,#v-topo,#v-flows) .card,[data-redesign] .keycard,[data-redesign] .dlgc{border-radius:12px}
-:root[data-redesign] #v-clients .dtitle{align-items:flex-start}
 :root[data-redesign] svg.brand{flex:none}
 :root[data-redesign] img.bimg{object-fit:contain}
 :root[data-redesign][data-theme="dark"] .bimg.wiz{filter:brightness(0) invert(1)}

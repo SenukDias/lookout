@@ -73,7 +73,7 @@ How busy the processor is and where the memory goes, split by service: Wi-Fi, th
 
 ### Logs
 Per-device daily usage for the last 30 days (data, apps, top sites), plus the event feed: joins, leaves, weak signal and heavy downloads.
-Open **Traffic history** on a device's page to filter daily usage to that device, even when it is offline. Turn on **Offline** in the Devices filters to find recently disconnected devices. For older devices no longer listed there, choose a date in **Logs** and select the device's address.
+Open **Daily usage** on a device's page to filter daily usage to that device, even when it is offline. Turn on **Offline** in the Devices filters to find recently disconnected devices. For older devices no longer listed there, choose a date in **Logs** and select the device's address.
 
 ![Logs](screens/logs.png)
 
