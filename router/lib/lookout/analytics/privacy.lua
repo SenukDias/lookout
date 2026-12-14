@@ -118,4 +118,84 @@ function M.erase(L, mac)
   return { ok = true }
 end
 
+function M.erase_all(L)
+  local DATA, RUN = L.cfg.data_dir, L.cfg.run_dir
+  local active = {}
+  for mac in pairs(L.here or {}) do
+    if type(mac) == "string" and mac ~= "" then active[mac:lower()] = true end
+  end
+  local statep = RUN .. "/state.json"
+  local doc = sys.loadjson(statep, nil)
+  if type(doc) == "table" then
+    for _, d in ipairs(doc.devices or {}) do
+      if type(d.mac) == "string" and d.mac ~= "" then active[d.mac:lower()] = true end
+    end
+  end
+
+  local names = sys.loadjson_checked(DATA .. "/names.json") or {}
+  local kept_names = {}
+  for mac, nm in pairs(names) do
+    if active[tostring(mac):lower()] then kept_names[mac] = nm end
+  end
+  L.names = kept_names
+  if not sys.writef(DATA .. "/names.json", sys.json.stringify(kept_names)) then
+    return nil, "Could not update saved device names."
+  end
+
+  local uci_out = sys.run("uci -q show lookout 2>/dev/null") or ""
+  local del_secs = {}
+  for line in uci_out:gmatch("[^\r\n]+") do
+    local sec = line:match("^lookout%.([^%.=]+)=device$")
+    if sec then
+      local mac = (sys.run("uci -q get lookout." .. sec .. ".mac 2>/dev/null") or ""):match("^%s*(.-)%s*$"):lower()
+      if mac == "" or not active[mac] then del_secs[#del_secs + 1] = sec end
+    end
+  end
+  if #del_secs > 0 then
+    for i = #del_secs, 1, -1 do sys.exec("uci -q delete lookout." .. del_secs[i] .. " 2>/dev/null") end
+    sys.exec("uci -q commit lookout 2>/dev/null")
+  end
+
+  for _, f in ipairs(sys.ls(DATA .. "/days") or {}) do sys.remove(DATA .. "/days/" .. f) end
+  for _, rel in ipairs({ "/hist.json", "/ins.json", "/blackbox.json", "/blackbox-prev.json", "/geoprobe.txt", "/hb" }) do
+    sys.remove(DATA .. rel)
+  end
+  for _, f in ipairs(sys.ls(DATA .. "/crashes") or {}) do sys.remove(DATA .. "/crashes/" .. f) end
+  for _, rel in ipairs({ "/ins.json", "/perf-hist.json", "/perf.json", "/ipdom.json", "/geoprobe.txt", "/state-slim.json", "/state.ev", "/writes.json" }) do
+    sys.remove(RUN .. rel)
+  end
+  local df = io.open(RUN .. "/dns.log", "w")
+  if df then df:close() end
+  if S.state.snapshot_dir then os.remove(S.state.snapshot_dir .. "/snapshot.tar.gz") end
+
+  if type(doc) == "table" then
+    for _, d in ipairs(doc.devices or {}) do
+      d.first_seen, d.last_seen, d.roams, d.roams_today, d.roam_sig = nil, nil, nil, nil, nil
+      d.act, d.sig_hist, d.spark_down_mbps, d.app_bytes = nil, nil, nil, nil
+      d.dns, d.flows, d.using = nil, nil, nil
+    end
+    doc.offline = {}
+    doc.events = {}
+    doc.feed = {}
+    doc.apps = {}
+    doc.days = {}
+    doc.history = nil
+    sys.writef(statep, sys.json.stringify(doc))
+  end
+
+  L.P = {
+    h1 = { d = {}, u = {}, w = {}, c = {} },
+    d1 = { d = {}, u = {}, w = {}, c = {} },
+    w1 = { d = {}, u = {}, w = {}, c = {} },
+    m1 = { d = {}, u = {}, w = {}, c = {} },
+    dev = {}, events = {}, seen = {},
+    today = { day = sys.date("%Y-%m-%d"), rx = 0, tx = 0, dns = 0, cached = 0, fwd = 0, fail = 0 },
+    hb = {}
+  }
+  Roam.reset()
+  L.skip_save_on_restart = true
+  L.reset_restart = true
+  return { ok = true }
+end
+
 return M

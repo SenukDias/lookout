@@ -25,6 +25,7 @@ local A = require "lookout.analytics.apps"
 local LANS = require "lookout.lans"
 local DNS = require "lookout.analytics.dnsstate"
 local COV = require "lookout.analytics.coverage"
+local Days = require "lookout.analytics.days"
 local ring = U.ring
 local dns = DNS.dns
 
@@ -174,6 +175,16 @@ local function ctscan(v6map)
       if had_seen and is_new then
         ring(ct.feed, { tstamp, dev, name, proto, dp, bytes }, 80)
         Q.uprow("flows", tstamp, mac, mac == dev and src or dev, name, proto, dp, bytes)
+      end
+      if mac and not private and dp ~= 53 and dp ~= 123 then
+        local rip = (mac == dev) and tostring(src or "") or tostring(dev or "")
+        local sc = "inet"
+        if rip:match("^10%.") or rip:match("^192%.168%.") or rip:match("^172%.1[6-9]%.") or rip:match("^172%.2%d%.") or rip:match("^172%.3[0-1]%.") or tostring(name or ""):match("%.local$") then
+          sc = "lan"
+        elseif tostring(app or ""):match("VPN") or tostring(app or ""):match("WireGuard") then
+          sc = "tun"
+        end
+        Days.rec_flow(mac, name, site, rip, app, proto, dp, fdd, fdu, had_seen and is_new, tstamp, sc)
       end
     end
   end)

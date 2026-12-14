@@ -256,11 +256,11 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     devacc = { start = b, b = {} }
   end
 
-  -- offline devices seen in the last 24 h (and prune stale wired P.dev entries)
+  -- offline devices seen in the last store.days() days (and prune stale wired P.dev entries)
   local offline = {}
   for mac, ts in pairs(P.seen) do
     if not st[mac] then
-      if t - ts > 86400 then P.seen[mac] = nil; P.dev[mac] = nil
+      if t - ts > (require("lookout.store").days() * 86400) then P.seen[mac] = nil; P.dev[mac] = nil
       else offline[#offline + 1] = { mac = mac, last = ts, name = L.names[mac], ip = L.mac2ip[mac], blocked = (cfg.topology ~= "ap" and L.blocked[mac]) or false, md = MD.info(L.mac2ip[mac]),
                                      seg = P.dev[mac] and P.dev[mac].seg } end
     end

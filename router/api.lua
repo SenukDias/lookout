@@ -496,7 +496,7 @@ local OPS = {
   sync_apply = { method = "POST", action = "sync_apply" }, sync_remove = { method = "POST", action = "sync_remove" },
   sync_test = { method = "POST", action = "sync_test" },
   rename = { method = "POST", action = "rename" }, block = { method = "POST", action = "block" },
-  device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" },
+  device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" }, reset_all = { method = "POST", action = "reset_all" },
   unblock = { method = "POST", action = "unblock" }, capture = { method = "POST", action = "capture" },
   adblock = { method = "POST", action = "adblock" }, adblock_update = { method = "POST", action = "adblock_update" },
   adblock_allow = { method = "POST", action = "adblock_allow" },

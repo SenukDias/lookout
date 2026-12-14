@@ -1027,16 +1027,21 @@ while true do
   loops = loops + 1
   -- clean stop (stop.sh touches this, or LOOKOUT_TICKS cycles are done): save history and
   -- queued rows, then exit
-  if readf(RUN .. "/stop") or (cfg.ticks and loops >= cfg.ticks) or SETUPD.restart_wanted then
-    sys.remove(RUN .. "/stop"); writef(DATA .. "/hist.json", json.stringify(P)); Days.save(); I.save(now(), false, true)
-    if L.perf_save then pcall(L.perf_save) end   -- the Performance page's last minutes
-    if not ONESHOT then local m = {}; for k, v in pairs(dns.old) do m[k] = v end; for k, v in pairs(dns.ip2dom) do m[k] = v end; writef(RUN .. "/ipdom.json", json.stringify(m)) end
-    if not ONESHOT and I.q.floor then pcall(GP.prsave, DATA .. "/geoprobe.txt") end
-    Q.stop()   -- rows still pending: one last batch for every sink, senders started
-    pcall(PE.stop)   -- no hello from a collector that is not running
-    pcall(ST.snapshot, now(), true)
+  if readf(RUN .. "/stop") or (cfg.ticks and loops >= cfg.ticks) or SETUPD.restart_wanted or L.reset_restart then
+    sys.remove(RUN .. "/stop")
+    if not L.skip_save_on_restart then
+      writef(DATA .. "/hist.json", json.stringify(P)); Days.save(); I.save(now(), false, true)
+      if L.perf_save then pcall(L.perf_save) end   -- the Performance page's last minutes
+      if not ONESHOT then local m = {}; for k, v in pairs(dns.old) do m[k] = v end; for k, v in pairs(dns.ip2dom) do m[k] = v end; writef(RUN .. "/ipdom.json", json.stringify(m)) end
+      if not ONESHOT and I.q.floor then pcall(GP.prsave, DATA .. "/geoprobe.txt") end
+      Q.stop()   -- rows still pending: one last batch for every sink, senders started
+      pcall(PE.stop)   -- no hello from a collector that is not running
+      pcall(ST.snapshot, now(), true)
+    else
+      pcall(PE.stop)
+    end
     sys.remove(PIDF)
-    if SETUPD.restart_wanted then restart_self() end   -- "Run setup again" finished: start over with the new settings
+    if SETUPD.restart_wanted or L.reset_restart then restart_self() end   -- "Run setup again" / reset_all finished: start over with the new settings
     break
   end
   if viewing() then
