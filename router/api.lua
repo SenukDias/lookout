@@ -386,8 +386,8 @@ end
 local function perf(req)
   sys.touch(RUN .. "/viewer"); sys.touch(RUN .. "/perf.want")
   local st = sys.stat(RUN .. "/perf.json")
-  if not st or sys.time() - st.mtime > 30 then   -- none yet, or from an earlier visit: wait for a fresh one
-    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/perf.json"); if n and (not st or n.mtime ~= st.mtime) then st = n; break end end
+  if not st or sys.time() - st.mtime > 6 then   -- none yet, or from an earlier visit: wait for a fresh one
+    for _ = 1, 25 do sys.sleep(0.1); local n = sys.stat(RUN .. "/perf.json"); if n and (not st or n.mtime ~= st.mtime) then st = n; break end end
   end
   -- none, or one from long ago (the collector stopped): say the numbers are on their way
   local n = sys.stat(RUN .. "/perf.json")
@@ -430,6 +430,8 @@ end
 local function hello(req)
   local doc = require("lookout.peers").answer(sys.loadjson(RUN .. "/hello.json", nil), req.remote_addr, sys.age(RUN .. "/hello.json"), req.host)
   if not doc then return res("404 Not Found", { error = "not found" }) end
+  local v = (readf(BASE .. "/VERSION") or ""):gsub("%s+$", "")
+  if v ~= "" then doc.version = v end
   return res("200 OK", doc)
 end
 
@@ -499,7 +501,7 @@ local OPS = {
   device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" }, reset_all = { method = "POST", action = "reset_all" },
   unblock = { method = "POST", action = "unblock" }, capture = { method = "POST", action = "capture" },
   adblock = { method = "POST", action = "adblock" }, adblock_update = { method = "POST", action = "adblock_update" },
-  adblock_allow = { method = "POST", action = "adblock_allow" },
+  adblock_allow = { method = "POST", action = "adblock_allow" }, adblock_deny = { method = "POST", action = "adblock_deny" },
   -- the Map page's location table; AdGuard Home in place of the built-in list, back, its sign-in
   geo_update = { method = "POST", action = "geo_update" },
   -- Settings › Updates: check the download site for a newer lookout now

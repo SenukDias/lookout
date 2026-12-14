@@ -40,7 +40,7 @@ local json = sys.json
 local r1 = U.r1
 local floor, max, min = math.floor, math.max, math.min
 
-local M = { SCAN_LIVE = 10, SCAN_IDLE = 30, SVC_EVERY = 120, SAVE_EVERY = 60, PAGE = 4096, TOP = 8 }
+local M = { SCAN_LIVE = 2, SCAN_IDLE = 30, SVC_EVERY = 120, SAVE_EVERY = 60, PAGE = 4096, TOP = 8 }
 -- the two histories: the last hour by minute, the last 24 hours by 5 minutes
 M.SPECS = { { k = "h", sec = 60, n = 60 }, { k = "d", sec = 300, n = 288 } }
 
@@ -84,6 +84,10 @@ function M.parse_statm(s)
   local _, res, shr = (s or ""):match("^(%d+) (%d+) (%d+)")
   if not res then return nil end
   return max(0, tonumber(res) - tonumber(shr)) * M.PAGE
+end
+function M.parse_status_rss(s)
+  local rss = (s or ""):match("VmRSS:%s*(%d+)")
+  return rss and tonumber(rss) * 1024 or nil
 end
 -- /proc/stat: total and busy ticks, interrupt + softirq ticks, and the number of cores
 function M.parse_cpu(s)
@@ -187,7 +191,12 @@ local function read_procs()
     if n:match("^%d+$") then
       local p = M.parse_stat(sys.readf("/proc/" .. n .. "/stat"))
       if p then
-        if not (p.kthread or p.ppid == 2 or p.pid == 2) then p.mem = M.parse_statm(sys.readf("/proc/" .. n .. "/statm")) end
+        if not (p.kthread or p.ppid == 2 or p.pid == 2) then
+          local priv = M.parse_statm(sys.readf("/proc/" .. n .. "/statm"))
+          local rss = M.parse_status_rss(sys.readf("/proc/" .. n .. "/status"))
+          p.rss = rss
+          p.mem = (priv and priv > 0) and priv or rss
+        end
         procs[p.pid] = p
       end
     end
@@ -316,7 +325,7 @@ function M.doc(t)
           local x = g.procs[i].p
           local name = x.comm
           if x.comm == "lua" or x.comm == "sh" or x.comm == "ash" or x.comm == "ucode" then name = M.script(sys.readf("/proc/" .. x.pid .. "/cmdline")) or x.comm end
-          pl[i] = { pid = x.pid, name = name, cpu_pct = w and r1(g.procs[i].v / w.el * 100) or nil, mem_bytes = x.mem }
+          pl[i] = { pid = x.pid, name = name, cpu_pct = w and r1(g.procs[i].v / w.el * 100) or nil, mem_bytes = x.mem, rss_bytes = x.rss }
         end
         out.groups[#out.groups + 1] = { id = id, svc = id:match("^svc:(.+)$"), cpu_pct = w and r1(g.ticks / w.el * 100) or nil,
           mem_bytes = id ~= "net" and g.mem or nil, n = id ~= "net" and g.n or nil, top = pl }
@@ -366,7 +375,7 @@ function M.tick(t)
   if open and st.prev then
     -- the page just opened: answer from the last scan now rather than after the next one
     local f = not due and sys.stat(RUN .. "/perf.json")
-    if due or not f or t - f.mtime > 15 then sys.writef(RUN .. "/perf.json", json.stringify(M.doc(t))) end
+    if due or not f or t - f.mtime > M.SCAN_LIVE + 1 then sys.writef(RUN .. "/perf.json", json.stringify(M.doc(t))) end
   end
   if not due then return end
   if t - st.saved >= M.SAVE_EVERY then st.saved = t; M.save() end

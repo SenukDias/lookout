@@ -34,7 +34,10 @@ button{-webkit-tap-highlight-color:transparent; touch-action:manipulation}
 :focus:not(:focus-visible){outline:none}
 code,.mono{font-family:var(--mono); font-size:12px}
 .top{position:sticky; top:0; z-index:20; display:flex; align-items:stretch; min-height:48px; background:var(--card); border-bottom:1px solid var(--line); padding:env(safe-area-inset-top,0px) var(--sar) 0 var(--sal)}
-.logo{margin:0; padding:0 16px; align-self:center; font:600 6.4px/1.02 var(--mono); color:var(--t1); white-space:pre; letter-spacing:0; user-select:none}
+.logo{margin:0; padding:0 16px; align-self:center; display:inline-flex; align-items:baseline; gap:7px; color:var(--t1); white-space:nowrap; user-select:none}
+.logo .l-nm{font-size:15px; font-weight:700; letter-spacing:-.02em}
+.logo .l-sub{font-size:11px; font-weight:500; color:var(--t3)}
+.lkfoot{padding:18px 16px 24px; text-align:center; font-size:12px; color:var(--t3); letter-spacing:.01em}
 .brand{flex:1; min-width:0; display:flex; align-items:center; justify-content:center; color:var(--t3); font-weight:600; letter-spacing:.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .tright{display:flex; align-items:center; gap:8px; padding:0 12px; margin-left:auto}
 .iconbtn{width:32px; height:32px; border-radius:50%; border:0; background:none; color:var(--t2); display:grid; place-items:center; cursor:pointer; flex:none}

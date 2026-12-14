@@ -13,6 +13,7 @@
 --     parse_odhcpd(text, now) parse_static(uci_secs) duid_mac(duid) paths(uci_secs)
 local sys = require "lookout.sys"
 local U = require "lookout.probes.putil"
+local LU = require "lookout.util"
 
 local M = { DOMAIN = "leases", SRC = "dhcp", DEFAULT = "/tmp/dhcp.leases" }
 
@@ -34,7 +35,7 @@ function M.parse_dnsmasq(text)
   for line in (text or ""):gmatch("[^\n]+") do
     local exp, a, ip, name, id = line:match("^(%d+)%s+(%S+)%s+(%S+)%s+(%S+)%s*(%S*)")
     if exp then
-      local e = { expires = tonumber(exp) ~= 0 and tonumber(exp) or nil, hostname = name ~= "*" and name or nil, source = "dnsmasq" }
+      local e = { expires = tonumber(exp) ~= 0 and tonumber(exp) or nil, hostname = LU.clean_name(name), source = "dnsmasq" }
       if ip:find(":", 1, true) then
         e.family, e.ip, e.iaid, e.duid = 6, ip, a, id ~= "*" and id ~= "" and id or nil
         e.mac = M.duid_mac(e.duid)
@@ -55,7 +56,7 @@ function M.parse_ipv6leases(j, now)
   for _, ifn in ipairs(U.sorted_keys(devs)) do
     for _, l in ipairs(type(devs[ifn].leases) == "table" and devs[ifn].leases or {}) do
       local valid = tonumber(l.valid)
-      local base = { duid = l.duid, iaid = l.iaid and tostring(l.iaid) or nil, hostname = l.hostname ~= "" and l.hostname or nil,
+      local base = { duid = l.duid, iaid = l.iaid and tostring(l.iaid) or nil, hostname = LU.clean_name(l.hostname),
                      family = 6, ifname = ifn, source = "odhcpd", mac = M.duid_mac(l.duid),
                      expires = (valid and valid > 0 and now) and (now + valid) or nil }
       local addrs = {}
@@ -79,7 +80,7 @@ function M.parse_ipv4leases(j, now)
       local valid = tonumber(l.valid)
       local ip = l.address or l.ip or (type(l["ipv4-addr"]) == "table" and l["ipv4-addr"][1] and l["ipv4-addr"][1].address)
       if ip then
-        out[#out + 1] = { mac = mac, ip = ip, hostname = l.hostname ~= "" and l.hostname or nil, family = 4, ifname = ifn,
+        out[#out + 1] = { mac = mac, ip = ip, hostname = LU.clean_name(l.hostname), family = 4, ifname = ifn,
                           source = "odhcpd", expires = (valid and valid > 0 and now) and (now + valid) or nil }
       end
     end
@@ -99,10 +100,10 @@ function M.parse_odhcpd(text, now, uptime)
       for addr in (rest or ""):gmatch("(%S+)") do
         local ip = addr:match("^([^/]+)")
         if ip and ip:find(":", 1, true) then
-          out[#out + 1] = { ip = ip, duid = duid ~= "-" and duid or nil, iaid = iaid, hostname = host ~= "-" and host or nil,
+          out[#out + 1] = { ip = ip, duid = duid ~= "-" and duid or nil, iaid = iaid, hostname = host ~= "-" and LU.clean_name(host) or nil,
                             family = 6, ifname = ifn, source = "odhcpd", mac = M.duid_mac(duid), expires = exp }
         elseif ip and ip:match("^%d+%.%d+%.%d+%.%d+$") then
-          out[#out + 1] = { ip = ip, mac = M.duid_mac(duid) or U.mac(duid), hostname = host ~= "-" and host or nil,
+          out[#out + 1] = { ip = ip, mac = M.duid_mac(duid) or U.mac(duid), hostname = host ~= "-" and LU.clean_name(host) or nil,
                             family = 4, ifname = ifn, source = "odhcpd", expires = exp }
         end
       end
@@ -118,10 +119,10 @@ function M.parse_static(secs)
     local o = s.o
     for _, m in ipairs(U.list(o.mac)) do
       local mac = U.mac(m)
-      if mac then out[#out + 1] = { mac = mac, ip = o.ip, hostname = o.name, duid = o.duid, family = 4, source = "static" } end
+      if mac then out[#out + 1] = { mac = mac, ip = o.ip, hostname = LU.clean_name(o.name), duid = o.duid, family = 4, source = "static" } end
     end
     if #U.list(o.mac) == 0 and o.duid then
-      out[#out + 1] = { duid = o.duid, mac = M.duid_mac(o.duid), hostname = o.name, family = 6, source = "static" }
+      out[#out + 1] = { duid = o.duid, mac = M.duid_mac(o.duid), hostname = LU.clean_name(o.name), family = 6, source = "static" }
     end
   end
   return out

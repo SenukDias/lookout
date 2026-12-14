@@ -45,8 +45,19 @@ function M.erase(mac)
   for _, k in ipairs({ "devspark", "retry", "lastip", "sigwarn", "heavy" }) do live[k][mac] = nil end
 end
 
+local LINK_CACHE_TTL = 120
+local function rad_meta(L, radio_id, ifname)
+  for _, r in ipairs(L.rad or {}) do
+    if radio_id and r.id == radio_id then return r.band, r.channel, r.width_mhz end
+    for _, b in ipairs(r.bss or {}) do
+      if ifname and b.ifname == ifname then return r.band, r.channel, r.width_mhz end
+    end
+  end
+end
+
 local function devices_step(t, dt, st, ports, prates, flow_ok)
   pcall(MD.tick, t)
+  L.link_cache = L.link_cache or {}
   -- devices
   local b = math.floor(t / DEVB) * DEVB
   local roll = b ~= devacc.start
@@ -102,8 +113,18 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     end
 
     if not private then bbs[#bbs + 1] = { mac, band, sig or 0, s.inactive_ms or 0, math.floor(down / 1e3), math.floor(up / 1e3) } end
-    local hn = ip and L.ip2name[ip]
-    if hn and NZ.junk_name(hn, cfg.quirks.hostname_ignore) then hn = nil end
+    local extra_ign = cfg.quirks.hostname_ignore
+    local dhcp_hn = (L.dhcp_mac2name and L.dhcp_mac2name[mac]) or (ip and L.dhcp_ip2name and L.dhcp_ip2name[ip])
+    local arp_hn = ip and ((L.arp_ip2name and L.arp_ip2name[ip]) or (L.ip2name and L.ip2name[ip]))
+    local hn = U.clean_name(dhcp_hn, extra_ign) or U.clean_name(arp_hn, extra_ign)
+    local r_band, r_ch, r_width = rad_meta(L, s.radio, s.ifname)
+    if not band and r_band then band = tonumber(r_band) or band end
+    local eff_ch = s.channel or r_ch
+    L.link_cache[mac] = {
+      type = "wifi", radio = s.radio, ifname = s.ifname, ssid = s.ssid,
+      band = band or r_band, channel = eff_ch, width_mhz = r_width,
+      node = s.node, ts = t,
+    }
     if not quiet then
       local mm = H.minute.dev[mac] or { d = 0, u = 0 }; H.minute.dev[mac] = mm
       mm.d = mm.d + down * dt / 8; mm.u = mm.u + up * dt / 8; mm.sig = sig
@@ -175,7 +196,7 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     end
 
     devs[#devs + 1] = {
-      mac = mac, ip = ip, key = key, host = hn, name = L.names[mac], band = band, channel = s.channel, ssid = s.ssid,
+      mac = mac, ip = ip, key = key, host = hn, name = L.names[mac], band = band, channel = eff_ch, width_mhz = r_width, ssid = s.ssid,
       sig = sig, link_tx = link_tx, link_rx = link_rx, inactive = s.inactive_ms, conn = s.connected_s,
       down = math.floor(down), up = math.floor(up), retry = r1(pct), spark = sp,
       act = pd.act, sigh = pd.sig, first = pd.first, blocked = (cfg.topology ~= "ap" and L.blocked[mac]) or false,
@@ -184,6 +205,7 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
       md = MD.info(ip),
       ifname = s.ifname, radio = s.radio, standard = s.standard, ltx_bps = s.tx_rate, lrx_bps = s.rx_rate,
       node = s.node, age_s = s.age_s, held = s.held, rsrc = rsrc,
+      latency_ms = L.devlat and L.devlat[mac] or nil,
     }
   end
   -- the access points whose devices are in this tick (an access point gone altogether: stopped
@@ -269,6 +291,9 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     if not st[mac] and not P.seen[mac] and type(pd) == "table" and pd.wlast and t - pd.wlast > 86400 then
       P.dev[mac] = nil
     end
+  end
+  for mac, lc in pairs(L.link_cache) do
+    if t - lc.ts > LINK_CACHE_TTL then L.link_cache[mac] = nil end
   end
 
   C.guess(devs, t, live)   -- AirPlay / Cast: sets using.cast / using.castto

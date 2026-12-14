@@ -47,7 +47,11 @@ M.TAIL = 15                    -- log lines kept on a failed job (the page shows
 M.MARK = "# lookout: install or upgrade"   -- install.sh's first comment line
 
 local function q(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
-local function short(v) return tostring(v or ""):match("^%s*v?(%d+%.%d+%.%d+)") end
+local function short(v)
+  local a, b, c, d = tostring(v or ""):match("^%s*v?(%d+)%.(%d+)%.(%d+)%.?(%d*)")
+  if not a then return nil end
+  return d ~= "" and (a .. "." .. b .. "." .. c .. "." .. d) or (a .. "." .. b .. "." .. c)
+end
 local function newer(a, b) local c = UP.cmp(a, b); return c ~= nil and c > 0 end
 
 function M.dir(E) return E.run .. "/update" end
@@ -158,10 +162,14 @@ function M.start(E, o)
   local sys, S = E.sys, M.store(E)
   local from, to = o.current or current(E), short(o.doc.latest)
   local id = "u" .. sys.time() .. "-" .. sys.getpid()
-  local j, err = S:create(id, M.KIND, { from = from, to = to, finds = o.finds and true or nil, steps = {
-    { id = "download", text = "Download lookout " .. to, status = "pending" },
+  local j, err = S:create(id, M.KIND, { from = from, to = to, finds = o.finds and true or nil,
+    asset_api = type(o.doc.asset_api) == "string" and o.doc.asset_api or nil,
+    asset_url = type(o.doc.asset_url) == "string" and o.doc.asset_url or nil,
+    asset_name = type(o.doc.asset_name) == "string" and o.doc.asset_name or nil,
+    steps = {
+    { id = "download", text = "Download Lookout Mxv " .. to, status = "pending" },
     { id = "install", text = "Install " .. to, status = "pending" },
-    { id = "start", text = "Start lookout " .. to, status = "pending" } } })
+    { id = "start", text = "Start Lookout Mxv " .. to, status = "pending" } } })
   if not j then return nil, err == "busy" and "running" or err end
   if not M.spawn(E, id, M.how(E, o.finds)) then S:finish(j, false, "spawn", nil, true); return nil, "spawn" end
   return id
@@ -216,9 +224,9 @@ local function world(E)
   local sys, F = E.sys, require "lookout.fetch"
   local name, prog = F.tool()
   return {
-    get = function(url, out)
+    get = function(url, out, header)
       if not name then return false end
-      sys.run_for(F.cmd(name, prog, url, out, nil, 60), 90)
+      sys.run_for(F.cmd(name, prog, url, out, header, 120), 150)
       local st = sys.stat(out)
       return st ~= nil and (st.size or 0) > 0
     end,
@@ -307,6 +315,71 @@ function M.run(E, id, d)
     return j
   end
   if not how or not short(from) or not short(to) then return fail("kind") end
+  -- Direct .ipk asset update path (GitHub Releases rvcool5/Lookout-Mxv)
+  if how.kind == "package" and (j.asset_api or j.asset_url) then
+    local ipk = U .. "/new.ipk"
+    local function tidy_ipk()
+      for _, p in ipairs({ ipk, U .. "/probe" }) do sys.remove(p) end
+    end
+    local function fail_ipk(err_code, detail)
+      tidy_ipk()
+      j.tail = tail(table.concat(log, "\n"), M.TAIL)
+      j.reason = detail
+      S:finish(j, false, err_code, { from = from, to = to, now = current(E) }, true)
+      return j
+    end
+
+    S:step(j, "download", "running")
+    sys.remove(ipk)
+    local dl_url = j.asset_api or j.asset_url
+    local hdr = j.asset_api and "Accept: application/octet-stream" or nil
+    local got = d.get(dl_url, ipk, hdr)
+    if not got and j.asset_url and dl_url ~= j.asset_url then
+      got = d.get(j.asset_url, ipk)
+    end
+    local head_bytes = got and sys.open(ipk, "rb")
+    local magic = head_bytes and head_bytes:read(2) or ""
+    if head_bytes then head_bytes:close() end
+    local st_ipk = sys.stat(ipk)
+    if not got or not st_ipk or (st_ipk.size or 0) < 10240 or magic ~= "\031\139" then
+      S:step(j, "download", "failed", "Couldn't download the .ipk package for " .. to .. ".")
+      return fail_ipk("download", "could not download valid .ipk asset")
+    end
+    S:step(j, "download", "ok")
+
+    local tunnel = select(2, d.sh("/etc/init.d/lookout-tunnel running", 10)) == 0
+    local web = d.dashboard()
+    if web and not d.http(web) then web = nil end
+
+    S:step(j, "install", "running")
+    local PL = require "lookout.platform"
+    if not PL.pkg_lock(sys) then
+      S:step(j, "install", "failed", PL.BUSY_TEXT)
+      return fail_ipk("busy", PL.BUSY_TEXT)
+    end
+    local out, rc = sh("opkg install --force-reinstall " .. q(ipk), M.INSTALL_S)
+    PL.pkg_unlock(sys)
+    local r = rc ~= 0 and reason(out) or nil
+    S:step(j, "install", rc == 0 and "ok" or "failed", nil, nil, r)
+    if rc ~= 0 then
+      ensure_started(E, d, how, tunnel)
+      return fail_ipk("install", r or "opkg install failed")
+    end
+
+    S:step(j, "start", "running")
+    ensure_started(E, d, how, tunnel)
+    local ok, why = M.healthy(E, d, to, M.HEALTH_S, web)
+    local said = not ok and ({ version = "Lookout Mxv " .. to .. " was not installed.",
+      collector = "Lookout Mxv " .. to .. " didn't start.", web = "The dashboard of " .. to .. " didn't answer." })[why] or nil
+    S:step(j, "start", ok and "ok" or "failed", said)
+    if ok then
+      S:finish(j, true, nil, { from = from, to = to }, true)
+      tidy_ipk()
+      return j
+    end
+    return fail_ipk("start", said or "health check failed")
+  end
+
   local env = how.env .. "LOOKOUT_SITE=" .. q(UP.SITE) .. " LOOKOUT_RAW=" .. q(UP.RAW) .. " "
   local inst = U .. "/install.sh"
 

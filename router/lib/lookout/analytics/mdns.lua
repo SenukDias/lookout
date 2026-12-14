@@ -8,6 +8,7 @@
 --   info(ip)               { n, m, mf, s } for state.devices[].md, or nil
 --   parse(packet, ip)      one answer; dnsname(packet, i) -> name, next index
 local sys = require "lookout.sys"
+local U = require "lookout.util"
 local readf = sys.readf
 
 local M = {}
@@ -47,7 +48,11 @@ local function mdns_parse(d, ip)
     if ty == 12 then
       local inst = dnsname(d, rd)
       for k, svc in pairs(MDNS_SVC) do
-        if nm == svc and inst and #inst > #svc + 1 then e.s[k] = true; e.nm[k] = inst:sub(1, #inst - #svc - 1) end
+        if nm == svc and inst and #inst > #svc + 1 then
+          local cn = U.clean_name(inst:sub(1, #inst - #svc - 1))
+          e.s[k] = true
+          if cn then e.nm[k] = cn end
+        end
       end
     elseif ty == 16 then
       local k = rd
@@ -59,7 +64,7 @@ local function mdns_parse(d, ip)
         if key == "model" or key == "am" then e.m = val:gsub("[%z\1-\31]", ""):sub(1, 48)
         elseif key == "md" then e.md = val:gsub("[%z\1-\31]", ""):sub(1, 48)
         elseif key == "manufacturer" then e.mf = val:gsub("[%z\1-\31]", ""):sub(1, 32)
-        elseif key == "fn" then e.fn = val:gsub("[%z\1-\31]", ""):sub(1, 48) end
+        elseif key == "fn" then e.fn = U.clean_name(val:sub(1, 48)) end
       end
     end
     i = rd + rl
@@ -96,8 +101,9 @@ local function mdns_info(ip)
   for k in pairs(e.s) do s[#s + 1] = k end
   table.sort(s)
   -- Spotify Connect instance names are often IDs like "SpZc-528CC6", so they never name a device
-  local n = e.fn or e.nm.airplay or e.nm.companion or e.nm.info or e.nm.homekit
-  if not n and e.nm.raop then n = e.nm.raop:match("@(.+)$") end
+  local n = U.clean_name(e.fn) or U.clean_name(e.nm.airplay) or U.clean_name(e.nm.companion)
+         or U.clean_name(e.nm.info) or U.clean_name(e.nm.homekit)
+  if not n and e.nm.raop then n = U.clean_name(e.nm.raop:match("@(.+)$")) end
   return { n = n, m = e.m or e.md, mf = e.mf, s = s }
 end
 M.SVC, M.state, M.dnsname, M.parse, M.tick, M.info = MDNS_SVC, mdns, dnsname, mdns_parse, mdns_tick, mdns_info

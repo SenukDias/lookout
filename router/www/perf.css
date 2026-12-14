@@ -70,7 +70,14 @@
 #v-perf .nm{display:grid; gap:4px; min-width:0} #v-perf .nm b{font-weight:500; overflow-wrap:anywhere}
 #v-perf .nm small{color:var(--t3); font-size:var(--fs-cap); line-height:16px}
 #v-perf .pfm{flex:1; height:6px; border-radius:3px; background:var(--track); overflow:hidden; min-width:24px}
-#v-perf .pfm i{display:block; height:100%; border-radius:3px; background:var(--t3)}
+#v-perf .pfm i{display:block; height:100%; border-radius:3px; background:var(--t3); transition:width .2s, background-color .15s}
+#v-perf .pftab.mode-cpu .pfh .c2h,#v-perf .pftab.mode-mem .pfh .c4h{color:var(--t1); font-weight:600}
+#v-perf .pftab.mode-cpu .pfb .c2 .pfm i{background:var(--pc1)}
+#v-perf .pftab.mode-cpu .pfb .c2 .nv2{color:var(--t1); font-weight:600}
+#v-perf .pftab.mode-cpu .pfb .c4{opacity:.68}
+#v-perf .pftab.mode-mem .pfb .c4 .pfm i{background:var(--pm1)}
+#v-perf .pftab.mode-mem .pfb .c4 .nv2{color:var(--t1); font-weight:600}
+#v-perf .pftab.mode-mem .pfb .c2,#v-perf .pftab.mode-mem .pfb .c3{opacity:.68}
 #v-perf .nv2{font-variant-numeric:tabular-nums; min-width:56px; text-align:right; white-space:nowrap}
 #v-perf .chev{width:16px; height:16px; fill:none; stroke:var(--t3); stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; transition:transform .15s}
 #v-perf .pfr.open .chev{transform:rotate(90deg)}

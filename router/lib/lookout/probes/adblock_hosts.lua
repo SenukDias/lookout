@@ -31,11 +31,12 @@ end
 
 function P:status()
   local cfg = self.cfg
-  local s, allow = {}, {}
+  local s, allow, deny = {}, {}, {}
   for k, v in (readf(cfg.run_dir .. "/adblock.status") or ""):gmatch("(%w+)=([^\n]*)") do s[k] = v end
   for x in (readf(cfg.data_dir .. "/adblock.allow") or ""):gmatch("[^\n]+") do allow[#allow + 1] = x end
+  for x in (readf(cfg.data_dir .. "/adblock.deny") or ""):gmatch("[^\n]+") do deny[#deny + 1] = x end
   return { on = readf(cfg.data_dir .. "/adblock.on") ~= nil, count = tonumber(s.count or ""), updated = tonumber(s.updated or ""),
-           busy = s.busy == "1", msg = (s.msg and s.msg ~= "") and s.msg or nil, allow = allow, managed = true }
+           busy = s.busy == "1", msg = (s.msg and s.msg ~= "") and s.msg or nil, allow = allow, deny = deny, managed = true }
 end
 
 local function run(self, cmd) sys.exec(self.env .. self.base .. "/adblock.sh " .. cmd .. " </dev/null >/dev/null 2>&1 &") end
@@ -67,14 +68,29 @@ end
 function P:update() run(self, "update"); return true end
 
 -- returns false, "domain" for an invalid name
-function P:allow(d, yes)
+local function edit_domain_list(self, file, d, yes)
   d = tostring(d or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
   if #d > 253 or not d:match("^[a-z0-9][a-z0-9%.%-_]*$") then return nil, "domain" end
-  local f = self.cfg.data_dir .. "/adblock.allow"
   local l = {}
-  for x in (readf(f) or ""):gmatch("[^\n]+") do if x ~= d then l[#l + 1] = x end end
+  for x in (readf(file) or ""):gmatch("[^\n]+") do if x ~= d then l[#l + 1] = x end end
   if yes ~= false then l[#l + 1] = d end
-  writef(f, #l > 0 and table.concat(l, "\n") .. "\n" or ""); run(self, "apply")
+  writef(file, #l > 0 and table.concat(l, "\n") .. "\n" or "")
+  return d
+end
+
+function P:allow(d, yes)
+  local ok, why = edit_domain_list(self, self.cfg.data_dir .. "/adblock.allow", d, yes)
+  if not ok then return nil, why end
+  run(self, "apply")
+  return true
+end
+
+function P:deny(d, yes)
+  local cfg = self.cfg
+  local dom, why = edit_domain_list(self, cfg.data_dir .. "/adblock.deny", d, yes)
+  if not dom then return nil, why end
+  if yes ~= false then self:wire(false) end
+  run(self, "apply")
   return true
 end
 

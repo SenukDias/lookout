@@ -129,6 +129,8 @@ function top(d, h) {
 }
 
 // a list of services (not a table: each row is one button that opens its programs)
+const KTHREAD_RE = /^(kworker|rcu_|ksoftirqd|migration|kthreadd|cpuhp|kswapd|napi\/|irq\/|mt76|mt79|cfg80211|idle_inject|oom_reaper|watchdog|khugepaged|kblockd)/i;
+const procMemLabel = (p, isNet) => num(p.mem_bytes) ? mb(p.mem_bytes) : (isNet || p.mem_bytes == null || KTHREAD_RE.test(p.name || '')) ? '<span class="nv2 dim">Kernel</span>' : '<span class="nv2 dim">—</span>';
 function services(d, h) {
   const n = h.t.length, avg = id => n ? arr(h.g[id]).reduce((a, v) => a + (+v || 0), 0) / n : null, total = obj(d.mem).total;
   const rows = arr(d.groups).slice()
@@ -136,17 +138,18 @@ function services(d, h) {
   // bars against the whole: all of the processor, all of the memory
   const bar = (v, of) => `<span class="pfm" aria-hidden="true"><i style="width:${Math.min(100, Math.max(v > 0 ? 2 : 0, v / of * 100))}%"></i></span>`;
   const avgL = P.range === 'h' ? 'Average, last hour' : 'Average, last 24 hours';
+  const modeCls = P.sort === 'mem' ? 'mode-mem' : 'mode-cpu';
   const row = g => { const on = P.open === g.id, a = avg(g.id), pid = `pfp-${g.id.replace(/[^a-z0-9]/gi, '_')}`;
-    const label = `${name(g.id)}: processor ${pct(g.cpu_pct)} now${a == null ? '' : `, ${pct(a)} on average`}, memory ${num(g.mem_bytes) ? mb(g.mem_bytes) : 'counted under Core system'}`;
+    const label = `${name(g.id)}: processor ${pct(g.cpu_pct)} now${a == null ? '' : `, ${pct(a)} on average`}, memory ${num(g.mem_bytes) ? mb(g.mem_bytes) : 'Kernel (Core system)'}`;
     return `<li class="pfr${on ? ' open' : ''}"><button class="pfb" data-pfo="${esc(g.id)}" aria-expanded="${on}" aria-controls="${pid}" aria-label="${esc(label)}">
       <span class="c1">${sw(g.id)}<span class="nm"><b>${esc(name(g.id))}</b><small>${esc(what(g.id))}</small></span></span>
       <span class="c2">${bar(g.cpu_pct || 0, 100)}<span class="nv2">${pct(g.cpu_pct)}</span></span>
       <span class="c3"><span class="nv2 dim">${a == null ? '—' : pct(a)}</span></span>
-      <span class="c4">${num(g.mem_bytes) ? `${bar(g.mem_bytes, total || g.mem_bytes)}<span class="nv2">${mb(g.mem_bytes)}</span>` : '<span class="nv2 dim">—</span>'}</span>
+      <span class="c4">${num(g.mem_bytes) ? `${bar(g.mem_bytes, total || g.mem_bytes)}<span class="nv2">${mb(g.mem_bytes)}</span>` : (g.id === 'net' ? '<span class="nv2 dim">Kernel</span>' : '<span class="nv2 dim">—</span>')}</span>
       ${CHEV}</button>
       <div id="${pid}"${on ? '' : ' hidden'}>${on ? procs(g) : ''}</div></li>`; };
   return card('pfsvc', `<div class="th"><h2>Services</h2><span class="note">what each one uses now</span><div class="r chips" role="group" aria-label="Sort by">${[['cpu', 'Processor'], ['mem', 'Memory']].map(([k, l]) => `<button class="chip${P.sort === k ? ' on' : ''}" data-pfs="${k}" aria-pressed="${P.sort === k}">${l}</button>`).join('')}</div></div>
-    <div class="pftab" id="pfSvc"><div class="pfh" aria-hidden="true"><span>Service</span><span>Processor</span><span class="c3">${avgL}</span><span>Memory</span><span></span></div>
+    <div class="pftab ${modeCls}" id="pfSvc"><div class="pfh" aria-hidden="true"><span>Service</span><span class="c2h">Processor</span><span class="c3">${avgL}</span><span class="c4h">Memory</span><span></span></div>
     <ul aria-label="Services">${rows.map(row).join('')}</ul></div>`);
 }
 function procs(g) {
@@ -154,7 +157,7 @@ function procs(g) {
   if (g.id === 'net') return `<div class="pfp">${desc}<p>The ${L.box()} does this work itself as packets arrive, outside any program, so it has no memory of its own here: that is counted under Core system. It grows with how much your devices download and upload.</p></div>`;
   const l = arr(g.top);
   return `<div class="pfp">${desc}${l.length ? `<table><thead><tr><th>Program</th><th class="r">Processor</th><th class="r">Memory</th></tr></thead><tbody>
-    ${l.map(p => `<tr><td><code>${esc(p.name)}</code></td><td class="r">${pct(p.cpu_pct)}</td><td class="r">${num(p.mem_bytes) ? mb(p.mem_bytes) : '—'}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${l.map(p => `<tr><td><code>${esc(p.name)}</code></td><td class="r">${pct(p.cpu_pct)}</td><td class="r">${procMemLabel(p, false)}</td></tr>`).join('')}</tbody></table>` : ''}
     ${+g.n > l.length ? `<p>${plural(+g.n, 'program')} in all; the busiest ${l.length} are listed.</p>` : ''}</div>`;
 }
 
@@ -307,7 +310,7 @@ function show(h, i, on) {
 
 /* ---------- wiring ---------- */
 // called by app.js on every refresh while the page is open
-function draw() { if (Date.now() - P.at > 10000) poll(); paint(); }
+function draw() { if (Date.now() - P.at > 2000) poll(); paint(); }
 document.addEventListener('click', e => {
   const t = e.target; if (!t.closest || !t.closest('#v-perf')) return;
   const r = t.closest('[data-pfr]'); if (r) { P.range = r.dataset.pfr; P.hi = null; return paint(); }

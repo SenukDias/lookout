@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#FFFFFF">
 <meta name="lookout-version" content="">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2032%2032%27%3E%3Crect%20width=%2732%27%20height=%2732%27%20rx=%276%27%20fill=%27%23000%27/%3E%3Ctext%20x=%2716%27%20y=%2721%27%20text-anchor=%27middle%27%20font-family=%27ui-monospace,SFMono-Regular,Menlo,Consolas,monospace%27%20font-weight=%27700%27%20font-size=%2715%27%20fill=%27%23fff%27%3E%5Bl%5D%3C/text%3E%3C/svg%3E">
-<title>lookout</title>
+<title>Lookout Mxv</title>
 <script>/* a page address with more after it (/devices/, /settings/x) would load the scripts and styles from the wrong folder: open the page itself. Page names: SLUG in app.js */{const m=location.pathname.match(/^(.*?\/)(home|insights|map|wifi|channels|performance|topology|radios|access-points|devices|vpn|live|logs|settings|sync|remote)\/.*$/);if(m)location.replace(m[1]+m[2]+location.search+location.hash)}</script>
 <script>/* rename-shim (one release): move the old nd_* settings to lookout_* */try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k&&k.indexOf('nd_')===0){const n='lookout_'+k.slice(3);if(localStorage.getItem(n)===null)localStorage.setItem(n,localStorage.getItem(k));localStorage.removeItem(k)}}}catch(e){}</script>
 <script>try{const u=JSON.parse(localStorage.getItem('lookout_ui')||'{}');document.documentElement.dataset.theme=u.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light')}catch(e){}</script>
@@ -54,8 +54,11 @@ button{-webkit-tap-highlight-color:transparent; touch-action:manipulation}
 
 /* ---------- top bar ---------- */
 .top{display:flex; align-items:stretch; min-height:48px; background:var(--card); border-bottom:1px solid var(--line); padding:env(safe-area-inset-top,0px) var(--sar) 0 var(--sal)}
-.logo{margin:0; padding:0 16px; align-self:center; font:600 6.4px/1.02 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:var(--t1); white-space:pre; letter-spacing:0; user-select:none}
-.logo.big{padding:0; margin:0 0 18px; font-size:11px; line-height:1.05; color:var(--t1); text-align:left}
+.logo{margin:0; padding:0 16px; align-self:center; display:inline-flex; align-items:baseline; gap:7px; color:var(--t1); white-space:nowrap; user-select:none}
+.logo .l-nm{font-size:15px; font-weight:700; letter-spacing:-.02em}
+.logo .l-sub{font-size:11px; font-weight:500; color:var(--t3)}
+.logo.big{padding:0; margin:0 0 8px} .logo.big .l-nm{font-size:21px} .logo.big .l-sub{font-size:12px}
+.lkfoot{padding:18px 16px 24px; text-align:center; font-size:12px; color:var(--t3); letter-spacing:.01em}
 .brand{flex:1; min-width:0; display:flex; align-items:center; justify-content:center; color:var(--t3); font-weight:600; letter-spacing:.01em; white-space:nowrap; overflow:hidden}
 .tright{display:flex; align-items:center; gap:8px; padding:0 12px; margin-left:auto}
 .iconbtn{width:32px; height:32px; border-radius:50%; border:0; background:none; color:var(--t2); display:grid; place-items:center; cursor:pointer; flex:none}
@@ -260,9 +263,12 @@ svg.topo{display:block}
 .node svg.li{color:var(--t2)}
 .node:is([data-dev],[data-upf]){cursor:pointer} .node:is([data-dev],[data-upf]):hover rect{stroke:var(--blue)}
 .node:focus{outline:none} .node:focus-visible rect{stroke:var(--blue); stroke-width:2}
-.link{fill:none; stroke:var(--line-2); stroke-width:1.5}
-.flow{fill:none; stroke-width:2; stroke-linecap:round; stroke-dasharray:2 10; animation:dash linear infinite}
-.flow.f5{stroke:var(--blue)} .flow.f24{stroke:var(--cyan)} .flow.fw{stroke:var(--green)} .flow.fhot{stroke:var(--yellow)}
+.tlat rect{fill:var(--card); stroke:var(--line-2); stroke-width:1}
+.tlat text{fill:var(--t2); font:600 9.5px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; text-anchor:middle; dominant-baseline:central}
+.link{fill:none; stroke:var(--line-2); stroke-width:1.75}
+.flow{fill:none; stroke-width:3.8; stroke-linecap:round; stroke-dasharray:1 11; stroke-opacity:1; opacity:1; filter:drop-shadow(0 0 2px rgba(37,99,235,.35)); animation:dash linear infinite}
+.flow.f5{stroke:#2563EB} .flow.f24{stroke:#06B6D4} .flow.fw{stroke:#16A34A} .flow.fhot{stroke:#F59E0B}
+:root[data-theme="dark"] .flow.f5{stroke:#60A5FA} :root[data-theme="dark"] .flow.f24{stroke:#22D3EE} :root[data-theme="dark"] .flow.fw{stroke:#4ADE80} :root[data-theme="dark"] .flow.fhot{stroke:#FBBF24}
 @keyframes dash{to{stroke-dashoffset:-48}}
 .log tr.new td{animation:flash 1.4s ease-out}
 @keyframes flash{from{background:var(--blue-soft)}}
@@ -419,14 +425,15 @@ dialog::backdrop{background:var(--shade)}
    and the value or control on the right. A sticky section index sits beside the column on wide screens. */
 [data-redesign] #v-settings .col{grid-template-columns:168px minmax(0,720px); justify-content:center; column-gap:48px; row-gap:0; padding-top:24px}
 [data-redesign] #v-settings .scol.scol{display:contents}   /* beats the 1100/760 px column rules in views.css */
-[data-redesign] #sRouter{order:1} [data-redesign] #sRes{order:2} [data-redesign] #sUpd{order:3} [data-redesign] #sAd{order:4} [data-redesign] #sAllow{order:5}
-[data-redesign] #sBlk{order:6} [data-redesign] #sRec{order:7} [data-redesign] #sRemoteC{order:8} [data-redesign] #sAps{order:9} [data-redesign] #sPeers{order:10} [data-redesign] #sSetup{order:11} [data-redesign] #sReset{order:12} [data-redesign] #sBrowser{order:13}
+[data-redesign] #sRouter{order:1} [data-redesign] #sRes{order:2} [data-redesign] #sUpd{order:3} [data-redesign] #sAd{order:4} [data-redesign] #sAllow{order:5} [data-redesign] #sDeny{order:6}
+[data-redesign] #sBlk{order:7} [data-redesign] #sRec{order:8} [data-redesign] #sRemoteC{order:9} [data-redesign] #sAps{order:10} [data-redesign] #sPeers{order:11} [data-redesign] #sSetup{order:12} [data-redesign] #sReset{order:13} [data-redesign] #sBrowser{order:14}
+[data-redesign] #v-settings .lkfoot{order:15; grid-column:2; padding:28px 0 8px}
 [data-redesign] #v-settings .scol > .card2,[data-redesign] #v-settings #sBrowser{grid-column:2; position:relative; margin:68px 0 0; padding:0 16px; gap:0;
   background:var(--tile); border-radius:12px; box-shadow:0 0 0 1px var(--hair), 0 1px 2px rgba(0,0,0,.04); scroll-margin-top:64px}
 [data-redesign] #v-settings #sRouter{margin-top:40px}
-[data-redesign] #v-settings :is(#sRes,#sAllow){margin-top:44px}   /* a part of the section above: 16px gap, smaller title */
-[data-redesign] #v-settings :is(#sRes,#sAllow) > .th{min-height:20px}
-[data-redesign] #v-settings :is(#sRes,#sAllow) > .th h2{font-size:13px; color:var(--t2)}
+[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny){margin-top:44px}   /* a part of the section above: 16px gap, smaller title */
+[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny) > .th{min-height:20px}
+[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny) > .th h2{font-size:13px; color:var(--t2)}
 [data-redesign] #v-settings .card2 > .th{position:absolute; left:16px; right:16px; bottom:calc(100% + 8px); min-height:28px}
 [data-redesign] #v-settings .card2 > .th h2{font-size:15px; line-height:20px}
 /* rows */
@@ -458,14 +465,14 @@ dialog::backdrop{background:var(--shade)}
 [data-redesign] #v-settings #sAd > .red2:not(:empty){padding:12px 0; border-top:1px solid var(--hair)}
 [data-redesign] #v-settings #sAd > .note{padding:2px 0 14px}
 [data-redesign] #v-settings .allowf{padding:12px 0}
-[data-redesign] #v-settings #sAllow .rows > li:first-child{border-top:1px solid var(--hair)}
+[data-redesign] #v-settings #sAllow .rows > li:first-child,[data-redesign] #v-settings #sDeny .rows > li:first-child{border-top:1px solid var(--hair)}
 [data-redesign] #v-settings .rows > li{min-height:0; padding:10px 0}
 [data-redesign] #v-settings .nod{padding:12px 0}
-[data-redesign] #v-settings #allowNone{border-top:1px solid var(--hair)}
-[data-redesign] #v-settings #allowErr:not(:empty){padding-bottom:12px; margin-top:-4px}
+[data-redesign] #v-settings #allowNone,[data-redesign] #v-settings #denyNone{border-top:1px solid var(--hair)}
+[data-redesign] #v-settings #allowErr:not(:empty),[data-redesign] #v-settings #denyErr:not(:empty){padding-bottom:12px; margin-top:-4px}
 [data-redesign] #v-settings .capnote{padding:12px 0}
 /* section index */
-[data-redesign] #v-settings .sidx{display:flex; flex-direction:column; gap:2px; grid-column:1; grid-row:1 / span 14; align-self:start; position:sticky; top:24px; margin-top:4px}
+[data-redesign] #v-settings .sidx{display:flex; flex-direction:column; gap:2px; grid-column:1; grid-row:1 / span 16; align-self:start; position:sticky; top:24px; margin-top:4px}
 [data-redesign] #v-settings .sidx a{display:flex; align-items:center; height:32px; padding:0 12px; border-radius:8px; color:var(--t2); text-decoration:none; font-weight:500}
 [data-redesign] #v-settings .sidx a:hover{background:var(--hover); color:var(--t1)}
 [data-redesign] #v-settings .sidx a.on{background:var(--tile); color:var(--t1); box-shadow:0 0 0 1px var(--hair)}
@@ -492,16 +499,8 @@ dialog::backdrop{background:var(--shade)}
 <body>
 <div class="app" id="app">
   <header class="top">
-    <pre class="logo" role="img" aria-label="lookout">    __            __               __
-   / /___  ____  / /______  __  __/ /_
-  / / __ \/ __ \/ //_/ __ \/ / / / __/
- / / /_/ / /_/ / ,&lt; / /_/ / /_/ / /_
-/_/\____/\____/_/|_|\____/\__,_/\__/</pre>
-    <pre class="logo mark" role="img" aria-label="lookout">    __
-   / /
-  / /
- / /
-/_/</pre>
+    <div class="logo" role="img" aria-label="Lookout Mxv"><span class="l-nm">Lookout Mxv</span></div>
+    <div class="logo mark" role="img" aria-label="Lookout Mxv">Mxv</div>
     <div class="brand" id="brandTitle"></div>
     <div class="tright">
       <button class="updbtn" id="upd" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16.5v-9M8 11l4-4 4 4"/></svg><span aria-hidden="true">Update available</span></button>
@@ -615,6 +614,7 @@ dialog::backdrop{background:var(--shade)}
             </div>
           </div>
         </div>
+        <footer class="lkfoot" style="grid-column:1 / -1;padding-bottom:6px">Lookout Mxv</footer>
       </div></section>
 
       <!-- INSIGHTS, MAP, WI-FI COVERAGE, REMOTE -->
@@ -689,6 +689,7 @@ dialog::backdrop{background:var(--shade)}
           <div class="th"><h2>Devices on Wi-Fi</h2><div class="chips" id="rChips" role="group" aria-label="Band"></div></div>
           <div class="dtab" id="rDevs"></div>
         </div>
+        <footer class="lkfoot" style="grid-column:1 / -1;padding-bottom:6px">Lookout Mxv</footer>
       </div></section>
 
       <!-- ACCESS POINTS (aps.js): the list, and each one's page -->
@@ -735,6 +736,7 @@ dialog::backdrop{background:var(--shade)}
           <div class="chips" id="eChips" role="group" aria-label="Show"></div>
           <div class="evl" id="eList" role="region" aria-label="Events, newest first" tabindex="0"></div>
         </div>
+        <footer class="lkfoot" style="grid-column:1 / -1;padding-bottom:6px">Lookout Mxv</footer>
       </div></section>
 
       <!-- SETTINGS -->
@@ -775,11 +777,18 @@ dialog::backdrop{background:var(--shade)}
             <p class="note" style="margin:0">Not covered: devices using Private DNS (Android), iCloud Private Relay, or secure DNS in the browser look up names themselves, so their ads aren't blocked.</p>
           </div>
           <div class="card2 grow" id="sAllow">
-            <div class="th"><h2>Allowed domains</h2><span class="note" id="alNote" tabindex="0" data-tip="These are never blocked. Add one if a site or app stops working."></span></div>
+            <div class="th"><h2>Allowed domains (Privacy Allowlist)</h2><span class="note" id="alNote" tabindex="0" data-tip="Never blocked even if on a blocklist. Add a domain if a site or app stops working."></span></div>
             <form class="allowf" id="allowForm" novalidate><input class="xin" id="allowIn" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="example.com" aria-label="Domain to allow" aria-describedby="allowErr"><button class="btn2" type="submit">Allow</button></form>
             <p class="red2" id="allowErr" role="alert"></p>
             <ul class="rows" id="allowList"></ul>
             <div class="nod" id="allowNone" hidden>None yet.</div>
+          </div>
+          <div class="card2 grow" id="sDeny">
+            <div class="th"><h2>Blocked domains</h2><span class="note" id="dnNote" tabindex="0" data-tip="Always blocked across your network via dnsmasq hosts, even when the main ad list is off."></span></div>
+            <form class="allowf" id="denyForm" novalidate><input class="xin" id="denyIn" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="tracker.example.com" aria-label="Domain to block" aria-describedby="denyErr"><button class="btn2" type="submit">Block</button></form>
+            <p class="red2" id="denyErr" role="alert"></p>
+            <ul class="rows" id="denyList"></ul>
+            <div class="nod" id="denyNone" hidden>None yet.</div>
           </div>
         </div>
         <div class="scol c3">
@@ -831,6 +840,7 @@ dialog::backdrop{background:var(--shade)}
             </div>
           </div>
         </div>
+        <footer class="lkfoot">Lookout Mxv</footer>
       </div></section>
     </main>
   </div>
@@ -841,17 +851,14 @@ dialog::backdrop{background:var(--shade)}
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="keybox" id="keybox" role="dialog" aria-modal="true" aria-labelledby="keyT" hidden>
   <form class="card pad keycard" id="keyform">
-    <pre class="logo big" role="img" aria-label="lookout">    __            __               __
-   / /___  ____  / /______  __  __/ /_
-  / / __ \/ __ \/ //_/ __ \/ / / / __/
- / / /_/ / /_/ / ,&lt; / /_/ / /_/ / /_
-/_/\____/\____/_/|_|\____/\__,_/\__/</pre>
+    <div class="logo big" role="img" aria-label="Lookout Mxv"><span class="l-nm">Lookout Mxv</span></div>
     <h2 id="keyT">Enter access key</h2>
     <p class="kwho" id="keyWho" hidden></p>
-    <p class="muted small">Run <code>lookout key</code> on the router to see it (or read the file <code>key</code> in lookout's data folder). With LuCI, <b>Status → lookout</b> signs you in without the key. You only need it once per browser.</p>
+    <p class="muted small">Run <code>lookout key</code> on the router to see it (or read the file <code>key</code> in Lookout Mxv's data folder). With LuCI, <b>Status → lookout</b> signs you in without the key. You only need it once per browser.</p>
     <input class="field" id="keyin" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-label="Access key" aria-describedby="keyerr" placeholder="Access key">
     <p class="red small" id="keyerr" role="alert"></p>
     <button class="btn pri" type="submit">Sign in</button>
+    <p class="dim small" style="text-align:center;margin-top:4px">Lookout Mxv</p>
   </form>
 </div>
 <dialog id="dlg" aria-labelledby="dlgT" aria-describedby="dlgB">

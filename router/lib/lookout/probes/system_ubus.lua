@@ -96,7 +96,32 @@ function M.new()
   function o:sample()
     local temps = {}
     for _, p in ipairs(M.THERMAL) do temps[#temps + 1] = sys.readf(p) end
-    local s = M.parse_info(sys.ubus("system", "info"), sys.readf("/proc/stat"), temps)
+    local stat = sys.readf("/proc/stat")
+    local meminfo = sys.readf("/proc/meminfo")
+    local loadavg = sys.readf("/proc/loadavg")
+    local s
+    if meminfo and meminfo ~= "" then
+      local mt = tonumber(meminfo:match("MemTotal:%s*(%d+)"))
+      local ma = tonumber(meminfo:match("MemAvailable:%s*(%d+)"))
+      if not ma then
+        local mf = tonumber(meminfo:match("\nMemFree:%s*(%d+)")) or 0
+        local bf = tonumber(meminfo:match("\nBuffers:%s*(%d+)")) or 0
+        local ca = tonumber(meminfo:match("\nCached:%s*(%d+)")) or 0
+        local sh = tonumber(meminfo:match("\nShmem:%s*(%d+)")) or 0
+        local sr = tonumber(meminfo:match("\nSReclaimable:%s*(%d+)")) or 0
+        ma = mf + math.max(0, bf + ca - sh + sr)
+      end
+      s = {
+        mem_total = mt and mt * 1024 or nil,
+        mem_avail = (mt and ma) and ma * 1024 or nil,
+        load1 = loadavg and tonumber(loadavg:match("^(%S+)")) or nil,
+        uptime = tonumber((sys.readf("/proc/uptime") or ""):match("^(%S+)")),
+      }
+      s.cpu_total, s.cpu_idle = M.parse_stat(stat)
+      s.temp_c = M.temp(temps)
+    else
+      s = M.parse_info(sys.ubus("system", "info"), stat, temps)
+    end
     if not s.mem_total and not s.cpu_total then return nil, "no system info" end
     return s
   end

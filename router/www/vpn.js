@@ -219,7 +219,7 @@ function paint(force) {
   const t = document.createElement('template'); t.innerHTML = h;
   if (V.drawn) morph(el, t.content); else el.replaceChildren(t.content);
   V.drawn = h; K.clampTitles(el, '.vdl .nl');
-  document.title = 'VPN · lookout';
+  document.title = 'VPN · Lookout Mxv';
 }
 // app.js calls this on every refresh while the page is open; op=vpn keeps its own pace
 function draw() { if (!open()) return; paint(); if (!timer) { timer = -1; load(true).then(tick); } }

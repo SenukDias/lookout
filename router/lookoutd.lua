@@ -29,6 +29,7 @@ do
   sys.setup({ own = { BASE = base, RUN = run } })
   cfg = require("lookout.config").load({ base = base })
   if cfg.run_dir ~= run then sys.add_own("RUN", cfg.run_dir) end
+  collectgarbage("setpause", 120); collectgarbage("setstepmul", 250)
   -- storage mode (store.lua): ram mode moves the data dir into the run dir; the USB guard
   -- redirects it to RAM when the stick is missing, before anything creates the directory.
   -- (a feeder keeps nothing: no data dir at all)
@@ -552,58 +553,142 @@ local function topology_watch(t)
   SETUPD.restart_wanted = true
 end
 
+function L.devlat_poll(t)
+  local txt = readf(RUN .. "/devlat.txt")
+  if not txt then return end
+  local m = L.devlat or {}
+  for line in txt:gmatch("[^\n]+") do
+    local k, ms = line:match("^(%S+)%s+([%d%.]+)$")
+    local v = tonumber(ms)
+    if k and v then
+      if k == "LAN" then L.lat.lan = U.r2(v)
+      else m[k] = U.r2(v) end
+    end
+  end
+  L.devlat = m
+  for mac in pairs(m) do
+    if not (L.mac2ip and L.mac2ip[mac]) and not (L.here and L.here[mac]) then m[mac] = nil end
+  end
+end
+
+function L.devlat_kick(t, live_, mac2ip)
+  if sys.replay or ONESHOT or not live_ then return end
+  if t - (L._lastdevlat or -1e9) < 10 then return end
+  L._lastdevlat = t
+  local targets = {}
+  if cfg.lan_ip and cfg.lan_ip:match("^%d+%.%d+%.%d+%.%d+$") then
+    targets[#targets + 1] = "LAN@" .. cfg.lan_ip
+  end
+  for mac, ip in pairs(mac2ip or {}) do
+    if #targets >= 33 then break end
+    if mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") and ip:match("^%d+%.%d+%.%d+%.%d+$") then
+      targets[#targets + 1] = mac .. "@" .. ip
+    end
+  end
+  if #targets == 0 then return end
+  local out = RUN .. "/devlat.txt"
+  local tmp = RUN .. "/devlat.tmp"
+  local cmd = "(: > '" .. tmp .. "'; n=0; for item in " .. table.concat(targets, " ") .. "; do "
+    .. "k=${item%%@*}; ip=${item#*@}; "
+    .. "(ms=$(ping -c 1 -W 1 \"$ip\" 2>/dev/null | sed -n 's/.*time=\\([0-9.]*\\).*/\\1/p' | head -n1); [ -n \"$ms\" ] && printf '%s %s\\n' \"$k\" \"$ms\" >> '" .. tmp .. "') & "
+    .. "n=$((n+1)); [ $((n % 8)) -eq 0 ] && wait; done; wait; mv -f '" .. tmp .. "' '" .. out .. "') </dev/null >/dev/null 2>&1 &"
+  sys.exec(cmd)
+end
+
+function L.step_leases(t)
+  local ip2name, dhcp_ip, dhcp_mac, arp_ip, v6, lease4 = {}, {}, {}, {}, {}, {}
+  local dc = L.dhcp_cache or {}
+  local ign = cfg.quirks.hostname_ignore
+  for _, h in ipairs(HN:leases() or {}) do
+    local hn = U.clean_name(h.hostname, ign)
+    if hn then
+      if h.source == "dnsmasq" or h.source == "odhcpd" or h.source == "static" then
+        if h.mac then dhcp_mac[h.mac] = hn; dc[h.mac] = { n = hn, t = t } end
+        if h.ip then if h.ip:find(":") then v6[h.ip] = hn else dhcp_ip[h.ip] = hn end end
+      else
+        if h.ip then if h.ip:find(":") then v6[h.ip] = v6[h.ip] or hn else arp_ip[h.ip] = hn end end
+      end
+    end
+    if h.mac and h.ip and not h.ip:find(":") then lease4[h.mac] = h.ip end
+  end
+  for mac, e in pairs(dc) do
+    if t - e.t > 86400 then dc[mac] = nil
+    elseif not dhcp_mac[mac] then dhcp_mac[mac] = e.n end
+  end
+  L.dhcp_cache, L.dhcp_ip2name, L.dhcp_mac2name, L.arp_ip2name = dc, dhcp_ip, dhcp_mac, arp_ip
+  for ip, n in pairs(arp_ip) do ip2name[ip] = n end
+  for ip, n in pairs(dhcp_ip) do ip2name[ip] = n end
+  L.lease4 = not AP and lease4 or nil
+  L.leased = ip2name
+  if AP then
+    local all = {}
+    for ip, n in pairs(ip2name) do all[ip] = n end
+    for ip, n in pairs(SW.names(L.ip2mac)) do
+      local cn = U.clean_name(n, ign)
+      if cn and not all[ip] then all[ip] = cn; arp_ip[ip] = arp_ip[ip] or cn end
+    end
+    ip2name = all
+  end
+  L.ip2name, L.v6map = ip2name, v6
+  if EVERY then
+    L.lans = LANS.list((NP:topology() or {}).segments, cfg.lan)
+    local nets = L.lans
+    L.lanip = nets and function(ip) return LANS.find(nets, ip) ~= nil end or nil
+  end
+end
+
+function L.step_ports(t, tickn)
+  L.ports, L.portmeta = HN:ports(); nlbw_rates(t)
+  if not AP and L.sw then pcall(L.sw.scan_arl, L.sw) end
+  local spds = L.port_speeds or {}
+  if L.ports and L.portmeta then
+    local seenp = {}
+    for _, port in pairs(L.ports) do
+      if not seenp[port] and not (L.portmeta.wifi and L.portmeta.wifi[port]) then
+        seenp[port] = true
+        local s = tonumber((readf("/sys/class/net/" .. port .. "/speed") or ""):match("^(%d+)"))
+        if s and s > 0 then spds[port] = s end
+      end
+    end
+  end
+  L.port_speeds = spds
+  L.portseen = L.portseen or {}
+  for mac in pairs(L.ports or {}) do L.portseen[mac] = t end
+  if tickn % 300 == 1 then for mac, ts in pairs(L.portseen) do if t - ts > 86400 then L.portseen[mac] = nil end end end
+end
+
 local function step()
   local t = now()
   local dt = t - L.prev.t
   local live_ = ONESHOT or viewing()
+  L.live_now = live_
   L.tickn = L.tickn + 1
   local tickn = L.tickn
   Days.roll()
 
-  if tickn % 30 == 1 then
-    local ip2name, v6, lease4 = {}, {}, {}
-    for _, h in ipairs(HN:leases() or {}) do
-      if h.hostname and h.ip then if h.ip:find(":") then v6[h.ip] = h.hostname else ip2name[h.ip] = h.hostname end end
-      -- (a device on an access point that has not talked to this router lately has no neighbour
-      -- entry: its lease is this router's own record of its address, apfeed.lease_fill)
-      if h.mac and h.ip and not h.ip:find(":") then lease4[h.mac] = h.ip end
-    end
-    L.lease4 = not AP and lease4 or nil
-    -- access point: nobody leases addresses here; names the main router gave for the addresses
-    -- found (analytics/sweep) fill in where there is none
-    L.leased = ip2name
-    if AP then
-      local all = {}
-      for ip, n in pairs(ip2name) do all[ip] = n end
-      for ip, n in pairs(SW.names(L.ip2mac)) do if not all[ip] then all[ip] = n end end
-      ip2name = all
-    end
-    L.ip2name, L.v6map = ip2name, v6
-    if EVERY then
-      L.lans = LANS.list((NP:topology() or {}).segments, cfg.lan)
-      -- conntrack (using.lua): an address on any of them is a device here, never the internet
-      local nets = L.lans
-      L.lanip = nets and function(ip) return LANS.find(nets, ip) ~= nil end or nil
-    end
-  end
+  if tickn % 30 == 1 or (live_ and tickn % 10 == 1) then L.step_leases(t) end
   -- after a reboot or Wi-Fi restart one radio can come up later than the collector; re-check every 3 cycles until both are there
   if tickn % 30 == 1 or #L.rad == 0 or (#L.rad < 2 and tickn % 3 == 0) then
     L.rad = WIFI:radios() or {}
     L.isp_peer = first_hop() or L.isp_peer
     if tickn % 30 == 1 then local w = NP:topology().wan; pcall(G.sethome, w); pcall(L.find_isp, w); L.wan_phys = type(w) == "table" and w.phys_ifname or nil end
   end
+  -- bridge forwarding table (hosts_fdb): read on live cycles and every 5 idle cycles so port
+  -- ownership and incomplete-ARP checks see fresh FDB state.
+  if live_ or tickn % 5 == 1 then L.step_ports(t, tickn) end
   local mac2ip, ip2mac, mac2dev = {}, {}, {}
   local nets, netof, per, other = EVERY and L.lans, {}, {}, {}
+  local prev_st = L.prev and L.prev.st or {}
   for _, n in ipairs(HN:neighbours({ family = 4 }) or {}) do
-    -- access point: an entry the kernel could not confirm (the device did not answer there:
-    -- it left, or has another address now) is not its address; the sweep's own memory keeps
-    -- the address of a device that is still here. A router's reading stays as it was.
-    if n.ifname == cfg.lan and n.ip:match(LAN4) and not (AP and n.state == "incomplete") then mac2ip[n.mac] = n.ip; ip2mac[n.ip] = n.mac; mac2dev[n.mac] = n.ifname
+    local inc = n.state == "incomplete" or n.state == "failed"
+    local active_inc = inc and ((L.ports and L.ports[n.mac]) or prev_st[n.mac])
+    if n.ifname == cfg.lan and n.ip:match(LAN4) and (not inc or (not AP and active_inc)) then
+      mac2ip[n.mac] = n.ip; ip2mac[n.ip] = n.mac; mac2dev[n.mac] = n.ifname
     elseif nets then
       -- another network this router serves (a guest bridge, a VLAN): an entry the kernel
       -- confirmed, inside that network's subnet (taken after the main LAN's, below)
       local g = nets.byif[n.ifname]
-      if g and not g.main and n.state ~= "incomplete" and n.state ~= "failed" and LANS.inside(g, n.ip) then other[#other + 1] = { n, g } end
+      if g and not g.main and not inc and LANS.inside(g, n.ip) then other[#other + 1] = { n, g } end
     end
   end
   if nets then
@@ -639,17 +724,6 @@ local function step()
   L.mac2ip, L.ip2mac, L.mac2dev = mac2ip, ip2mac, mac2dev
   -- the network each device on another network is on (normalize.lua: devices[].segment)
   if nets then L.netof = netof end
-  -- bridge forwarding table (hosts_fdb): which port each MAC sits behind; tells wired hosts from
-  -- Wi-Fi ones. Every 5 cycles; nil on routers without one (hosts_neigh: no FDB)
-  if tickn % 5 == 1 then
-    L.ports, L.portmeta = HN:ports(); nlbw_rates(t)
-    if not AP and L.sw then pcall(L.sw.scan_arl, L.sw) end
-    -- when each MAC was last in the table (an access point lists a host with a neighbour
-    -- entry only while the bridge still sees it: the entry outlives a device that left)
-    L.portseen = L.portseen or {}
-    for mac in pairs(L.ports or {}) do L.portseen[mac] = t end
-    if tickn % 300 == 1 then for mac, ts in pairs(L.portseen) do if t - ts > 86400 then L.portseen[mac] = nil end end end
-  end
   -- access point: the main router's MAC (it is in the neighbour table: this box pings it) and
   -- the bridge port it sits behind, which is the uplink port
   if AP then
@@ -772,7 +846,11 @@ local function step()
       local live6 = {}
       for _, x in ipairs(HN:neighbours({ family = 6 }) or {}) do
         local g = byif[x.ifname]
-        if g and x.state ~= "failed" and x.state ~= "incomplete" and x.mac then live6[#live6 + 1] = { x, g }; macs[x.mac] = true end
+        local stale_ll = x.ip and x.ip:match("^fe80:") and x.state ~= "reachable"
+        local live_mac = mac2ip[x.mac] or (L.ports and L.ports[x.mac]) or (L.prev and L.prev.st and L.prev.st[x.mac])
+        if g and x.state ~= "failed" and x.state ~= "incomplete" and x.mac and (live_mac or not stale_ll) then
+          live6[#live6 + 1] = { x, g }; macs[x.mac] = true
+        end
       end
       for pass = 1, 2 do
         for _, e in ipairs(live6) do
@@ -814,15 +892,20 @@ local function step()
   do local ok, err = pcall(function() NODES.tick(t, live_, lk_) end); if not ok then io.stderr:write("lookout: access points: " .. tostring(err) .. "\n") end end
   -- the connected ones: a poll of their station lists when due, in the background (apfeed.lua, ap-poll.lua)
   do local ok, err = pcall(function() APF.tick(t, live_, NODES.ubus_list(lk_)) end); if not ok then io.stderr:write("lookout: access point lists: " .. tostring(err) .. "\n") end end
-  -- every 2 min (30 s while watched); every 15 s while the internet looks down, to time the outage
+  -- every 2 min (30 s while watched); keep ISP gateway & active LAN hop latency live every 10-15 s while watched
   if t - lastping >= I.pingevery(live_) then lastping = t
     local inet = not L.bridge or L.routed
     if inet then lat.cf = NP:ping("1.1.1.1"); lat.g = NP:ping("8.8.8.8") end
-    if L.isp_peer then lat.isp = NP:ping(L.isp_peer) end
+    if L.isp_peer then lat.isp = NP:ping(L.isp_peer); L._lastisp = t end
     -- a bridge with no way out: nothing beyond the LAN to time, and no lost pings to count. This
     -- box running is what closes a restart's outage (not a ping).
     if inet then I.ping(t, lat.cf, lat.g, lat.isp) else I.up(t) end
+  elseif live_ and L.isp_peer and t - (L._lastisp or -1e9) >= 10 then
+    L._lastisp = t
+    lat.isp = NP:ping(L.isp_peer) or lat.isp
   end
+  L.devlat_poll(t)
+  L.devlat_kick(t, live_, mac2ip)
 
   live.wanup = up_bps
   -- the stations of the connected access points join this router's own, one owner each (apfeed.lua)
@@ -1025,6 +1108,7 @@ while true do
     ok, err = pcall(SETUPD.due, SPATHS, L.probes, sys.time()); if not ok then warn("scheduled: ", err) end
   end
   loops = loops + 1
+  if loops % 12 == 0 then collectgarbage("step", 200) end
   -- clean stop (stop.sh touches this, or LOOKOUT_TICKS cycles are done): save history and
   -- queued rows, then exit
   if readf(RUN .. "/stop") or (cfg.ticks and loops >= cfg.ticks) or SETUPD.restart_wanted or L.reset_restart then

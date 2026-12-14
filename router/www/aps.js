@@ -402,7 +402,7 @@ function draw() {
   if (A.drawnFor !== id) { if (A.drawnFor && A.drawnFor === A.fresh) A.fresh = null; A.weak = false; A.all = false; A.drawnFor = id; }   // (the "is connected" line: on the first visit only)
   const h = n ? detailHTML(n) : listHTML(), el = $('apPage');
   if (A.drawn !== h) { if (A.drawnPage === id) patch(el, h); else el.innerHTML = h; A.drawn = h; A.drawnPage = id; K.clampTitles(el, '.nl'); }
-  document.title = n ? `${n.self ? 'This router' : n.name} · Access points · lookout` : 'Access points · lookout';
+  document.title = n ? `${n.self ? 'This router' : n.name} · Access points · Lookout Mxv` : 'Access points · Lookout Mxv';
 }
 // the ⋯ menu of a box's page (insights.js draws it under its button)
 L.menus = L.menus || {};

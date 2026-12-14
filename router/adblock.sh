@@ -12,6 +12,7 @@ B=${LOOKOUT_BASE:-$(cd "$H" && pwd)}; D=${LOOKOUT_DATA:-$B/data}; R=${LOOKOUT_RU
 URL=https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
 LIST=$D/adblock.list     # last good download, one domain per line (flash)
 ALLOW=$D/adblock.allow   # domains you unblocked, one per line
+DENY=$D/adblock.deny     # custom blocked domains, one per line
 ACT=${LOOKOUT_ABHOSTS:-$R/adblock.hosts}  # what dnsmasq reads; empty when off (OpenWrt: /tmp/hosts/)
 ST=$R/adblock.status
 LOCK=$R/adblock.lock
@@ -24,12 +25,15 @@ st() {  # st <busy 0|1> <message>
 hup() { [ -n "$LOOKOUT_NOHUP" ] && return; for p in $(pidof dnsmasq); do kill -HUP $p; done; }
 
 apply() {
-  if [ -f $D/adblock.on ] && [ -s $LIST ]; then
+  if { [ -f $D/adblock.on ] && [ -s $LIST ]; } || [ -s $DENY ]; then
     { echo '#'; cat $ALLOW 2>/dev/null; } > $R/adblock.allow.tmp
+    : > $R/adblock.src.tmp
+    [ -f $D/adblock.on ] && [ -s $LIST ] && cat $LIST >> $R/adblock.src.tmp
+    [ -s $DENY ] && cat $DENY >> $R/adblock.src.tmp
     awk -v cnt=$R/adblock.count 'NR==FNR { a[$1] = 1; next }
-         !($1 in a) { print "0.0.0.0 " $1; print ":: " $1; n++ }
-         END { print n + 0 > cnt }' $R/adblock.allow.tmp $LIST > $R/adblock.hosts.tmp
-    rm -f $R/adblock.allow.tmp
+         NF && !($1 in a) && !seen[$1]++ { print "0.0.0.0 " $1; print ":: " $1; n++ }
+         END { print n + 0 > cnt }' $R/adblock.allow.tmp $R/adblock.src.tmp > $R/adblock.hosts.tmp
+    rm -f $R/adblock.allow.tmp $R/adblock.src.tmp
     # in place, not mv: where dnsmasq's jail mounts this one file (an addnhosts entry rather than
     # a file in /tmp/hosts), a new inode would stay unseen until dnsmasq restarts
     cat $R/adblock.hosts.tmp > $ACT; rm -f $R/adblock.hosts.tmp; hup

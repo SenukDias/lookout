@@ -339,7 +339,7 @@ function render(full) {
   }).join('');
   $('pN').textContent = `Step ${i + 1} of ${STEPS.length}`; $('pT').textContent = st.t; $('pB').style.width = `${(i + 1) / STEPS.length * 100}%`;
   $('sT').textContent = st.t; $('sSub').textContent = W.step === 'review' && W.run ? 'Applying your settings. Only lookout itself restarts.' : st.sub;
-  document.title = `${st.t} · Set up lookout`;
+  document.title = `${st.t} · Set up Lookout Mxv`;
   const active = document.activeElement, aid = active && active.id, keep = active && active.closest && active.closest('#sBody') && aid;
   $('sBody').innerHTML = W.err.detect ? failMsg(W.err.detect, 'Could not read the router’s checks.', 'redetect') : ({ router: vRouter, interfaces: vIfaces, storage: vStorage, features: vFeatures, privacy: vPrivacy, review: vReview, firstdata: vFirst }[st.id])();
   $('abar').innerHTML = actionBar();

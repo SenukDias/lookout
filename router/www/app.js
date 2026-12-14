@@ -19,21 +19,92 @@ const ICON = {
   link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   eth:'<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><path d="M8 19v-4h8v4M8.5 9.5h.01M12 9.5h.01M15.5 9.5h.01"/>'
 };
-const svgI = (k, s = 20) => `<svg class="li" viewBox="0 0 24 24" width="${s}" height="${s}">${ICON[k] || ICON.unknown}</svg>`;
+const INLINE_APPS = {
+  DigiCert: { bg: '#00629B', p: 'M12 2 4 5.5v6c0 5 3.4 9.5 8 10.5 4.6-1 8-5.5 8-10.5v-6L12 2zm-1.2 12.8-3.3-3.3 1.4-1.4 1.9 1.9 4.3-4.3 1.4 1.4-5.7 5.7z' },
+  Google: { bg: '#4285F4', p: 'M21.8 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.5c-.2 1.2-1 2.3-2 3v2.5h3.2c1.9-1.7 3.1-4.3 3.1-7.3zM12 22c2.7 0 5-.9 6.7-2.4l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.6C4.6 19.7 8 22 12 22zM6.2 13.8c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8V7.6H2.9C2.3 8.9 2 10.4 2 12s.3 3.1.9 4.4l3.3-2.6zM12 5.9c1.5 0 2.8.5 3.9 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8 2 4.6 4.3 2.9 7.6l3.3 2.6C7 7.7 9.3 5.9 12 5.9z' },
+  Apple: { bg: '#111', p: 'M15.4 6.5c-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3-.5 7.5 1.3 10 .8 1.2 1.8 2.5 3.2 2.5 1.3-.1 1.8-.8 3.3-.8s2 .8 3.3.8c1.4 0 2.2-1.2 3.1-2.4.9-1.4 1.3-2.8 1.4-2.8-.1 0-2.6-1-2.7-4 0-2.5 2-3.7 2.1-3.8-1.2-1.7-3-1.9-3.6-2-1.7-.1-3 .9-3.9.9zm2.8-2.6c.7-.8 1.2-2 1-3.1-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.6 2.9-1.4z' },
+  Cloudflare: { bg: '#F38020', p: 'M18.2 17.5H6.5a3.5 3.5 0 0 1-.4-7 5.5 5.5 0 0 1 10.6-1.3 4 4 0 0 1 1.5 7.7v.6z' },
+  Amazon: { bg: '#FF9900', fg: '#111', p: 'M4 15.5c4.7 3.2 11.1 3.4 15.8.2.5-.3.1-1-.5-.7-4.2 2.4-10.1 2.3-14.6-.4-.6-.4-1.2.4-.7.9zm16.6 1.5c.3-.3 1.4-1.2 1.8-.7.3.5-.1 2.1-.6 2.8-.3.5-.8.2-.6-.3.3-.6.6-1.4.4-1.6-.2-.2-1 .1-1.3.2-.4.1-.5-.2.3-.4zM14.7 13c-.3 0-.6-.2-.7-.5-.4.5-1.1.8-1.9.8-1.4 0-2.3-.9-2.3-2.2 0-1.6 1.4-2.4 3.4-2.4h.7v-.4c0-.9-.6-1.3-1.5-1.3-.7 0-1.3.3-1.5.9l-1.5-.3C9.8 6.4 11 5.6 12.6 5.6c2 0 3.1 1 3.1 2.8v2.9c0 .4.2.7.5.9l-.9.8h-.6zm-.8-3.2h-.6c-1.1 0-1.8.4-1.8 1.2 0 .6.4 1 1.1 1 .8 0 1.3-.5 1.3-1.4v-.8z' },
+  GitHub: { bg: '#181717', p: 'M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.6.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.5-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.7.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.9V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z' },
+  Microsoft: { bg: '#2F2F2F', p: 'M2 2h9.5v9.5H2V2zm10.5 0H22v9.5h-9.5V2zM2 12.5h9.5V22H2v-9.5zm10.5 0H22V22h-9.5v-9.5z' }
+};
+const symInit = () => {
+  if (document.getElementById('lkSym')) return;
+  const defs = Object.keys(ICON).map(k => `<symbol id="lk-i-${k}" viewBox="0 0 24 24">${ICON[k]}</symbol>`).join('')
+    + Object.keys(INLINE_APPS).map(k => `<symbol id="lk-d-${k}" viewBox="0 0 24 24"><path d="${INLINE_APPS[k].p}"/></symbol>`).join('');
+  document.body.insertAdjacentHTML('afterbegin', `<svg id="lkSym" width="0" height="0" style="position:absolute;overflow:hidden" aria-hidden="true"><defs>${defs}</defs></svg>`);
+};
+const _icoC = new Map(), _icPut = (k, v) => { if (_icoC.size >= 512) _icoC.clear(); _icoC.set(k, v); return v; };
+const svgI = (k, s = 20) => { const id = ICON[k] ? k : 'unknown', ck = `i:${id}:${s}`;
+  return _icoC.get(ck) || _icPut(ck, `<svg class="li" viewBox="0 0 24 24" width="${s}" height="${s}"><use href="#lk-i-${id}"/></svg>`); };
 const APPS = window.LOOKOUT_APPS || {}, BRAND = window.LOOKOUT_BRAND || {};   // icons.js (always shipped); an app missing from it gets coloured initials
+const DOM_RULES = [
+  [/(?:^|\.)(?:googleapis|gstatic|googleusercontent|googlesyndication|googletagmanager|googleadservices|google-analytics|gvt[12]|1e100|google)\.(?:com|net|org|co\.[a-z]{2}|[a-z]{2})$/, 'Google'],
+  [/(?:^|\.)(?:googlevideo|youtube|ytimg|youtu)\.(?:com|be)$/, 'YouTube'],
+  [/(?:^|\.)(?:icloud|icloud-content)\.com$/, 'iCloud'],
+  [/(?:^|\.)(?:ls\.apple|apple|mzstatic|aaplimg|push\.apple|cdn-apple)\.(?:com|net)$/, 'Apple'],
+  [/(?:^|\.)(?:cloudflare|cloudflare-dns|cloudflareinsights|workers)\.(?:com|net|dev)$/, 'Cloudflare'],
+  [/(?:^|\.)digicert\.com$/, 'DigiCert'],
+  [/(?:^|\.)(?:amazonaws|awsstatic|aws\.amazon|media-amazon|amazon)\.(?:com|co\.[a-z]{2}|[a-z]{2})$/, 'Amazon'],
+  [/(?:^|\.)(?:github|githubusercontent|githubassets|github)\.(?:com|io)$/, 'GitHub'],
+  [/(?:^|\.)(?:microsoft|msn|live|office|windowsupdate|msftconnecttest|azureedge|trafficmanager)\.(?:com|net)$/, 'Microsoft'],
+  [/(?:^|\.)(?:akamaiedge|akamai|akamaized)\.net$/, 'Akamai'],
+  [/(?:^|\.)(?:fastly|fastlylb)\.net$/, 'Fastly'],
+  [/(?:^|\.)(?:fbcdn|facebook|fbsbx)\.(?:com|net)$/, 'Facebook'],
+  [/(?:^|\.)(?:cdninstagram|instagram)\.com$/, 'Instagram'],
+  [/(?:^|\.)whatsapp\.(?:net|com)$/, 'WhatsApp'],
+  [/(?:^|\.)(?:netflix|nflxvideo)\.(?:com|net)$/, 'Netflix'],
+  [/(?:^|\.)(?:spotify|scdn)\.(?:com|co)$/, 'Spotify'],
+  [/(?:^|\.)(?:discord|discordapp|discord)\.(?:com|gg)$/, 'Discord'],
+  [/(?:^|\.)(?:reddit|redd|redditmedia)\.(?:com|it)$/, 'Reddit'],
+  [/(?:^|\.)(?:openai|chatgpt|oaiusercontent)\.com$/, 'ChatGPT'],
+  [/(?:^|\.)(?:anthropic\.com|claude\.ai)$/, 'Claude'],
+  [/(?:^|\.)(?:steamstatic|steampowered|steamserver)\.(?:com|net)$/, 'Steam'],
+  [/(?:^|\.)(?:tiktok|tiktokcdn|tiktokv)\.com$/, 'TikTok'],
+  [/(?:^|\.)zoom\.us$/, 'Zoom'],
+  [/(?:^|\.)(?:byteoversea|bytedance)\.com$/, 'ByteDance'],
+  [/(?:^|\.)playstation\.(?:net|com)$/, 'PlayStation'],
+  [/(?:^|\.)xboxlive\.com$/, 'Xbox'],
+  [/(?:^|\.)twitch\.tv$/, 'Twitch'],
+  [/(?:^|\.)dropbox\.com$/, 'Dropbox'],
+  [/(?:^|\.)slack\.com$/, 'Slack'],
+];
+const appForDomain = h => {
+  if (!h || typeof h !== 'string') return null;
+  const s = h.trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+  if (!s || !s.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(s) || s.includes(':')) return null;
+  for (let i = 0; i < DOM_RULES.length; i++) if (DOM_RULES[i][0].test(s)) return DOM_RULES[i][1];
+  return null;
+};
+const resolveApp = n => {
+  if (APPS[n]) return { k: n, a: APPS[n] };
+  if (INLINE_APPS[n]) return { k: n, a: INLINE_APPS[n], sym: true };
+  const mapped = appForDomain(n);
+  if (mapped && APPS[mapped]) return { k: mapped, a: APPS[mapped] };
+  if (mapped && INLINE_APPS[mapped]) return { k: mapped, a: INLINE_APPS[mapped], sym: true };
+  return null;
+};
 const initials = n => { const w = String(n).trim().split(/[\s._-]+/).filter(Boolean); return w.length > 1 ? (w[0][0] + w[1][0]).toUpperCase() : String(n).trim().slice(0, 2); };
 const initBg = n => { let h = 0; for (const c of String(n)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 46% 46%)`; };
 const brandSvg = (b, s) => { const x = BRAND[b]; if (!x) return '';
-  return x.img ? `<img src="${x.img}" width="${s}" height="${s}" alt="" class="bimg">`
-    : `<svg class="brand" viewBox="0 0 24 24" width="${s}" height="${s}" style="fill:${x.c}"><path d="${x.p}"/></svg>`; };
-const appLogo = (n, s, onTile) => { const a = APPS[n];
-  if (!a) return `<span class="ltr${onTile ? ' c' : ''}" style="font-size:${Math.round(s * .6)}px">${esc(initials(n))}</span>`;
-  if (a.g) return window.LOOKOUT_GOOGLE_G.replace(/SZ/g, s);
-  if (a.img) return `<img src="${a.img}" width="${s}" height="${s}" alt="" class="bimg">`;
-  return `<svg class="brand" viewBox="0 0 24 24" width="${s}" height="${s}" style="fill:${a.fg || '#fff'}"><path d="${a.p}"/></svg>`; };
-const appTile = (n, s, cls = '') => { const a = APPS[n];
+  const ck = `b:${b}:${s}`; const hit = _icoC.get(ck); if (hit) return hit;
+  return _icPut(ck, x.img ? `<img src="${x.img}" width="${s}" height="${s}" alt="" class="bimg" loading="lazy" decoding="async">`
+    : `<svg class="brand" viewBox="0 0 24 24" width="${s}" height="${s}" style="fill:${x.c}"><path d="${x.p}"/></svg>`); };
+const appLogo = (n, s, onTile) => { const ck = `a:${n}:${s}:${onTile ? 1 : 0}`;
+  const hit = _icoC.get(ck); if (hit) return hit;
+  const r = resolveApp(n);
+  if (!r) return _icPut(ck, `<span class="ltr${onTile ? ' c' : ''}" style="font-size:${Math.round(s * .6)}px">${esc(initials(n))}</span>`);
+  const a = r.a;
+  if (a.g && window.LOOKOUT_GOOGLE_G) return _icPut(ck, window.LOOKOUT_GOOGLE_G.replace(/SZ/g, s));
+  if (a.img) return _icPut(ck, `<img src="${a.img}" width="${s}" height="${s}" alt="" class="bimg" loading="lazy" decoding="async">`);
+  if (r.sym) return _icPut(ck, `<svg class="brand" viewBox="0 0 24 24" width="${s}" height="${s}" style="fill:${a.fg || '#fff'}"><use href="#lk-d-${r.k}"/></svg>`);
+  return _icPut(ck, `<svg class="brand" viewBox="0 0 24 24" width="${s}" height="${s}" style="fill:${a.fg || '#fff'}"><path d="${a.p}"/></svg>`); };
+const appTile = (n, s, cls = '') => { const ck = `t:${n}:${s}:${cls}`;
+  const hit = _icoC.get(ck); if (hit) return hit;
+  const r = resolveApp(n), a = r && r.a;
   const bg = !a ? initBg(n) : a.img ? 'var(--card)' : (a.bg || 'var(--soft)');
-  return `<span class="atile ${cls} ${a && (a.border || a.img) ? 'bd' : ''}" style="background:${bg}">${appLogo(n, s, true)}</span>`; };
+  return _icPut(ck, `<span class="atile ${cls} ${a && (a.border || a.img) ? 'bd' : ''}" style="background:${bg}">${appLogo(n, s, true)}</span>`); };
+const domTile = (h, s, cls = 'mini') => resolveApp(h) ? appTile(h, s, cls) : `<span class="atile ${cls} soft">${svgI('globe', s)}</span>`;
 
 /* ---------- formatting ---------- */
 const mbps = bps => { const v = bps / 1e6; return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 1 ? v.toFixed(1) : v >= .01 ? v.toFixed(2) : v > 0 ? '<0.01' : '0'; };
@@ -182,7 +253,7 @@ function classify(d) {
   }
   const mk = mdKind(d.mdns);
   if (mk) { if (mk.ic) ic = mk.ic; if (mk.brand) brand = mk.brand; kind = mk.kind; guess = false; }
-  const label = d.name || (d.mdns && d.mdns.name) || prettyHost(d.host) || (byDom ? kind : null) || (guess ? kind.replace('Likely ', '').replace(/^an? /, '').replace(/^./, c => c.toUpperCase()) : null) || `${MAKER[OUI[(d.mac || '').slice(0, 8)]] || 'Device'} ${d.mac.slice(-8)}`;
+  const label = d.name || prettyHost(d.host) || (d.mdns && d.mdns.name) || (byDom ? kind : null) || (guess ? kind.replace('Likely ', '').replace(/^an? /, '').replace(/^./, c => c.toUpperCase()) : null) || `${MAKER[OUI[(d.mac || '').slice(0, 8)]] || 'Device'} ${d.mac.slice(-8)}`;
   return { ic, brand, kind, label, guess };
 }
 const devIcon = (d, s = 20) => d._c.brand && BRAND[d._c.brand] ? brandSvg(d._c.brand, s) : svgI(d._c.ic, s);
@@ -246,15 +317,21 @@ function showKey(err) {
 }
 // which box this is, before signing in: with several lookouts on one network, their sign-in boxes
 // look alike. Its hello (op=hello, no sign-in) answers only on the home network, by its address.
-function keyWho() {
-  const M = window.LOOKOUT_MODEL;
-  if (!M || !M.peerHome(location.hostname)) return;
-  const w = $('keyWho');
+let HELLO_META = null, helloTried = false;
+function loadHelloMeta() {
+  if (helloTried) return;
+  helloTried = true;
   fetch('api/x?op=hello', { credentials: 'omit', cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(h => {
-    if (!h || !M.peerText(h.name) || (h.mode !== 'ap' && h.mode !== 'router')) return;
-    w.textContent = `${h.name} · ${h.mode === 'ap' ? 'Access point' : 'Router'} · ${location.hostname}`; w.hidden = false;
+    if (!h) return;
+    HELLO_META = h;
+    const M = window.LOOKOUT_MODEL, w = $('keyWho');
+    if (w && M && M.peerHome(location.hostname) && M.peerText(h.name) && (h.mode === 'ap' || h.mode === 'router')) {
+      w.textContent = `${h.name} · ${h.mode === 'ap' ? 'Access point' : 'Router'} · ${location.hostname}`; w.hidden = false;
+    }
+    if (D && S.view === 'settings') drawSettings();
   }).catch(() => {});
 }
+function keyWho() { loadHelloMeta(); }
 window.LOOKOUT_CALL.onAuth(() => { lastStateRev = null; lastEvRev = null; lastRawEvents = null; clearTimeout(pollTimer); showKey(''); });
 let sessionExpired = false, feederStopped = false;
 window.LOOKOUT_CALL.onSession(() => {
@@ -489,10 +566,10 @@ const sSt = (k, t) => `${SI(k)}<span>${t}</span>`;
 const adUpd = { at: 0, focus: false };   // Update now: show it as running for a few seconds even if the router finishes between two refreshes
 function drawAdSettings() {
   const a = adState(), q = D.dns.today;
-  offCard($('adOn2').closest('.card2'), 'Ad blocker', a ? '' : D.why('adblock'), apOff('adblock')); offCard($('allowForm').closest('.card2'), 'Allowed domains', a ? '' : D.why('adblock'), apOff('adblock'));
+  offCard($('adOn2').closest('.card2'), 'Ad blocker', a ? '' : D.why('adblock'), apOff('adblock')); offCard($('allowForm').closest('.card2'), 'Allowed domains (Privacy Allowlist)', a ? '' : D.why('adblock'), apOff('adblock')); offCard($('denyForm').closest('.card2'), 'Blocked domains', a ? '' : D.why('adblock'), apOff('adblock'));
   if (!a) return;
   const loading = a.on && a.busy && !a.count, busy = a.busy || Date.now() - adUpd.at < 4000, ro = !a.managed; $('adOn2').checked = a.on; $('adOn2').disabled = ro;
-  $('allowForm').hidden = ro;
+  $('allowForm').hidden = ro; $('denyForm').hidden = ro;
   if (!a.on) put('sAdTop', `<div class="xstat"><div class="xbig xstate">Off</div><div class="sub">Blocks ads, trackers and malware sites for every device on your network.</div></div>`);
   else if (loading) put('sAdTop', `<div class="xstat"><div class="xbig xstate">Starting</div><div class="sub">Downloading the block list. This takes a few seconds.</div></div>`);
   else { const pct = q.queries ? a.blocked_today / q.queries * 100 : 0;
@@ -510,8 +587,12 @@ function drawAdSettings() {
   put('sAdMsg', a.msg ? esc(a.msg) : '');
   const l = a.allow || [];
   put('alNote', ro ? 'set in AdGuard Home' : l.length ? `${plural(l.length, 'domain')}, never blocked` : 'never blocked');
-  put('allowList', l.map(d => `<li><span class="dm" data-tip="${esc(esc(d))}">${esc(d)}</span>${ro ? '' : `<button class="btn2 ghost" data-unallow="${esc(d)}" aria-label="Block ${esc(d)} again">Block again</button>`}</li>`).join(''));
+  put('allowList', l.map(d => `<li><span class="dm" data-tip="${esc(esc(d))}">${esc(d)}</span>${ro ? '' : `<button class="btn2 ghost" data-unallow="${esc(d)}" aria-label="Remove ${esc(d)} from allowlist">Remove</button>`}</li>`).join(''));
   $('allowList').hidden = !l.length; $('allowNone').hidden = !!l.length; put('allowNone', ro ? esc(AD_RO) : 'None yet.');
+  const bl = a.deny || [];
+  put('dnNote', ro ? 'set in AdGuard Home' : bl.length ? `${plural(bl.length, 'domain')}, always blocked` : 'dnsmasq hosts');
+  put('denyList', bl.map(d => `<li><span class="dm" data-tip="${esc(esc(d))}">${esc(d)}</span>${ro ? '' : `<button class="btn2 ghost" data-undomblock="${esc(d)}" aria-label="Unblock ${esc(d)}">Unblock</button>`}</li>`).join(''));
+  $('denyList').hidden = !bl.length; $('denyNone').hidden = !!bl.length; put('denyNone', ro ? esc(AD_RO) : 'None yet.');
 }
 async function toggleAd(on) {
   adPend.on = on; adPend.at = Date.now(); drawAd(); drawAdSettings();
@@ -526,7 +607,16 @@ async function allowDomain(d, allow) {
     await call('x', 'adblock_allow', { domain: d, allow });
     a.allow = (a.allow || []).filter(x => x !== d).concat(allow ? [d] : []);
     if (allow) a.top = (a.top || []).filter(x => x[0] !== d);
-    toast(allow ? `${d} is allowed` : `${d} is blocked again`);
+    toast(allow ? `${d} added to Privacy Allowlist` : `${d} removed from Privacy Allowlist`);
+  } catch (f) { failed(f); }
+  drawAd(); drawAdSettings();
+}
+async function denyDomain(d, block) {
+  const a = D.adblock || {};
+  try {
+    await call('x', 'adblock_deny', { domain: d, block });
+    a.deny = (a.deny || []).filter(x => x !== d).concat(block ? [d] : []);
+    toast(block ? `${d} blocked across network` : `${d} unblocked`);
   } catch (f) { failed(f); }
   drawAd(); drawAdSettings();
 }
@@ -957,7 +1047,7 @@ function usingNow(d) {
     const lead = likelyLead(d);
     if (lead) {
       if (lead.kind === 'app') likely = `${appTile(lead.name, 14, 'md')}<span>${lead.measured ? `${lead.verb} ${esc(lead.name)} · ${mbps(lead.bps)} Mbps.` : `${lead.verb} ${esc(lead.name)}, probably. The device is pulling ${mbps(d.down_bps)} Mbps.`}</span>`;
-      else if (lead.kind === 'site') likely = `<span class="atile md soft">${svgI('globe', 16)}</span><span>${lead.measured ? `Pulling ${mbps(lead.bps)} Mbps from ${esc(lead.name)}.` : `Pulling ${mbps(d.down_bps)} Mbps from ${esc(lead.name)}, probably.`}</span>`;
+      else if (lead.kind === 'site') likely = `${domTile(lead.name, 14, 'md')}<span>${lead.measured ? `Pulling ${mbps(lead.bps)} Mbps from ${esc(lead.name)}.` : `Pulling ${mbps(d.down_bps)} Mbps from ${esc(lead.name)}, probably.`}</span>`;
       else if (lead.kind === 'p2p') likely = `<span class="atile md soft">${svgI('p2p', 16)}</span><span>${lead.measured ? `Peer-to-peer traffic (like torrents) at ${mbps(lead.bps)} Mbps.` : `Probably peer-to-peer traffic (like torrents) at ${mbps(d.down_bps)} Mbps.`}</span>`;
     }
   }
@@ -971,7 +1061,7 @@ function usingNow(d) {
     ? [...appItems, ...siteItems].sort((a, b) => (b.r ? b.r.tot : 0) - (a.r ? a.r.tot : 0) || (a.k === b.k ? b.c - a.c : a.k === 'app' ? -1 : 1))
     : [...appItems, ...siteItems];
   const chips = [
-    ...items.map(({ k, n, c, r }) => chip(k === 'app' ? appTile(n, 14, 'md') : `<span class="atile md soft">${svgI('globe', 16)}</span>`, n, subFor(r, c), true, tipFor(n, r, c))),
+    ...items.map(({ k, n, c, r }) => chip(k === 'app' ? appTile(n, 14, 'md') : domTile(n, 14, 'md'), n, subFor(r, c), true, tipFor(n, r, c))),
     u.p2p ? chip(`<span class="atile md soft">${svgI('p2p', 16)}</span>`, 'Peer-to-peer', `${plural(u.p2p[1], 'peer')}, port ${u.p2p[0]}`, true, 'Many connections to plain IP addresses from one port. Usually torrents or game peer traffic.') : '',
     u.ips && !u.p2p ? chip(`<span class="atile md soft">${svgI('link', 16)}</span>`, 'Other connections', `${u.ips} unnamed`, false, 'Connections to IP addresses the router has no DNS name for yet.') : ''
   ].filter(Boolean).join('');
@@ -1679,11 +1769,11 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
     const topItems = baseList.slice(0, 5).map(x => {
       const tot = x.rx + x.tx;
       const hits = x.lookups || x.fl;
-      return { name: x.dom, icon: `<span class="atile mini soft">${svgI('globe', 12)}</span>`, val: tot || hits, lbl: tot > 0 ? bytes(tot) : `${hits} lookups` };
+      return { name: x.dom, icon: domTile(x.dom, 12, 'mini'), val: tot || hits, lbl: tot > 0 ? bytes(tot) : `${hits} lookups` };
     });
     const liveSites = Array.isArray(u.sites) ? u.sites.filter(s => !PM.USING_PLUMBING.test(s[0])) : [];
     const livePills = liveSites.slice(0, 8).map(([s, c]) => ({
-      name: toRootDom(s) || s, icon: `<span class="atile md soft">${svgI('globe', 15)}</span>`, sub: `${c} open now`
+      name: toRootDom(s) || s, icon: domTile(toRootDom(s) || s, 14, 'md'), sub: `${c} open now`
     }));
     const rootList = sortList(baseList.filter(x => a.range === 'live' ? new Set(liveSites.map(([s]) => (typeof toRootDom === 'function' ? toRootDom(s) : s) || s)).has(x.dom) : in1h(x.ts)), {
       dom: x => x.dom,
@@ -1697,7 +1787,7 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
     const rows = viewDoms.map((x, idx) => {
       const subCount = x.subs.size;
       const hits = x.lookups > 0 ? `${x.lookups.toLocaleString()} DNS` : `${x.fl.toLocaleString()} flows`;
-      return `<tr><td class="dim nowrap">${idx + 1}</td><td class="brk"><b>${esc(x.dom)}</b>${subCount > 1 ? `<div class="dim small">${subCount} hosts</div>` : ''}</td>` +
+      return `<tr><td class="dim nowrap">${idx + 1}</td><td class="brk"><span class="inl">${domTile(x.dom, 12, 'mini')}<b>${esc(x.dom)}</b></span>${subCount > 1 ? `<div class="dim small">${subCount} hosts</div>` : ''}</td>` +
         `<td class="r nowrap">${x.rx > 0 ? bytes(x.rx) : '<span class="dim">—</span>'}</td>` +
         `<td class="r nowrap">${x.tx > 0 ? bytes(x.tx) : '<span class="dim">—</span>'}</td>` +
         `<td class="r nowrap">${hits}</td>` +
@@ -1714,10 +1804,10 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
     const maxRow = Math.max(1, ...a.dstList.map(x => ((x.rx || 0) + (x.tx || 0)) || x.fl || 1));
     const topItems = a.dstList.slice(0, 5).map(x => {
       const tot = (x.rx || 0) + (x.tx || 0);
-      return { name: x.host, icon: `<span class="atile mini soft">${svgI('globe', 12)}</span>`, val: tot || x.fl, lbl: tot > 0 ? bytes(tot) : `${x.fl} flows` };
+      return { name: x.host, icon: domTile(x.host, 12, 'mini'), val: tot || x.fl, lbl: tot > 0 ? bytes(tot) : `${x.fl} flows` };
     });
     const livePills = Array.from(liveDestCounts.entries()).map(([h, c]) => ({
-      name: h, icon: `<span class="atile md soft">${svgI('globe', 15)}</span>`, sub: `${c} open now`
+      name: h, icon: domTile(h, 14, 'md'), sub: `${c} open now`
     }));
     const sortedDests = sortList(a.dstList.filter(x => a.range === 'live' ? ((liveDestCounts.get(x.host) || liveDestCounts.get(x.ip) || 0) > 0) : in1h(x.ts)), {
       host: x => x.host,
@@ -1735,7 +1825,7 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
       const open = liveDestCounts.get(x.host) || liveDestCounts.get(x.ip);
       const pct = Math.max(5, Math.round(((tot || x.fl || 0) / maxRow) * 100));
       return `<tr><td class="dim nowrap">${idx + 1}</td>` +
-        `<td class="brk"><b>${esc(x.host)}</b>${x.ip && x.ip !== x.host ? `<div class="dim small">${esc(x.ip)}</div>` : ''}</td>` +
+        `<td class="brk"><span class="inl">${domTile(x.host, 12, 'mini')}<b>${esc(x.host)}</b></span>${x.ip && x.ip !== x.host ? `<div class="dim small">${esc(x.ip)}</div>` : ''}</td>` +
         `<td class="nowrap">${open ? `<span style="color:#16a34a;font-weight:600;">● ${open} open now</span>` : '<span class="dim">—</span>'}</td>` +
         `<td class="r nowrap">${x.fl.toLocaleString()}</td>` +
         `<td class="r nowrap">${x.rx > 0 ? bytes(x.rx) : '<span class="dim">—</span>'}</td>` +
@@ -1828,8 +1918,8 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
         ? `<span style="color:#16a34a;font-weight:600;">● Active now</span><div class="dim small">${fmtT(r.ts)}</div>`
         : `<span>${fmtT(r.ts)}</span><div class="dim small">${fmtD(r.ts)}</div>`;
       return `<tr><td class="dim nowrap">${idx + 1}</td>` +
-        `<td class="brk"><b>${esc(r.host)}</b>${r.ip ? `<div class="dim small">${esc(r.ip)}</div>` : ''}</td>` +
-        `<td>${r.app ? `<span class="inl">${appTile(r.app, 12, 'mini')}${esc(r.app)}</span>` : '<span class="dim">—</span>'}</td>` +
+        `<td class="brk"><span class="inl">${domTile(r.host, 12, 'mini')}<b>${esc(r.host)}</b></span>${r.ip ? `<div class="dim small">${esc(r.ip)}</div>` : ''}</td>` +
+        `<td>${r.app ? `<span class="inl">${appTile(r.app, 12, 'mini')}${esc(r.app)}</span>` : resolveApp(r.host) ? `<span class="inl">${domTile(r.host, 12, 'mini')}${esc(resolveApp(r.host).k)}</span>` : '<span class="dim">—</span>'}</td>` +
         `<td class="nowrap">${proto}</td>` +
         `<td class="r nowrap">${r.rx > 0 ? bytes(r.rx) : '<span class="dim">—</span>'}</td>` +
         `<td class="r nowrap">${r.tx > 0 ? bytes(r.tx) : '<span class="dim">—</span>'}</td>` +
@@ -1845,11 +1935,11 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
     const topItems = sortedTopFlows.slice(0, 5).map(f => {
       const tot = (f.rx || 0) + (f.tx || 0);
       const label = f.app ? `${f.host || f.ip} · ${f.app}` : (f.host || f.ip || 'Flow');
-      return { name: label, icon: f.app ? appTile(f.app, 12, 'mini') : `<span class="atile mini soft">${svgI('globe', 12)}</span>`, val: tot || 1, lbl: bytes(tot) };
+      return { name: label, icon: f.app ? appTile(f.app, 12, 'mini') : domTile(f.host, 12, 'mini'), val: tot || 1, lbl: bytes(tot) };
     });
     const livePills = liveFlows.slice(0, 8).map(f => ({
       name: f[0] || 'Connection',
-      icon: f[4] ? appTile(f[4], 14, 'md') : `<span class="atile md soft">${svgI('globe', 15)}</span>`,
+      icon: f[4] ? appTile(f[4], 14, 'md') : domTile(f[0], 14, 'md'),
       sub: `${String(f[1] || '').toUpperCase()}${f[2] ? ':' + f[2] : ''}${f[4] ? ' · ' + f[4] : ''}`
     }));
     const liveSeedFlows = (a.range === 'live') ? (d.flows || []).map(f => ({ ts: D.ts || nowSec, app: f[4] || '', host: f[0] || '', ip: '', pr: f[1] || '', pt: f[2] || '', rx: +f[3] || 0, tx: 0 })) : [];
@@ -1865,8 +1955,8 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
     const viewFlows = (isPaused && S.devSnap[tab]?.key === snapKey) ? S.devSnap[tab].list : tableFlows;
     if (!isPaused) S.devSnap[tab] = { key: snapKey, list: tableFlows };
     const rows = viewFlows.map((f, idx) =>
-      `<tr><td class="dim nowrap">${idx + 1}</td><td>${f.app ? `<span class="inl">${appTile(f.app, 10, 'mini')}${esc(f.app)}</span>` : '<span class="dim">—</span>'}</td>` +
-      `<td class="brk"><b>${esc(f.host || f.ip)}</b>${f.ip && f.ip !== f.host ? `<div class="dim small">${esc(f.ip)}</div>` : ''}</td>` +
+      `<tr><td class="dim nowrap">${idx + 1}</td><td>${f.app ? `<span class="inl">${appTile(f.app, 10, 'mini')}${esc(f.app)}</span>` : resolveApp(f.host) ? `<span class="inl">${domTile(f.host, 10, 'mini')}${esc(resolveApp(f.host).k)}</span>` : '<span class="dim">—</span>'}</td>` +
+      `<td class="brk"><span class="inl">${domTile(f.host, 10, 'mini')}<b>${esc(f.host || f.ip)}</b></span>${f.ip && f.ip !== f.host ? `<div class="dim small">${esc(f.ip)}</div>` : ''}</td>` +
       `<td>${esc(f.pr).toUpperCase()}${f.pt ? ':' + esc(f.pt) : ''}</td>` +
       `<td class="r nowrap">${bytes(f.rx)}</td>` +
       `<td class="r nowrap">${bytes(f.tx)}</td>` +
@@ -1991,11 +2081,14 @@ function drawDetail(force) {
   const via = d.offline ? hop(svgI('radio'), 'Network', 'Not connected')
     : up ? ''
     : wifi && d.node ? hop(svgI('ap'), esc(apName(d)), d.held ? `Link unknown${apn && apn.last_ok ? `: it last answered ${ago(apn.last_ok)}` : ''}` : `${d.band} GHz, ch. ${esc(d.channel || r.channel || '—')}${r.width_mhz ? `, ${esc(r.width_mhz)} MHz` : ''}`)
-    : wifi ? hop(svgI('radio'), `${d.band} GHz radio`, `Ch. ${esc(d.channel || r.channel || '—')}, ${esc(r.width_mhz || '—')} MHz`)
+    : wifi ? hop(svgI('radio'), `${d.band} GHz radio`, `Ch. ${esc(d.channel || r.channel || '—')}, ${esc(d.width_mhz || r.width_mhz || '—')} MHz`)
     : wired && d.node ? hop(svgI('ap'), esc(apName(d)), d.port ? `Cable, port ${esc(d.port)}` : 'Cable')
     : wired ? hop(svgI('eth'), 'Wired', d.port ? `Port ${esc(d.port)}` : 'Connected by cable')
     : hop(svgI('unknown'), 'Local network', D.has('wifi') ? 'Wi-Fi or cable, not known' : esc(D.why('wifi')));
-  const wire1 = wifi && d.tx_bps && !d.held ? Math.round(d.tx_bps / 1e6) + ' Mbps' : wired && d.speed_mbps ? d.speed_mbps + ' Mbps' : '';
+  const wire1Rate = wifi && d.tx_bps && !d.held ? Math.round(d.tx_bps / 1e6) + ' Mbps' : wired && d.speed_mbps ? d.speed_mbps + ' Mbps' : '';
+  const fmtLat = v => num(v) ? (v < 1 ? v.toFixed(1) : Math.round(v)) + ' ms' : '';
+  const wire1 = [wire1Rate, fmtLat(d.latency_ms)].filter(Boolean).join(' · ');
+  const lanLat = D.wan && D.wan.latency_ms && num(D.wan.latency_ms.lan) ? fmtLat(D.wan.latency_ms.lan) : '';
   const topBar = d ? renderDevTopBar(d, S.devRange || 'all', S.devTab || 'overview') : '';
   const liveHtml = d && !d.private ? usingNow(d) : '';
   const actHtml = d && !(d.private || (bare && act.length < 2)) ? `<div class="card">
@@ -2034,9 +2127,9 @@ function drawDetail(force) {
     ? { ic: svgI('radio'), title: 'Network', sub1: 'Not connected', sub2: '', active: false }
     : up ? null
     : wifi && d.node ? { ic: svgI('ap'), title: apName(d), sub1: d.held ? 'Link unknown' : `${d.band} GHz · Ch. ${d.channel || r.channel || '—'}`, sub2: '', active: true }
-    : wifi ? { ic: svgI('radio'), title: `${d.band} GHz Radio`, sub1: `Ch. ${d.channel || r.channel || '—'}, ${r.width_mhz || '—'} MHz`, sub2: '', active: true }
+    : wifi ? { ic: svgI('radio'), title: `${d.band} GHz Radio`, sub1: `Ch. ${d.channel || r.channel || '—'}, ${d.width_mhz || r.width_mhz || '—'} MHz`, sub2: '', active: true }
     : wired && d.node ? { ic: svgI('ap'), title: apName(d), sub1: d.port ? `Cable · Port ${d.port}` : 'Cable', sub2: '', active: true }
-    : wired ? { ic: svgI('eth'), title: 'Wired', sub1: d.port ? `Port ${d.port}` : 'Connected by cable', sub2: '', active: true }
+    : wired ? { ic: svgI('eth'), title: 'Wired', sub1: d.port ? `Port ${d.port}` : 'Connected by LAN cable', sub2: '', active: true }
     : { ic: svgI('unknown'), title: 'Local Network', sub1: 'Wi-Fi or cable', sub2: '', active: true };
 
   // Build full ordered hop chain (supports 2..N chained nodes including VPN and AP parent chains)
@@ -2087,9 +2180,9 @@ function drawDetail(force) {
         }, apWireLabel(apMid), apMid.state !== 'down');
       }
       const leafAp = apChain[apChain.length - 1];
-      if (viaNodeData) pushHop(viaNodeData, apWireLabel(leafAp), !d.offline);
+      if (viaNodeData) pushHop(viaNodeData, apWireLabel(leafAp) || lanLat, !d.offline);
     } else if (viaNodeData) {
-      pushHop(viaNodeData, apWireLabel(leafApNode), !d.offline);
+      pushHop(viaNodeData, apWireLabel(leafApNode) || lanLat, !d.offline);
     }
     pushHop(devNodeData, wire1, !d.offline);
   }
@@ -2156,7 +2249,7 @@ function drawDetail(force) {
       .lk-topo-txt{min-width:0;flex:1;overflow:hidden;}
       .lk-topo-txt b{display:block;font-size:12.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
       .lk-topo-txt span{display:block;font-size:11px;line-height:1.25;opacity:.72;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-      .lk-topo-wire{position:relative;height:2px;background:rgba(128,128,128,.28);}
+      .lk-topo-wire{position:relative;height:3px;border-radius:99px;background:rgba(128,128,128,.32);}
       .lk-topo-wire em{position:absolute;bottom:6px;left:50%;transform:translateX(-50%);font-style:normal;font-size:10px;font-weight:600;opacity:.82;white-space:nowrap;pointer-events:none;background:var(--card,#fff);padding:0 4px;border-radius:4px;}
       .lk-topo-brow{grid-column:1 / -1;display:grid;grid-template-columns:inherit;}
       .lk-topo-bcell{position:relative;display:flex;justify-content:center;align-items:center;padding:0;}
@@ -2172,15 +2265,14 @@ function drawDetail(force) {
         .lk-topo-wire em{bottom:4px;}
       }
       @keyframes lkDashFlowRev{from{background-position:16px 0;}to{background-position:0 0;}}
-      .lk-topo-wire.rev.flow{animation:lkDashFlowRev .9s linear infinite;}
-      .lk-topo-vline{width:2px;height:22px;background:rgba(128,128,128,.28);}
+      .lk-topo-wire.rev.flow{animation:lkDashFlowRev .75s linear infinite;}
+      .lk-topo-vline{width:3px;height:22px;border-radius:99px;background:rgba(128,128,128,.32);}
       @keyframes lkVFlow{from{background-position:0 0;}to{background-position:0 14px;}}
-      
-      .lk-topo-vline.flow{background:repeating-linear-gradient(180deg,#2563eb 0 4px,transparent 4px 8px);background-size:2px 14px;animation:lkVFlow .9s linear infinite;}
+      .lk-topo-vline.flow{background:repeating-linear-gradient(180deg,#2563eb 0 5px,transparent 5px 9px);background-size:3px 14px;box-shadow:0 0 6px rgba(37,99,235,.45);animation:lkVFlow .75s linear infinite;}
       .tblwrap{max-height:460px;overflow-y:auto;overflow-x:auto;}
       .tblwrap thead th{position:sticky;top:0;z-index:2;background:var(--card,#fff);box-shadow:0 1px 0 var(--line,rgba(128,128,128,.18));}
       @keyframes lkDashFlow{from{background-position:0 0;}to{background-position:16px 0;}}
-      .lk-topo-wire.flow{background:repeating-linear-gradient(90deg,#2563eb 0 5px,transparent 5px 9px);background-size:16px 2px;animation:lkDashFlow .9s linear infinite;}
+      .lk-topo-wire.flow{background:repeating-linear-gradient(90deg,#2563eb 0 6px,transparent 6px 10px);background-size:16px 3px;box-shadow:0 0 6px rgba(37,99,235,.45);animation:lkDashFlow .75s linear infinite;}
       .lk-stat-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
       .lk-stat-box{min-height:58px;box-sizing:border-box;border:1px solid var(--line,rgba(128,128,128,.22));border-radius:10px;padding:9px 12px;background:rgba(128,128,128,.03);display:flex;flex-direction:column;justify-content:center;gap:3px;}
       .lk-stat-box .small{font-size:11.5px;}
@@ -2247,9 +2339,15 @@ const fitTxt = (t, max, f) => { t = String(t); if (fitTxt.w(t, f) <= max) return
 fitTxt.w = (t, f) => { const c = fitTxt.c || (fitTxt.c = document.createElement('canvas').getContext('2d')); c.font = `${f} ${getComputedStyle(document.body).fontFamily}`; return c.measureText(t).width; };
 function drawTopo() {
   const box = $('topoBox'), cw = Math.floor(box.clientWidth - 40); if (cw < 120 || !D) return;
-  const NH = 44, G = 22, RG = 12, BUS = 26, R = 7, RW = 196;
-  let NW = 168, links = '', out = '';
+  const NH = 44, G = 26, RG = 18, BUS = 34, R = 7, RW = 196;
+  let NW = 168, links = '', badges = '', out = '';
   const now = performance.now() / 1000; // negative delays keep the moving dots in phase across redraws
+  const fmtMs = v => num(v) ? (v < 1 ? v.toFixed(1) : v < 10 ? v.toFixed(1) : Math.round(v)) + ' ms' : '';
+  const latPill = (x, y, txt) => {
+    if (!txt) return;
+    const w = Math.max(36, Math.round(fitTxt.w(txt, '600 9.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace') + 12));
+    badges += `<g class="tlat"><rect x="${Math.round(x - w / 2)}" y="${Math.round(y - 8)}" width="${w}" height="16" rx="8"/><text x="${Math.round(x)}" y="${Math.round(y)}">${esc(txt)}</text></g>`;
+  };
   const byName = (a, b) => a._c.label.localeCompare(b._c.label) || a.mac.localeCompare(b.mac);
   // one group per radio band, then devices on a cable, then devices whose link is not known
   const groups = [['5', 'f5'], ['2.4', 'f24'], ['6', 'f5'], ['wired', 'fw'], ['unknown', 'fw']].map(([b, cls]) => { const r = D.radios.find(x => x.band === b);
@@ -2280,16 +2378,26 @@ function drawTopo() {
     for (let i = 1; i < pts.length - 1; i++) { const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], [x2, y2] = pts[i + 1], a = Math.hypot(x1 - x0, y1 - y0), b = Math.hypot(x2 - x1, y2 - y1), q = Math.min(R, a / 2, b / 2);
       if (q > 0) d += ` L${x1 - (x1 - x0) / a * q} ${y1 - (y1 - y0) / a * q} Q${x1} ${y1} ${x1 + (x2 - x1) / b * q} ${y1 + (y2 - y1) / b * q}`; }
     const l = pts[pts.length - 1]; return d + ` L${l[0]} ${l[1]}`; };
-  const link = (p, bps, cls) => { const sp = bps > 50e6 ? .45 : bps > 5e6 ? .9 : bps > 2e5 ? 1.8 : bps > 2e4 ? 3.5 : 0;
-    links += `<path class="link" d="${p}"/>${sp ? `<path class="flow ${cls}" d="${p}" style="animation-duration:${sp}s;animation-delay:-${(now % sp).toFixed(3)}s"/>` : ''}`; };
-  // a radio's devices: bus under the radio, one trunk per column, a short stub into each node
+  const link = (p, bps, cls, active) => {
+    const sp = bps > 50e6 ? .45 : bps > 5e6 ? .9 : bps > 2e5 ? 1.6 : bps > 2e4 ? 2.4 : active !== false ? 3.2 : 0;
+    links += `<path class="link" d="${p}"/>${sp && cls ? `<path class="flow ${cls}" d="${p}" style="animation-duration:${sp}s;animation-delay:-${(now % sp).toFixed(3)}s"/>` : ''}`;
+  };
+  // a radio's devices: bus under the radio, continuous flow along trunk -> bus -> column drop -> device card
   const block = (g, bx, top, cols, dropX) => {
     const unit = NW + G, n = g.list.length, busY = top + BUS / 2, tx = c => bx + G / 2 + c * unit, used = Math.min(cols, n);
     if (!n) return top + RG;
-    link(rp([[dropX, top], [dropX, busY], ...(dropX === tx(0) ? [] : [[tx(0), busY]])]), g.bps, g.cls);
-    if (used > 1 || dropX > tx(0)) links += `<path class="link" d="M${tx(0)} ${busY} H${Math.max(dropX, tx(used - 1))}"/>`;
+    const gActive = g.list.some(d => d._ap ? d._ap.state !== 'down' : !(d.offline || d.held));
+    link(rp([[dropX, top], [dropX, busY], ...(dropX === tx(0) ? [] : [[tx(0), busY]])]), g.bps, g.cls, gActive);
+    if (used > 1 || dropX > tx(0)) {
+      const x0 = Math.min(tx(0), dropX), x1 = Math.max(dropX, tx(used - 1));
+      link(`M${x0} ${busY} H${x1}`, g.bps, g.cls, gActive);
+    }
     g.list.forEach((d, i) => { const row = Math.floor(i / cols), c = i % cols, y = top + BUS + row * (NH + RG), yc = y + NH / 2;
-      link(rp([[tx(c), row ? yc - NH - RG - R : busY], [tx(c), yc], [tx(c) + G / 2, yc]]), d._t, d.down_bps > 50e6 ? 'fhot' : g.cls);
+      const dActive = d._ap ? d._ap.state !== 'down' : !(d.offline || d.held);
+      const colLastY = row ? yc - NH - RG : busY;
+      link(rp([[tx(c), colLastY], [tx(c), yc], [tx(c) + G / 2, yc]]), d._t, d.down_bps > 50e6 ? 'fhot' : g.cls, dActive);
+      const dLat = d._ap ? (num(d._ap.latency_ms) ? fmtMs(d._ap.latency_ms) : '') : fmtMs(d.latency_ms);
+      if (dLat) latPill(tx(c) + G / 2 + 24, y, dLat);
       if (d._ap) { out += node(tx(c) + G / 2, y, NW, d._c.label, d._sub, gsvg(ICON.ap), null, '', `data-apgo="${esc(d._ap.id)}" tabindex="0" role="button" aria-label="${esc(`${d._c.label}, access point, ${d._sub}. Open its page`)}"`)
         .replace('class="node"', `class="node${d._ap.state === 'down' ? ' apdown' : ''}"`); return; }
       const at = away(d) ? (d.ip ? d.ip + ', ' : '') : d.held ? 'link unknown, ' : d.sig ? d.sig + ' dBm, ' : d.port ? d.port + ', ' : '';
@@ -2346,12 +2454,18 @@ function drawTopo() {
     let bx = Math.max(0, Math.round((cw - total - G / 2) / 2));
     // this box sits over its own groups, so the main router's devices clear it on the right
     const cx = up ? Math.round(bx + G + (span(groups) - G) / 2) : Math.round(cw / 2);
-    out += node(cx - TW / 2, 1, TW, ...head) + node(cx - TW / 2, NH + 29, TW, ...self);
-    link(`M${cx} ${NH + 1} V${NH + 29}`, wanBps, 'f5');
-    const gy = 2 * NH + 29, ry = gy + 52; hgt = ry + NH;
+    out += node(cx - TW / 2, 1, TW, ...head) + node(cx - TW / 2, NH + 36, TW, ...self);
+    link(`M${cx} ${NH + 1} V${NH + 36}`, wanBps, 'f5', true);
+    const wanLatTxt = fmtMs(ap && !D.bridge ? U.latency_ms : (D.wan.latency_ms && D.wan.latency_ms.isp));
+    if (wanLatTxt) latPill(cx, NH + 18.5, wanLatTxt);
+    const lanLatTxt = fmtMs(D.wan.latency_ms && D.wan.latency_ms.lan);
+    const gy = 2 * NH + 36, ry = gy + 56; hgt = ry + NH;
     all.forEach(g => { const rcx = Math.round(bx + G + (g.cols * unit - G) / 2), my = (gy + ry) / 2;
-      if (g === up) link(rp([[cx + TW / 2, 1 + NH / 2], [rcx, 1 + NH / 2], [rcx, ry]]), 0, '');
-      else link(`M${cx} ${gy} C${cx} ${my + 8}, ${rcx} ${my - 8}, ${rcx} ${ry}`, g.bps, g.cls);
+      if (g === up) link(rp([[cx + TW / 2, 1 + NH / 2], [rcx, 1 + NH / 2], [rcx, ry]]), 0, '', false);
+      else {
+        link(`M${cx} ${gy} C${cx} ${my + 8}, ${rcx} ${my - 8}, ${rcx} ${ry}`, g.bps, g.cls, true);
+        if (lanLatTxt) latPill((cx + rcx) / 2, my, lanLatTxt);
+      }
       out += node(rcx - RW / 2, ry, RW, g.label, rsub(g), gsvg(g.glyph), null, '', g.act || (g === up && !g.list.length ? upAct : ''));
       hgt = Math.max(hgt, block(g, bx, ry + NH, g.cols, rcx)); bx += g.cols * unit + GAP; });
   } else {
@@ -2359,20 +2473,25 @@ function drawTopo() {
     let cols = Math.max(1, Math.floor((cw - G) / unit));
     if (cols === 1) NW = Math.max(120, Math.min(300, cw - 2 * G));
     const gw = Math.min(cw - G, Math.max(NW, RW));
-    let at = NH + RG + 9;   // top of this box's node; the main router's devices come first, under the main router
-    if (up) { const t = NH + 1 + RG, yc = t + NH / 2; link(rp([[G / 2, NH + 1], [G / 2, yc], [G, yc]]), 0, '');   // always folded here: one row, then this box
-      out += node(G, t, gw, up.label, rsub(up), gsvg(up.glyph), null, '', upAct); at = t + NH + RG + 8; }
+    let at = NH + RG + 14;   // top of this box's node; the main router's devices come first, under the main router
+    if (up) { const t = NH + 1 + RG, yc = t + NH / 2; link(rp([[G / 2, NH + 1], [G / 2, yc], [G, yc]]), 0, '', false);   // always folded here: one row, then this box
+      out += node(G, t, gw, up.label, rsub(up), gsvg(up.glyph), null, '', upAct); at = t + NH + RG + 10; }
     out += node(0, 1, NW, ...head) + node(0, at, NW, ...self);
-    link(`M${up ? G / 2 : G} ${NH + 1} V${at}`, wanBps, 'f5');
+    link(`M${up ? G / 2 : G} ${NH + 1} V${at}`, wanBps, 'f5', true);
+    const wanLatTxt = fmtMs(ap && !D.bridge ? U.latency_ms : (D.wan.latency_ms && D.wan.latency_ms.isp));
+    if (wanLatTxt) latPill(up ? G / 2 + 22 : G + 22, (NH + 1 + at) / 2, wanLatTxt);
+    const lanLatTxt = fmtMs(D.wan.latency_ms && D.wan.latency_ms.lan);
     let y = at + NH, prev = y; hgt = y + RG;
     groups.forEach((g, i) => { const top = (i ? hgt : y + RG), yc = top + NH / 2;
-      link(rp([[G / 2, i ? prev - R : y], [G / 2, yc], [G, yc]]), g.bps, g.cls); prev = yc;
+      link(rp([[G / 2, i ? prev - R : y], [G / 2, yc], [G, yc]]), g.bps, g.cls, true);
+      if (lanLatTxt) latPill(G / 2 + 26, yc - 10, lanLatTxt);
+      prev = yc;
       out += node(G, top, gw, g.label, rsub(g), gsvg(g.glyph), null, '', g.act || '');
       hgt = Math.max(top + NH + RG, g.aps && live.length ? apTree(g, top, gw) : block(g, G, top + NH, cols, G + G / 2)); });
   }
   hgt = Math.ceil(hgt - RG + 2);
   const svg = $('topo'); svg.setAttribute('viewBox', `0 0 ${cw + 2} ${hgt}`); svg.setAttribute('width', cw + 2); svg.setAttribute('height', hgt);
-  $('topoL').innerHTML = links;
+  $('topoL').innerHTML = links + badges;
   $('topoN').innerHTML = out;
   const me = D.devices.find(d => d.me); if (me) $('topoN').querySelector(`g[data-dev="${me.mac}"]`)?.classList.add('me');
   $('legW').hidden = !groups.some(g => g.cls === 'fw');
@@ -2853,9 +2972,18 @@ document.addEventListener('click', e => {
    insights.js's). The button is kept across refreshes so an open menu and the focus stay put.
    On a phone the wordmark gives up its room to it (design.css .top.hasw). */
 const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const PAGE_NAMES = {
+  dash: 'Dashboard', ins: 'Insights', map: 'Map', topo: 'Topology',
+  wifi: 'Wi-Fi', channels: 'Wi-Fi', radios: 'Wi-Fi',
+  clients: 'Devices', aps: 'Access points', vpn: 'Privacy',
+  flows: 'Live', perf: 'Performance', logs: 'Logs',
+  settings: 'Settings', sync: 'Cloud sync', remote: 'Remote access'
+};
 const peersMine = () => (D.lookouts || []).filter(peerConf);
 function drawBrand() {
-  const b = $('brandTitle'), sw = peersMine().length > 0 && peerLinks(), t = ownName();
+  const b = $('brandTitle'), sw = peersMine().length > 0 && peerLinks();
+  const pageTitle = PAGE_NAMES[S.view] || 'Dashboard';
+  const t = sw ? `${pageTitle} · ${ownName()}` : pageTitle;
   b.classList.toggle('nodesw', sw); b.parentElement.classList.toggle('hasw', sw);
   if (!sw) { if (b.firstElementChild || b.textContent !== t) b.textContent = t; return; }
   let btn = b.firstElementChild;
@@ -2881,8 +3009,10 @@ function drawSettings(force) {
       + `<option value="isp"${dp === 'isp' ? ' selected' : ''}>${esc(ispShort())} (automatic)</option></select>`,
       'Server that looks up site names for your network.', 'dnsprov')
     : sRow('DNS provider', `<span>${esc(dnsName(dp))}</span>`, 'Set outside lookout. Change it in AdGuard Home or on the router.', 'dnsprov');
+  if (!HELLO_META && !helloTried) loadHelloMeta();
+  const mxvVer = (HELLO_META && HELLO_META.version) || D.version || (document.querySelector('meta[name="lookout-version"]') || {}).content || '';
   const skv = $('sKv');
-  if (force || !(skv.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) put(skv, (r.hostname ? sRow('Name', `<span>${esc(r.hostname)}</span>`) : '') + sRow('Model', `<span>${esc(r.model || '—')}</span>`) + sRow('Chip', `<span>${esc(r.soc || '—')}</span>`) + sRow('Firmware', `<span>${esc(r.firmware || '—')}</span>`)
+  if (force || !(skv.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) put(skv, (r.hostname ? sRow('Name', `<span>${esc(r.hostname)}</span>`) : '') + sRow('Model', `<span>${esc(r.model || '—')}</span>`) + sRow('Chip', `<span>${esc(r.soc || '—')}</span>`) + sRow('Firmware', `<span>${esc(r.firmware || '—')}</span>`) + (mxvVer ? sRow('Version', `<span>Lookout Mxv ${esc(mxvVer)}</span>`) : '')
     + sRow('Uptime', `<span>${durH(r.uptime_s || 0)}</span>`)
     + dnsRow
     + (D.bridge ? sRow('Works as', '<span>Bridge mode</span>', `The internet line passes through this modem to the router behind it${D.uplink && D.uplink.gateway_ip4 ? ' at ' + esc(D.uplink.gateway_ip4) : ''}, which connects and hands out addresses. Connections, apps, the map, the ad blocker and device blocking live there. Install lookout on it to get them.`, 'mode')
@@ -2967,6 +3097,7 @@ function loadBg(waitIcons) {
     if (ic) loadScript(ic.getAttribute('src'), true).then(() => {
       if (window.LOOKOUT_APPS) Object.assign(APPS, window.LOOKOUT_APPS);
       if (window.LOOKOUT_BRAND) Object.assign(BRAND, window.LOOKOUT_BRAND);
+      _icoC.clear();
       if (D) render();
     }).catch(() => {});
   }
@@ -3009,6 +3140,8 @@ function render() {
   if (wait) wait.then(() => { lazyErr.delete(viewAt); if (D) render(); }).catch(() => {
     if (!lazyErr.has(viewAt)) { lazyErr.add(viewAt); toast('Could not load this page. Trying again.', 'bad'); }
   });
+  const VT = { dash: 'Dashboard', ins: 'Insights', map: 'Map', wifi: 'Wi-Fi', channels: 'Wi-Fi', topo: 'Topology', radios: 'Wi-Fi', clients: 'Devices', vpn: 'Privacy', flows: 'Live', perf: 'Performance', logs: 'Logs', settings: 'Settings', sync: 'Cloud sync', remote: 'Remote access' };
+  if (VT[S.view] !== undefined) document.title = `${VT[S.view]} · Lookout Mxv`;
   keep({ dash: drawDash, clients: () => { drawFilters(); drawList(); drawDetail(); }, topo: drawTopo, radios: drawRadios, flows: drawFlows, logs: () => { drawEvents(); drawDays(); }, settings: drawSettings, aps: () => window.LK_APS && window.LK_APS.draw(), vpn: () => window.LK_VPN && window.LK_VPN.draw(), ins: () => window.LK_INS && window.LK_INS.draw(), map: () => window.LK_MAP && window.LK_MAP.draw(), wifi: () => window.LK_WIFI && window.LK_WIFI.draw(), channels: () => window.LK_CHAN && window.LK_CHAN.draw(), perf: () => window.LK_PERF && window.LK_PERF.draw(), sync: () => window.LK_SYNC && window.LK_SYNC.draw(), remote: () => window.LK_REMOTE && window.LK_REMOTE.draw() }[S.view]);
 }
 /* ---------- health banner: state.health[] (regressions since setup, plan 16.8). Dismissed items stay hidden until they clear and come back. ---------- */
@@ -3193,6 +3326,8 @@ document.addEventListener('click', e => {
   if (t.closest('[data-netall]')) { S.nets = {}; drawFilters.n = ''; drawFilters(); drawList(); return $('q').focus(); }
   const al = t.closest('[data-allow]'); if (al) return allowDomain(al.dataset.allow, true);
   const un = t.closest('[data-unallow]'); if (un) return allowDomain(un.dataset.unallow, false);
+  const dn = t.closest('[data-deny]'); if (dn) return denyDomain(dn.dataset.deny, true);
+  const udn = t.closest('[data-undomblock]'); if (udn) return denyDomain(udn.dataset.undomblock, false);
   const th = t.closest('#thSeg button'); if (th) return setTheme(th.dataset.th);
   if (t.closest('#agInstall')) return agInstall();
   if (t.closest('#agRemove')) return agRemove();
@@ -3260,6 +3395,12 @@ $('allowForm').addEventListener('submit', e => {
   $('allowErr').textContent = ''; $('allowIn').removeAttribute('aria-invalid'); $('allowIn').value = ''; allowDomain(d, true);
 });
 $('allowIn').addEventListener('input', () => { $('allowErr').textContent = ''; $('allowIn').removeAttribute('aria-invalid'); });
+$('denyForm').addEventListener('submit', e => {
+  e.preventDefault(); const d = $('denyIn').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
+  if (!DOMAIN.test(d) || d.length > 253) { $('denyErr').textContent = 'Enter a domain like tracker.example.com.'; $('denyIn').setAttribute('aria-invalid', 'true'); return $('denyIn').focus(); }
+  $('denyErr').textContent = ''; $('denyIn').removeAttribute('aria-invalid'); $('denyIn').value = ''; denyDomain(d, true);
+});
+$('denyIn').addEventListener('input', () => { $('denyErr').textContent = ''; $('denyIn').removeAttribute('aria-invalid'); });
 $('signout').addEventListener('click', async () => {
   try { await call('x', 'logout', {}); } catch (f) { if (f.kind === 'network') return toast('The router is not answering, so you are still signed in', 'bad'); }
   document.cookie = 'nd_key=; path=/; max-age=0; SameSite=Strict'; /* rename-shim: old script-set cookie, one release */
@@ -3320,7 +3461,7 @@ window.LK = { ask, appTile, svgI, devIcon, drawBanner, D: () => D, DAYC: () => D
 // its devices show (its main router's address and dashboard port, when the access point knows them: PM.feederLine)
 function feederPage(main, port) {
   const l = PM.feederLine(main, port);
-  document.title = 'lookout';
+  document.title = 'Lookout Mxv';
   document.body.innerHTML = `<main class="feeder"><p>${esc(l.t)}${l.href ? ` <a href="${esc(l.href)}">${esc(l.a)}</a>.` : ''}</p></main>`;
   return 'feeder';
 }
@@ -3328,7 +3469,7 @@ function feederPage(main, port) {
 // still holds the open device. A fragment (#setup=<code> for the wizard) stays for the code below.
 { const v = routeView() || 'dash', st = history.state && history.state.lk && history.state.view === v ? history.state : null;
   S.view = v; if (st) { if (st.sel) S.sel = st.sel; S.md = !!st.md; if (v === 'aps') S.ap = st.ap || null; if (v === 'logs') { usageMac = st.usage || null; dayPick = st.day || null; } } record(false); }
-kitTheme(root.dataset.theme, false); setRedact(root.classList.contains('redact')); apFirstPaint(); render();
+symInit(); kitTheme(root.dataset.theme, false); setRedact(root.classList.contains('redact')); apFirstPaint(); render(); loadHelloMeta();
 // first run (plan 16.2): op=state answers 403 { error: "setup" } until setup is complete and
 // 403 { error: "feeder" } in feeder mode, so boot goes straight to poll() without an extra RTT.
 try { const u = new URL(location.href); if (u.searchParams.has('_v')) { u.searchParams.delete('_v'); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } } catch (e) {}

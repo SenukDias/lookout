@@ -917,7 +917,7 @@ function device(x, online, you) {
   const d = {
     mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), segment: str(x.segment),
     first_seen: num(x.first_seen), last_seen: num(x.last_seen), blocked: !!x.blocked, offline: !online, private: x.private === true,
-    link: online ? type : 'unknown', band: wifi ? band(k.band) : null, ssid: wifi ? str(k.ssid) : null, channel: wifi ? num(k.channel) : null, radio: wifi ? str(k.radio) : null,
+    link: online ? type : 'unknown', band: wifi ? band(k.band) : null, ssid: wifi ? str(k.ssid) : null, channel: wifi ? num(k.channel) : null, width_mhz: wifi ? num(k.width_mhz) : null, radio: wifi ? str(k.radio) : null,
     node: online && type !== 'unknown' && AP_ID.test(str(k.node) || '') ? k.node : null, age_s: wifi ? num(k.age_s) : null, held: wifi && k.held === true,
     roams: arr(x.roams).filter(r => Array.isArray(r) && num(r[0]) != null && NODE_ID.test(str(r[1]) || '') && NODE_ID.test(str(r[2]) || '') && r[1] !== r[2])
       .map(r => [r[0], r[1], r[2], band(r[3]), num(r[4]), num(r[5])]).slice(-50),
@@ -926,6 +926,7 @@ function device(x, online, you) {
     sig: wifi ? num(k.signal_dbm) : null, noise: wifi ? num(k.noise_dbm) : null, tx_bps: num(k.tx_rate_bps), rx_bps: num(k.rx_rate_bps),
     retry: wifi ? num(k.retry_pct) : null, inactive_ms: num(k.inactive_ms), connected_s: num(k.connected_s), standard: str(k.standard),
     port: type === 'wired' ? str(k.port) : null, speed_mbps: type === 'wired' ? num(k.speed_mbps) : null,
+    latency_ms: num(k.latency_ms) ?? num(x.latency_ms),
     // access point: behind the port that leads to the main router, so not connected to this box
     upstream: online && k.via === 'uplink',
     down_bps: num(x.down_bps), up_bps: num(x.up_bps), rate_src: str(x.rate_src),
@@ -994,7 +995,7 @@ function load(raw) {
       self: obj(r.self), lan_ip: str(lanSeg.ip4) },
     wan: { ifname: str(w.ifname), phys_ifname: str(w.phys_ifname), proto: str(w.proto), up: w.up == null ? null : !!w.up, since: num(w.since), ip4: str(w.ip4), ip6: str(w.ip6),
       prefix6: str(w.prefix6), peer: str(w.peer), isp: str(w.isp), home_cc: str(w.home_cc), down_bps: num(w.down_bps), up_bps: num(w.up_bps), today_rx_bytes: num(w.today_rx_bytes),
-      today_tx_bytes: num(w.today_tx_bytes), spark_down_mbps: nums(w.spark_down_mbps), latency_ms: { cloudflare: num(lat.cloudflare), google: num(lat.google), isp: num(lat.isp) } },
+      today_tx_bytes: num(w.today_tx_bytes), spark_down_mbps: nums(w.spark_down_mbps), latency_ms: { cloudflare: num(lat.cloudflare), google: num(lat.google), isp: num(lat.isp), lan: num(lat.lan) } },
     segments,
     radios: arr(raw.radios).map(obj).map(x => { const bss = arr(x.bss).map(obj);
       const ws = Array.isArray(x.widths_mhz) ? x.widths_mhz.map(Number).filter(n => n > 0) : null;
@@ -1008,7 +1009,7 @@ function load(raw) {
       upstream: (u => u && ['google', 'cloudflare', 'isp', 'custom'].includes(u.provider) ? { provider: u.provider, editable: u.editable === true } : null)(q.upstream && typeof q.upstream === 'object' && !Array.isArray(q.upstream) ? q.upstream : null),
       today: { queries: num(qt.queries) || 0, cached: num(qt.cached) || 0, forwarded: num(qt.forwarded) || 0, failed: num(qt.failed) || 0, blocked: num(qt.blocked) } },
     adblock: ab && { on: !!ab.on, managed: ab.managed !== false, count: num(ab.count) || 0, updated: num(ab.updated), busy: !!ab.busy, msg: str(ab.msg),
-      allow: arr(ab.allow), top: arr(ab.top), blocked_today: num(ab.blocked_today) || 0,
+      allow: arr(ab.allow), deny: arr(ab.deny), top: arr(ab.top), blocked_today: num(ab.blocked_today) || 0,
       engine: str(ab.engine) || 'hosts', lists: arr(ab.lists).filter(x => typeof x === 'string'), link: str(ab.link), extra_list: ab.extra_list === true, rss: num(ab.rss_bytes),
       adguard: ab.adguard && typeof ab.adguard === 'object' ? { can: !!ab.adguard.can, why: str(ab.adguard.why), download: num(ab.adguard.download_bytes), installed: num(ab.adguard.installed_bytes), free: num(ab.adguard.free_bytes), mem: num(ab.adguard.mem_bytes), memFree: num(ab.adguard.mem_free_bytes), memNeed: num(ab.adguard.mem_need_bytes) || 125829120 } : null },
     feed: arr(raw.feed), days: arr(raw.days),
@@ -1107,8 +1108,8 @@ ins.merge = (X, h) => {
      "Update now": { done, ok, from, to, steps, error, reason, rolledBack, tail } or null) } }
    ui: { updSkip, updSeen } from lookout_ui. Release notes are remote text: only strings pass, capped here
    again (the router caps them too), and the page escapes every one. */
-const VER = /^\d+\.\d+\.\d+$/;
-const vcmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; };
+const VER = /^\d+\.\d+\.\d+(\.\d+)?$/;
+const vcmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 4; i++) { const xi = x[i] || 0, yi = y[i] || 0; if (xi !== yi) return xi < yi ? -1 : 1; } return 0; };
 const txt = (s, n = 400) => typeof s === 'string' && s.trim() ? s.trim().slice(0, n) : null;
 const rel = r => { r = obj(r); if (!VER.test(r.version || '')) return null;
   const sections = arr(r.sections).slice(0, 12).map(s => { s = obj(s); return { h: txt(s.h, 80), p: txt(s.p), items: arr(s.items).map(i => txt(i)).filter(Boolean).slice(0, 12) }; })
@@ -1128,11 +1129,11 @@ function update(raw, ui) {
   const status = current === 'dev' ? 'dev' : ['ok', 'error', 'never'].includes(d.status) ? d.status : 'never';
   const latest = VER.test(d.latest || '') ? d.latest : null, newer = !!(d.newer && latest && current !== 'dev' && vcmp(latest, current) > 0);
   const notes = newer ? rels(d.notes).filter(r => vcmp(r.version, current) > 0) : [];
-  const link = typeof d.link === 'string' && /^https:\/\/github\.com\/TheRohit\/lookout\/releases(\/tag\/v\d+\.\d+\.\d+)?$/.test(d.link) ? d.link : 'https://github.com/TheRohit/lookout/releases';
+  const link = typeof d.link === 'string' && /^https:\/\/github\.com\/(rvcool5\/Lookout-Mxv|TheRohit\/lookout)\/releases(\/tag\/v[\d.]+(?:-[a-z0-9]+)?)?$/i.test(d.link) ? d.link : 'https://github.com/rvcool5/Lookout-Mxv/releases';
   const seenOk = VER.test(u.updSeen || ''), moved = current !== 'dev' && seenOk && vcmp(current, u.updSeen) > 0;
   const was = obj(d.was);
   return { status, current, latest, newer, auto: d.auto !== false, notes, more: newer && num(d.more) && d.more > 0 ? Math.floor(d.more) : 0,
-    command: typeof d.command === 'string' && d.command.length < 200 ? d.command : 'wget -qO- https://lookout.rohitm.dev/install.sh | sh', link,
+    command: typeof d.command === 'string' && d.command.length < 300 ? d.command : 'opkg install /tmp/lookout-mxv.ipk', link,
     checked: num(d.checked) ? d.checked : null, tried: num(d.tried) ? d.tried : null, missing: newer && !notes.length,
     badge: newer && u.updSkip !== latest,
     updated: moved ? { from: u.updSeen, notes: rels(was.notes).filter(r => vcmp(r.version, current) <= 0 && vcmp(r.version, u.updSeen) > 0) } : null,

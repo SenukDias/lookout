@@ -130,6 +130,7 @@ M.COMMANDS = {
   adblock = { args = { on = "bool" } },
   adblock_update = { args = {} },
   adblock_allow = { args = { domain = "domain", allow = "bool?" } },
+  adblock_deny = { args = { domain = "domain", block = "bool?" } },
   -- the data map's location table (Map page): `lookout geo update` in its own process (a 5 MB
   -- download, checked against the published checksum); the page waits for the outcome
   geo_update = { args = {}, queue = true, background = "geo_update" },
@@ -408,6 +409,15 @@ function M.new(ctx)
     local ok, why = ab:allow(a.domain, a.allow ~= false)
     if not ok then return nil, why or "domain" end
     return { ok = true, allowed = a.allow ~= false }
+  end
+
+  function H.adblock_deny(a)
+    if ap() then return nil, AP_MODE end
+    local ab = probe("adblock")
+    if ab.read_only then return nil, ADGUARD end
+    local ok, why = ab:deny(a.domain, a.block ~= false)
+    if not ok then return nil, why or "domain" end
+    return { ok = true, blocked = a.block ~= false }
   end
 
   -- Wi-Fi coverage rooms (www/wifi.js)
