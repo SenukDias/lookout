@@ -494,6 +494,7 @@ local OPS = {
   -- names, blocks, capture, the ad blocker, Wi-Fi coverage rooms, a radio's channel (Channels page)
   features = { method = "POST", action = "features", args = features },
   sync_apply = { method = "POST", action = "sync_apply" }, sync_remove = { method = "POST", action = "sync_remove" },
+  sync_client = { method = "POST", action = "sync_client" },
   sync_test = { method = "POST", action = "sync_test" },
   rename = { method = "POST", action = "rename" }, block = { method = "POST", action = "block" },
   device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" },

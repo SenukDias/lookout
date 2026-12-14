@@ -7,6 +7,28 @@ Your router stores 35 days of history locally. Cloud sync sends copies of your d
 
 Nothing leaves your router until you add a destination in **Settings → Recording → Cloud sync → Manage** or configure it with `lookout sync`.
 
+Use the switch beside a saved destination to turn it on or off immediately. Turning it on
+saves the current form, including the data sharing level. For a database, lookout checks
+the connection first and asks before upgrading older tables. Turning it off keeps unfinished
+edits in the form. Use **Save changes** to edit a destination without switching it on or off.
+
+## HTTPS client
+
+Under **Cloud sync → Advanced**, choose the HTTPS client for all databases and webhooks on
+this router. The choice saves immediately, independently of the destination form. The page
+shows which client the next HTTPS request will use.
+
+- **Automatic** (default) uses curl with HTTPS support when available, otherwise OpenSSL.
+- **curl** requires an HTTPS-capable `curl`. You can use Turso without installing `openssl-util`.
+- **OpenSSL** uses `openssl s_client`, provided by `openssl-util` on OpenWrt.
+
+If OpenSSL is missing on OpenWrt, select **OpenSSL** and click **Install and use OpenSSL**.
+The router installs `openssl-util` and checks it before switching. The same option is
+available for curl. If installation fails, the previous choice stays in effect. On firmware
+without a supported package manager, only installed clients are available.
+This choice also applies to connection tests, database setup and history reads. Local HTTP
+and Prometheus are unchanged.
+
 ## Privacy levels
 
 Each destination has its own privacy level, schedule, and queue. New destinations default to `totals`.
@@ -25,7 +47,7 @@ Each destination has its own privacy level, schedule, and queue. New destination
 - **`devices`**: Adds per-device identity and bandwidth without visited sites or destinations.
 - **`full`**: Includes DNS lookups, connections, and server locations. Requires **per-device site lists** to be enabled in **Settings → Recording**.
 
-Use **Exactly what will be sent** in the Cloud sync settings page (or `lookout sync preview`) to inspect real sample rows filtered for your chosen level before enabling a destination.
+Use **Data preview** in the Cloud sync settings page (or `lookout sync preview`) to inspect real sample rows filtered for your chosen level before enabling a destination.
 
 ## Daily data volume
 
@@ -123,6 +145,7 @@ Settings live in `/etc/config/lookout` (package install) or `<base>/lookout.conf
 
 ```text title="/etc/config/lookout"
 config sync 'sync'
+	option https_client 'auto'         # auto | curl | openssl
 	option queue_mb '4'
 	option queue_persist '0'
 	option history_source 'auto'
@@ -138,7 +161,7 @@ config sink 'turso'
 	option interval '3600'
 ```
 
-Destination URLs must use `https://` or `libsql://`. Plain `http://` is permitted only for private/local addresses (RFC 1918, loopback, link-local, `.lan`, `.local`, `.home.arpa`, `.internal`).
+Paste a `turso://`, `libsql://` or `https://` database URL directly. Lookout connects over HTTPS for all three. Use `https://` for webhooks. Plain `http://` is permitted only for private/local addresses (RFC 1918, loopback, link-local, `.lan`, `.local`, `.home.arpa`, `.internal`).
 
 ## CLI commands
 

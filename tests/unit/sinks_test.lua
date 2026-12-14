@@ -547,7 +547,9 @@ local function stub_openssl(mode)
   local d = T.tmpdir()
   local body = mode == "hang" and "exec sleep 30\n" or
     ("echo \"$*\" > " .. q(d .. "/args") .. "\ncat > " .. q(d .. "/req") .. "\nprintf 'HTTP/1.1 200 OK\\r\\n\\r\\n%s' " .. q('{"results":[]}') .. "\n")
-  T.writef(d .. "/openssl", "#!/bin/sh\n" .. body)
+  T.writef(d .. "/openssl", "#!/bin/sh\n[ \"$1\" = version ] && { echo 'OpenSSL stub'; exit 0; }\n" .. body)
+  T.writef(d .. "/curl", "#!/bin/sh\nexit 1\n")
+  os.execute("chmod 755 " .. q(d .. "/curl"))
   os.execute("chmod 755 " .. q(d .. "/openssl"))
   local old = os.getenv("PATH")
   nixio.setenv("PATH", d .. ":" .. old)
@@ -560,6 +562,163 @@ local function with_stub(mode, fn)
   if not ok then error(err, 0) end
 end
 local LSQL = require "lookout.sync.libsql"
+
+T.test("Turso dashboard URLs work for testing, saving and reusing a token at the same origin", function()
+  local ADM = require "lookout.sync.admin"
+  local d, cfg = base()
+  local url = "turso://example-org.aws-ap-south-1.turso.io:8443/db/"
+  local sink = { id = "turso", type = "libsql", enabled = false, url = url }
+  local r = ADM.apply(cfg, { sink = sink, token = "test-token" })
+  T.ok(r.ok, r.detail)
+  T.eq(SK.get(cfg, "turso").url, url)
+  T.eq(ADM.origin(url), ADM.origin("libsql://example-org.aws-ap-south-1.turso.io:8443"))
+  T.eq(ADM.origin("turso://db.turso.io"), ADM.origin("https://db.turso.io:443/"))
+  T.eq(ADM.test(cfg, { id = "turso", url = "turso://other.turso.io" }).error, "secret_again")
+  T.eq(ADM.test(cfg, { id = "turso", url = "turso://example-org.aws-ap-south-1.turso.io" }).error, "secret_again")
+  with_stub("ok", function(dir)
+    local test = ADM.test(cfg, sink)
+    T.ok(test.ok, test.detail)
+    T.match(T.readf(dir .. "/args"), "%-connect example%-org%.aws%-ap%-south%-1%.turso%.io:8443 ")
+    T.match(T.readf(dir .. "/req"), "^POST /db/v2/pipeline HTTP/1%.1")
+    T.match(T.readf(dir .. "/req"), "Authorization: Bearer test%-token")
+  end)
+  T.writef(d .. "/data/turso.env", "TURSO_URL=" .. url .. "\nTURSO_TOKEN=test-token\n")
+  T.eq(LSQL.conf(cfg).url, "https://example-org.aws-ap-south-1.turso.io:8443/db")
+  T.ok(not SK.check({ id = "hook", type = "webhook", url = url }, cfg, true))
+  T.ok(not ADM.test(cfg, { type = "webhook", url = url }, "example").ok)
+  T.ok(not SK.check({ id = "db", type = "libsql", url = "ftp://db.turso.io" }, cfg, true))
+end)
+
+T.test("cloud HTTPS choice persists independently, with working curl preferred and no silent override", function()
+  with_stub("ok", function(d)
+    local ADM = require "lookout.sync.admin"
+    local H = require "lookout.sync.https"
+    local _, cfg = base("config sync 'sync'\n option queue_mb '8'\nconfig sink 'db'\n option type 'libsql'\n option url 'libsql://db.example.test'\n")
+    local save = ADM.handlers({ cfg = cfg }).sync_client
+    T.eq(ADM.view(cfg).clients.active, "openssl", "broken vendor curl")
+    T.eq(save({ client = "curl" }).ok, false)
+    T.eq(save({ client = "invalid" }).ok, false)
+    T.writef(d .. "/curl", "#!/bin/sh\necho 'curl stub'\necho 'Protocols: http'\n")
+    T.eq(H.clients().active, "openssl", "curl without TLS")
+    T.writef(d .. "/curl", "#!/bin/sh\necho 'curl stub'\necho 'Protocols: http https'\n")
+    T.eq(ADM.view(cfg).clients.active, "curl")
+    T.eq(save({ client = "openssl" }).ok, true)
+    T.eq(SK.settings(cfg).queue_mb, 8)
+    T.eq(ADM.view(cfg).clients.active, "openssl")
+    T.eq(SK.get(cfg, "db").https_client, "openssl")
+    T.ok(T.readf(cfg.run_dir .. "/sync.reload"))
+    T.eq(save({ client = "auto" }).clients.active, "curl")
+    T.writef(d .. "/openssl", "#!/bin/sh\nexit 1\n")
+    T.eq(H.clients("openssl").active, nil)
+    T.eq(save({ client = "curl" }).ok, true)
+    T.writef(d .. "/curl", "#!/bin/sh\nexit 1\n")
+    T.eq(H.clients().active, nil)
+    T.eq(save({ client = "auto" }).ok, true)
+    T.match(LIB.test(SK.get(cfg, "db"), "token", d).detail, "Install curl")
+  end)
+end)
+
+T.test("HTTPS installation needs explicit consent and a working client before changing mode", function()
+  with_stub("ok", function(d)
+    local ADM = require "lookout.sync.admin"
+    local PL = require "lookout.platform"
+    local _, cfg = base()
+    local save = ADM.handlers({ cfg = cfg }).sync_client
+    T.writef(d .. "/openssl", "#!/bin/sh\nexit 1\n")
+    T.writef(d .. "/curl", "#!/bin/sh\necho 'curl stub'\necho 'Protocols: http https'\n")
+    local open, calls = PL.open, 0
+    local pl = { manager = "none", install = function(_, pkg, opts)
+      T.eq(pkg, "openssl-util"); T.eq(opts.update, true); T.ok(opts.timeout > 0)
+      calls = calls + 1
+      if calls == 1 then return "", "busy" end
+      if calls == 2 then return "No space left on device" end
+      T.writef(d .. "/openssl", "#!/bin/sh\necho 'OpenSSL stub'\n")
+      return ""
+    end }
+    PL.open = function() return pl end
+    local ok, err = pcall(function()
+      local install = { client = "openssl", install = true }
+      T.eq(ADM.view(cfg).can_install, false)
+      T.eq(save(install).ok, false)
+      pl.manager = "apk"
+      T.eq(ADM.view(cfg).can_install, true)
+      T.eq(save({ client = "openssl" }).ok, false)
+      T.eq(save({ client = "auto", install = true }).ok, false)
+      T.eq(save({ client = "other", install = true }).ok, false)
+      T.eq(calls, 0)
+      T.eq(save(install).detail, PL.BUSY_TEXT)
+      T.match(save(install).detail, "space")
+      T.eq(SK.settings(cfg).https_client, "auto")
+      T.eq(ADM.view(cfg).clients.active, "curl")
+      T.eq(save(install).clients.active, "openssl")
+      T.eq(SK.settings(cfg).https_client, "openssl")
+      T.eq(save(install).ok, true)
+      T.eq(calls, 3, "already available")
+    end)
+    PL.open = open
+    if not ok then error(err, 0) end
+  end)
+end)
+
+T.test("switching off keeps the saved destination even with missing credentials", function()
+  local ADM = require "lookout.sync.admin"
+  local _, cfg = base()
+  local s = { id = "hook", type = "webhook", url = "https://hook.example.test/in", enabled = true,
+              level = "devices", interval = 900, header = "X-Test: secret" }
+  T.ok(ADM.apply(cfg, { sink = s, token = "test-token" }).ok)
+  local function disable() return ADM.apply(cfg, { sink = { id = "hook", enabled = false } }) end
+  T.ok(disable().ok)
+  local saved = SK.get(cfg, "hook")
+  T.eq(saved.enabled, false); T.eq(saved.url, s.url); T.eq(saved.interval, 900)
+  T.eq(saved.header, s.header); T.eq(SK.read_token(saved), "test-token")
+  s.header = nil
+  T.ok(ADM.apply(cfg, { sink = s }).ok)
+  T.eq(SK.get(cfg, "hook").enabled, true); T.eq(SK.get(cfg, "hook").header, "X-Test: secret")
+  os.remove(saved.token_file)
+  T.ok(disable().ok)
+  T.eq(SK.get(cfg, "hook").enabled, false)
+  T.eq(ADM.apply(cfg, { sink = s }).ok, false)
+  T.eq(SK.get(cfg, "hook").enabled, false)
+end)
+
+T.test("curl posts private headers and JSON, reads status, and never replays a failed POST", function()
+  with_stub("ok", function(d)
+    T.writef(d .. "/curl", [=[#!/bin/sh
+if [ "$2" = "--version" ]; then echo 'curl stub'; echo 'Protocols: http https'; exit 0; fi
+dir=${0%/*}
+echo "$*" > "$dir/args"
+while [ $# -gt 0 ]; do
+  case $1 in
+    -H) shift; cat "${1#@}" > "$dir/h" ;;
+    --data-binary) shift; cat "${1#@}" > "$dir/b" ;;
+  esac
+  shift
+done
+cat "$dir/reply"
+[ ! -f "$dir/fail" ]
+]=])
+    T.writef(d .. "/reply", '{"results":[]}\n200')
+    local c = { url = "https://db.example.test:8443/prefix", token = "private-token", run = d }
+    T.ok(LSQL.post(c, { requests = {} }))
+    T.match(T.readf(d .. "/args"), "https://db.example.test:8443/prefix/v2/pipeline")
+    T.match(T.readf(d .. "/h"), "Authorization: Bearer private%-token")
+    T.ok(not T.readf(d .. "/h"):find("\r"), "curl supplies the CRLF")
+    T.match(T.readf(d .. "/b"), "requests")
+    T.ok(not T.readf(d .. "/args"):find("private", 1, true))
+    T.writef(d .. "/reply", 'denied\n401')
+    T.eq(select(2, LSQL.post(c, {})), "http_401")
+    T.writef(d .. "/reply", '\n204')
+    T.eq(HOOK.post({url="https://hook.example.test/in",header="Authorization: private"}, "secret", '{"seq":1}', 123, d), 204)
+    T.match(T.readf(d .. "/h"), "X%-Lookout%-Signature: sha256=")
+    T.match(T.readf(d .. "/h"), "Authorization: private")
+    T.ok(not T.readf(d .. "/args"):find("private", 1, true))
+    T.writef(d .. "/fail", "yes")
+    T.writef(d .. "/reply", '{"results":[]}\n200')
+    T.eq(select(2, LSQL.post(c, {})), "no_answer")
+    T.ok(not T.readf(d .. "/req"), "no OpenSSL retry")
+    T.ok(not T.sh("ls " .. q(d)):find("sync%-req"), "private files removed")
+  end)
+end)
 
 T.test("https senders: the certificate must match the host name; the URL's port is used", function()
   with_stub("ok", function(d)

@@ -12,9 +12,7 @@
 -- The queue (sync/queue.lua) and the day upload (insights.cloud) write layout 1 rows until this
 -- router has seen layout 2 (`<data_dir>/turso.layout`, written by test() and upgrade()).
 --
--- Transport: https:// (and libsql://) through `openssl s_client` like turso-send.sh, with the
--- request in a mode-600 file in the run dir (the token never on a command line); http:// through
--- sys.http (a self-hosted server on the LAN; the tests' stand-in).
+-- HTTPS, turso:// and libsql:// use sync/https.lua. Plain LAN HTTP uses sys.http.
 --
 -- Public:
 --   LAYOUT = 2, TABLES, PK
@@ -30,6 +28,7 @@
 --   convert_stmt(stmt, rid) convert_queue(dir, rid)   queued layout 1 requests -> layout 2
 local sys = require "lookout.sys"
 local json = sys.json
+local HTTPS = require "lookout.sync.https"
 
 local M = { LAYOUT = 2 }
 
@@ -62,33 +61,28 @@ M.INDEXES = {
 M.META = "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)"
 
 ------------------------------------------------------------------ config and transport
+function M.http_url(url)
+  local scheme = url:match("^(%a+)://")
+  if scheme then
+    local proto = scheme:lower()
+    if proto == "turso" or proto == "libsql" then proto = "https" end
+    url = proto .. url:sub(#scheme + 1)
+  end
+  return (url:gsub("/+$", ""))
+end
+
 function M.conf(cfg)
   local env = sys.readf(cfg.data_dir .. "/turso.env")
   if not env then return nil, "not_configured" end
   local url = env:match("TURSO_URL=['\"]?([^'\"\n]+)")
   local token = env:match("TURSO_TOKEN=['\"]?([^'\"\n]+)")
   if not url then return nil, "no_url" end
-  return { url = url:gsub("^libsql://", "https://"):gsub("/+$", ""), token = token, run = cfg.run_dir }
+  return { url = M.http_url(url), token = token, run = cfg.run_dir, https_client = require("lookout.sync.sinks").settings(cfg).https_client }
 end
 
 M.TIMEOUT_S = 30   -- one request; the collector waits for sync_test and the upgrade
 
-local function parse_http(raw)
-  local head, body = (raw or ""):match("^(.-)\r\n\r\n(.*)$")
-  if not head then return nil, "no_answer" end
-  local status = tonumber(head:match("^HTTP/%d%.?%d? (%d+)") or "")
-  if head:lower():find("transfer%-encoding:%s*chunked") then
-    local out, i = {}, 1
-    while true do
-      local hex, e = body:match("^(%x+)[^\r\n]*\r\n()", i)
-      if not hex or tonumber(hex, 16) == 0 then break end
-      local n = tonumber(hex, 16); out[#out + 1] = body:sub(e, e + n - 1); i = e + n + 2
-    end
-    body = table.concat(out)
-  end
-  return status, body
-end
-M.parse_http = parse_http
+M.parse_http = HTTPS.parse_http
 
 function M.post(c, req)
   local body = json.stringify(req)
@@ -101,19 +95,8 @@ function M.post(c, req)
   else
     local host, port, prefix = c.url:match("^https://([%w%.%-]+):?(%d*)(/?[^%s]*)$")
     if not host then return nil, "bad_url" end
-    port = tonumber(port) or 443
-    local f = (c.run or "/tmp/lookout") .. "/libsql-req." .. tostring(sys.getpid())
-    sys.exec("umask 077; : > " .. f)
-    local ok = sys.writef(f, "POST " .. prefix .. "/v2/pipeline HTTP/1.1\r\nHost: " .. host .. (port ~= 443 and (":" .. port) or "") ..
-      "\r\nAuthorization: Bearer " .. (c.token or "") ..
-      "\r\nContent-Type: application/json\r\nContent-Length: " .. #body .. "\r\nConnection: close\r\n\r\n" .. body)
-    if not ok then return nil, "cannot write the request" end
-    -- the certificate must be valid for this host name (-verify_hostname), not just any trusted one
-    local raw, why = sys.run_for("openssl s_client -quiet -connect " .. host .. ":" .. port .. " -servername " .. host ..
-      " -verify_hostname " .. host .. " -CAfile /etc/ssl/certs/ca-certificates.crt -verify_return_error < " .. f .. " 2>/dev/null", M.TIMEOUT_S)
-    sys.remove(f)
-    if why == "timeout" then return nil, "timeout" end
-    status, resp = parse_http(raw)
+    local h = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. (c.token or "") }
+    status, resp = HTTPS.post(c, host, tonumber(port) or 443, prefix .. "/v2/pipeline", h, body, M.TIMEOUT_S)
     if not status then return nil, resp end
   end
   if status ~= 200 then return nil, "http_" .. tostring(status) end

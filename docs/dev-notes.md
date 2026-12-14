@@ -2004,7 +2004,8 @@ parses `cmd/df_-k_<path>`. `M.own` now defaults to `{}`, so `sys` works before `
 | `analytics/coverage.lua` | Every 300 s: conntrack byte growth on internet-bound flows (from `using.lua`'s scan) against WAN counter growth over the same scans. `doctor.coverage` turns it into the `flows.offload` check (`measured_ok` / `partial_coverage` / `low_coverage` / `acct_off`); `caps.flow_bytes.ok` needs 90 %. Then `using.lua` keeps per-flow byte deltas, lookoutd fills `Days.DAY.ab` (per app) and per-device `ab`, and `normalize.lua` emits `app_bytes` and `rate_src: "flows"`. Profiles with `quirks.flow_bytes = false` (Airtel) never measure. |
 | `store.lua` | Storage mode (`storage.storage_mode`: `auto` \| `flash` \| `usb` \| `ram`), the USB guard, the write budget, retention. See below. |
 | `analytics/geo.lua` | `geo.bin` is no longer read into memory: `geoinit` reads the header and keeps the file open, lookups binary-search with seek + read through a 64 × 4 KB page cache (plus a 4096-entry answer cache). `sethome(wan)` sets `wan.home_cc`. `lookout geo update` writes `<run>/geo.reload` and the collector reopens the file; `lookout geo status` shows which file is used. |
-| `sync/libsql.lua` | Hrana over HTTP (`POST /v2/pipeline`): `https://` through `openssl s_client` like `turso-send.sh` (request in a mode-600 file, never the token on a command line; `-verify_hostname` so the certificate must name the host; the URL's port goes to `-connect` and `Host:`; `sys.run_for` kills it after `TIMEOUT_S`, 30 s, without a `timeout` binary), `http://` through `sys.http`. Layout inspection, the upgrade plan, the transactional batch, queue conversion. |
+| `sync/libsql.lua` | Hrana over HTTP (`POST /v2/pipeline`). Uses `sync/https.lua` for HTTPS and `sys.http` for local HTTP. Handles layout inspection, the upgrade plan, the transactional batch and queue conversion. |
+| `sync/https.lua` | Selects curl or `openssl s_client` for databases and webhooks. Both verify the certificate and host name, respect the URL's port and read secrets from private files. `sys.run_for` limits each POST to 30 seconds. |
 | `ident.lua` | `router_id`: config, else `/etc/lookout/router-id` (package) or `<data>/router-id`, else 8 random hex digits written there. The Airtel profile pins `airtel`. `node_id(cfg)`: 16 random hex digits in `node-id` next to it, made once; what a node calls itself toward other lookouts (see "Other lookouts"). |
 
 Config (`config.lua`, UCI section in brackets): `[dns] source` (`dnsmasq`/`adguard`/`none`),
@@ -2096,7 +2097,7 @@ The v1 goldens are untouched. The v2 goldens changed by `wan.home_cc: "IN"` (Air
   whether 300 s windows are stable, and whether `nf_conntrack_acct` is on by default.
 - A USB stick pulled while the collector writes (ext4 and FAT), and the move back.
 - RAM mode snapshot size and time on the router; `tar -z` is busybox there.
-- `openssl s_client` against Turso for `lookout sync test` (same path as `turso-send.sh`).
+- curl or `openssl s_client` against Turso for `lookout sync test` (same path as `turso-send.sh`).
 - The seek-based geo lookup's speed on the router's flash (about 40 small reads per uncached
   address).
 
@@ -2379,7 +2380,7 @@ Still open from that run (not fixed):
 
 ## Phase 11: sync sinks
 
-User docs: `docs/cloud-sync.md`. Code: `lib/lookout/sync/{queue,levels,sinks,sink_libsql,sink_webhook,metrics,admin,sha256}.lua`,
+User docs: `docs/cloud-sync.md`. Code: `lib/lookout/sync/{queue,levels,sinks,https,sink_libsql,sink_webhook,metrics,admin,sha256}.lua`,
 `router/sink-send.lua`, `www/sync.js`. Tests: `tests/unit/sinks_test.lua`.
 
 - **Queue.** One ring of batches in memory; each sink has a cursor (batch `seq`, ms since epoch).
@@ -2387,6 +2388,14 @@ User docs: `docs/cloud-sync.md`. Code: `lib/lookout/sync/{queue,levels,sinks,sin
   serialises every batch past a sink's cursor at that sink's level into its outbox. A sink whose
   outbox holds 16 MB is `held` and takes nothing; others go on. `trim` drops batches every sink took
   and, above `queue_mb`, the oldest (counted as `dropped` per sink → health `sync_backlog`).
+- **HTTPS.** `sync/https.lua` handles database queries and webhooks. The shell uploader
+  The destination switch posts `sync_apply` immediately. Enabling uses the complete draft,
+  including the usual migration consent check. Disabling sends only the id and `enabled=false`
+  to keep the saved fields even if the draft is incomplete or the token is missing.
+  `turso-send.sh` reads `LOOKOUT_HTTPS_CLIENT` for an explicit choice and defaults to auto.
+  Both probe for a runnable curl with HTTPS support, then OpenSSL, before posting. A failed
+  transfer goes through normal retries without attempting a second POST with another client.
+  curl gets private headers via a file (Lua) or stdin (shell). Keep its header files LF-delimited.
 - **Byte identity for Airtel.** The old queue walked `pairs(UP)` over the constructor
   `{ dns, flows, traffic, events, router, devices }`; the new one keeps that constructor, so Lua
   5.1's hash order (and the INSERT order in every batch) is the same. The sink with id `turso`
@@ -2421,7 +2430,7 @@ Deviations from the plan:
   the dashboard cookie is refused there.
 - The plan's level `aggregate` is called `totals` (`aggregate` still parses).
 - Saving, removing and testing a destination and the history read-back are spool actions
-  (`sync_apply`, `sync_remove`, `sync_test`, `sync_history`) when the API runs unprivileged; see
+  (`sync_apply`, `sync_client`, `sync_remove`, `sync_test`, `sync_history`) when the API runs unprivileged; see
   "Write actions on a package install". Preview and estimate only read and stay in the API.
 - `state.json` keeps the v1 `sync` shape (`on, queued, last_ok, err`) so the goldens stay put; per-sink
   status comes from `op=sync` / `<run>/sync.json`.
@@ -2524,7 +2533,8 @@ refuses a handler for a name its feature is not listed for):
 | `adblock`, `adblock_update`, `adblock_allow` | `on` bool; -; `domain` (`[a-z0-9.-_]`), `allow?` | chosen `adblock` probe (AdGuard Home: refused) |
 | `wifi_save`, `wifi_del` | `room`, `band?` 2.4/5/6, `sig? link? rt?` numbers, `dev?` mac, `only?` | `wifi.json` |
 | `features` | `set`: only `config.FEATURES` keys, each its Lua type | `config.set_feature` (UCI or `lookout.conf`) |
-| `sync_apply`, `sync_test` | `sink` (id `[%w_]` 24, type from `sinks.TYPES`, url via `sinks.parse_url`, label/header no control chars, level, interval, enabled), `token?` (no space/control, 4096), `consents?` | `sync/admin.lua` (`sinks.check` again before saving). A saved token, secret or extra header is used only at the scheme/host/port it was saved for (`origin`; libsql = https); a draft at another one without a token is refused `400 { error: "secret_again" }` before anything is sent, and the page puts the cursor in the token box |
+| `sync_apply`, `sync_test` | `sink` (id `[%w_]` 24, type from `sinks.TYPES`, url via `sinks.parse_url`, label/header no control chars, level, interval, enabled), `token?` (no space/control, 4096), `consents?` | `sync/admin.lua` (`sinks.check` again before saving). A saved token, secret or extra header is used only at the scheme/host/port it was saved for (`origin`; libsql and turso use https); a draft at another one without a token is refused `400 { error: "secret_again" }` before anything is sent, and the page puts the cursor in the token box |
+| `sync_client` | `client` (auto, curl or openssl), optional `install` boolean | With explicit consent the platform installs the fixed package (curl or openssl-util). The handler probes it before saving the choice under the `sync_apply` lock and signalling a queue reload |
 | `sync_remove` | `id`, `forget_queue?` | `sync/admin.lua` |
 | `sync_history` | `from?` YYYY-MM-DD | `admin.history` / `admin.hello` (reads the token) |
 | `reload` | - | touches `<run>/reload` |

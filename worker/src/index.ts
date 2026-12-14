@@ -43,7 +43,7 @@ async function accessOk(req: Request, env: Env) {
 
 /* ---------- Turso over HTTP ---------- */
 async function query(env: Env, sql: string, args: string[] = []) {
-  const r = await fetch(`${env.TURSO_URL.replace(/^libsql:/, "https:")}/v2/pipeline`, {
+  const r = await fetch(`${env.TURSO_URL.replace(/^(?:libsql|turso):/i, "https:")}/v2/pipeline`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.TURSO_TOKEN}`, "content-type": "application/json" },
     body: JSON.stringify({ requests: [{ type: "execute", stmt: { sql, args: args.map(value => ({ type: "text", value })) } }, { type: "close" }] }),

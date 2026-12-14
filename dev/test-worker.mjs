@@ -23,6 +23,7 @@ const TOKEN = `${head}.${body}.${b64u(sig)}`;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (url, init) => String(url) === `https://${TEAM}/cdn-cgi/access/certs`
   ? Promise.resolve(new Response(JSON.stringify({ keys: [jwk] })))
+  : String(url) === "https://db.test.turso.io/v2/pipeline" ? realFetch(BASE + "/v2/pipeline", init)
   : realFetch(url, init);
 
 let n = 0, failed = 0;
@@ -50,6 +51,8 @@ let w = await worker();
 check("no Access token: 403", (await get(w, "/lt/hello", {}, false))[0], 403);
 check("layout 1 hello", await get(w, "/lt/hello"), [200, { n: 2, first: "2026-12-01", last: "2026-12-02", router: null, routers: [] }]);
 check("layout 1 days", await get(w, "/lt/days?from=2026-12-02"), [200, { days: { "2026-12-02": { rx: 2 } }, out: [] }]);
+
+check("Turso dashboard URL over HTTPS", (await get(await worker(), "/lt/hello", { TURSO_URL: "turso://db.test.turso.io" }))[1].n, 2);
 
 // layout 2: two routers; ?router= and LOOKOUT_ROUTER pick; with neither the Worker refuses (409)
 // rather than guess (phase 9); with one router that one is used

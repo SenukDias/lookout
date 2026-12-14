@@ -81,6 +81,28 @@ check "no page errors" "$(errs)" '"[]"'
 echo "test-browser: one network, stock firmware (--device generic)"
 start --device generic
 check "no Network filter" "$(js "document.getElementById('fNet').parentNode.hidden")" true
+js "LK.ap.go('sync')" >/dev/null
+until_js "!!document.getElementById('yClient-auto')" >/dev/null
+check "Cloud sync uses curl automatically when OpenSSL is absent" "$(js "!document.getElementById('yClient-openssl').disabled && document.getElementById('yClient-auto').ariaPressed === 'true' && document.querySelector('.a-client [role=status]').textContent === 'Using curl'")" true
+js "const nameInput = document.getElementById('yLb'); nameInput.value = 'My database'; nameInput.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('yClient-curl').click()" >/dev/null
+until_js "document.getElementById('yClient-curl')?.ariaPressed === 'true'" >/dev/null
+check "changing the HTTPS client preserves unsaved destination edits" "$(js "document.getElementById('yLb').value")" '"My database"'
+check "the HTTPS client saves independently of the draft" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.clients.mode === 'curl' && !s.sinks.length; })()")" true
+js "document.getElementById('yClient-openssl').click()" >/dev/null
+check "selecting missing OpenSSL offers installation and keeps curl active" "$(js "!!document.getElementById('yInstall') && document.querySelector('.a-client [role=status]').textContent === 'Using curl'")" true
+js "document.getElementById('yInstall').click()" >/dev/null
+until_js "document.querySelector('.a-client [role=status]')?.textContent === 'Using OpenSSL'" >/dev/null
+check "install and use saves the client and preserves the draft" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.clients.mode === 'openssl' && s.clients.openssl && document.getElementById('yLb').value === 'My database'; })()")" true
+js "document.getElementById('yLv-devices').click()" >/dev/null
+until_js "!!document.getElementById('yTable-devices')" >/dev/null
+check "per-device preview starts collapsed and omits sites" "$(js "document.getElementById('yTable-devices')?.open === false && !document.getElementById('yTable-dns')")" true
+js "for (const [id, value] of [['yUrl','turso://db.turso.io'],['yTok','test-token']]) { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); } document.getElementById('ySave').click()" >/dev/null
+until_js "document.getElementById('yOn')?.checked" >/dev/null
+for enabled in false true; do
+  js "document.getElementById('yOn').click()" >/dev/null
+  until_js "document.getElementById('yOn')?.checked === $enabled && !document.getElementById('yOn').disabled" >/dev/null
+  check "the switch saves enabled=$enabled without Save changes" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.sinks.length === 1 && s.sinks[0].enabled === $enabled; })()")" true
+done
 check "no page errors" "$(errs)" '"[]"'
 
 echo "test-browser: vendor firmware (--device airtel)"
