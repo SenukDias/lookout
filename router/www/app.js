@@ -2094,8 +2094,29 @@ function renderDevView(d, a, tab, liveHtml, actHtml, pathHtml, statsHtml) {
       `<div class="tblwrap"><table><thead><tr><th class="nowrap">SR NO.</th>${thSort('app', 'CLASSIFICATION')}${thSort('host', 'DESTINATION')}${thSort('pr', 'TRANSPORT')}${thSort('rx', 'DOWNLOAD', true)}${thSort('tx', 'UPLOAD', true)}${thSort('ts', 'DATE', true)}${thSort('ts', 'TIME', true)}</tr></thead><tbody>${rows || `<tr><td colspan="8" class="dim">${emptyMsg}</td></tr>`}</tbody></table></div></div>`;
   }
 
-  const dSet = new Set(a.dates);
-  const rawEvs = D.events.filter(e => e.who === d.mac && dSet.has(dkey(new Date(e.ts * 1000))) && in1h(e.ts)).slice().reverse();
+  const dSet = new Set(a.dates), macLow = String(d.mac || '').toLowerCase(), todayKey = dkey(new Date());
+  const rawEvs = D.events.filter(e => String(e.who || '').toLowerCase() === macLow && (a.range === 'all' || dSet.has(dkey(new Date(e.ts * 1000)))) && in1h(e.ts));
+  if (Array.isArray(d.roams)) {
+    for (const r of d.roams) {
+      const rTs = Array.isArray(r) ? +r[0] : +(r.ts || r.t || 0);
+      if (!rTs || !in1h(rTs)) continue;
+      if (a.range !== 'all' && !dSet.has(dkey(new Date(rTs * 1000)))) continue;
+      if (rawEvs.some(e => e.kind === 'roam' && Math.abs(e.ts - rTs) < 45)) continue;
+      const fromNm = Array.isArray(r) ? nodeNm(r[1], true) : nodeNm(r.from, true);
+      const toNm = Array.isArray(r) ? nodeNm(r[2], true) : nodeNm(r.to, true);
+      rawEvs.push({ ts: rTs, who: d.mac, kind: 'roam', text: `Roamed from ${fromNm} to ${toNm}.` });
+    }
+  }
+  if (!rawEvs.length && !d.offline && !d.private && (a.range === 'all' || a.range === 'live' || dSet.has(todayKey))) {
+    const seedTs = d.connected_s ? Math.max(1, Math.floor((D.ts || nowSec) - d.connected_s)) : (d.first_seen || nowSec);
+    const seedTxt = d.link === 'wifi'
+      ? `Connected to ${d.ssid || 'Wi-Fi'} (${d.band || '?'} GHz${d.channel ? ', ch. ' + d.channel : ''}${d.sig ? ', ' + d.sig + ' dBm' : ''}).`
+      : d.link === 'wired'
+        ? `Connected via Wired LAN${d.port ? ' (' + d.port + ')' : ''}${d.ip ? ' · ' + d.ip : ''}.`
+        : `Active on local network${d.ip ? ' · ' + d.ip : ''}.`;
+    rawEvs.push({ ts: seedTs, who: d.mac, kind: 'join', text: seedTxt });
+  }
+  rawEvs.sort((x, y) => y.ts - x.ts);
   const evs = sortList(rawEvs, {
     text: e => e.text || '',
     ts: e => resolveTs(e.ts)
@@ -2183,7 +2204,7 @@ function drawDetail(force) {
   const health = act.length > 1 || sl ? `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${sl ? (sl.nodes ? 'Signal on each access point' : 'Signal') + (act.length > 1 ? ' and activity' : '') : 'Activity'}, last 24 hours">${(sl ? sl.svg : '') + line(act, v => v / am, 'ln-d')}</svg>${sl ? sl.ylab : ''}`
     : `<p>${d.rate_src || wifi ? 'The 24-hour chart fills in every 15 minutes.' : onMain(d) ? `No activity reading for this device: its traffic does not pass through this ${BOX()}.` : `No activity reading for this device: the ${BOX()} does not measure its traffic.`}</p>`;
   // (a device's moves are listed in its Roaming card, not twice)
-  const evs = D.events.filter(e => e.who === d.mac && !(d.roams.length && e.kind === 'roam' && e.ts >= D.ts - 86400)).slice(-30).reverse();
+  const evs = D.events.filter(e => String(e.who || '').toLowerCase() === String(d.mac || '').toLowerCase() && !(d.roams.length && e.kind === 'roam' && e.ts >= D.ts - 86400)).slice(-30).reverse();
   const warnI = '<svg class="warn" viewBox="0 0 24 24" aria-label="Warning"><path d="M12 3 2 21h20L12 3zM12 10v4M12 17.5h.01"/></svg>';
   const fb = D.has('flow_bytes'), noSites = !D.has('dns') ? esc(D.why('dns')) : d.domains == null ? 'Per-device site lists are off, so only app totals are kept. <button class="linkbtn blue" data-go="settings">Change in Settings</button>' : '';
   const tabs = [['logs', 'Connectivity logs'], ...(apOff('flows') ? [] : [['flows', 'Connections']]), ...(apOff('dns') ? [] : [['doms', 'Talks to']])];

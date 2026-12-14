@@ -149,20 +149,38 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     end
 
     -- events
+    live.lastband = live.lastband or {}
+    live.seeded = live.seeded or {}
+    local function has_mac_event(m)
+      local ml = tostring(m or ""):lower()
+      for i = #(P.events or {}), 1, -1 do
+        local ev = P.events[i]
+        if ev and tostring(ev[2] or ""):lower() == ml then return true end
+      end
+      return false
+    end
     if quiet then
       live.present[mac] = "quiet"
     elseif live.present[mac] ~= true then
-      -- (an access point's first good answer, after a restart or after it was gone: its devices
-      -- were there already, they are not joining; nor is one that just got an address, unless it
-      -- joined just now: the access point's join comes before its DHCP request and neighbour entry)
       local fresh_join = live.present[mac] == "quiet" and s.connected_s and s.connected_s <= M.JOIN_QUIET_S
+      local where = s.node and (" on " .. tostring(s.node_name or "an access point")) or ""
       if (not live.present[mac] or fresh_join) and L.prev.st and not (s.node and not (live.nodeseen or {})[s.node]) then
-        local where = s.node and (" on " .. tostring(s.node_name or "an access point")) or ""
-        -- (a device on an access point with no signal yet, a join the live feed saw before the next poll: none is written)
         E.event(mac, "join", string.format("Connected to %s%s%s%s.", tostring(s.ssid or "Wi-Fi"), where, (sig or not s.node) and (" at " .. (sig or "?") .. " dBm") or "", s.channel and (" on channel " .. math.floor(s.channel)) or ""))
+      elseif not live.present[mac] and not live.seeded[mac] and not (s.node and not (live.nodeseen or {})[s.node]) then
+        if not has_mac_event(mac) then
+          local at = s.connected_s and math.floor(t - math.min(s.connected_s, 86400 * 7)) or (pd.first or math.floor(t))
+          E.event(mac, "join", string.format("Connected to %s%s%s%s.", tostring(s.ssid or "Wi-Fi"), where, (sig or not s.node) and (" at " .. (sig or "?") .. " dBm") or "", s.channel and (" on channel " .. math.floor(s.channel)) or ""), at)
+        end
       end
+      live.seeded[mac] = true
       mdns.last = math.min(mdns.last, t - 880)  -- ask who it is in about 20 s
       live.present[mac] = true
+    end
+    if not quiet and band then
+      if live.lastband[mac] and live.lastband[mac] ~= band then
+        E.event(mac, "roam", string.format("Switched Wi-Fi band from %s GHz to %s GHz%s.", tostring(live.lastband[mac]), tostring(band), eff_ch and (" on channel " .. math.floor(eff_ch)) or ""))
+      end
+      live.lastband[mac] = band
     end
     if quiet then -- (no events, no history)
     elseif ip and live.lastip[mac] ~= ip then
@@ -233,10 +251,35 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   -- accumulate daily bytes, 15-min activity buckets, per-minute history, and sparklines just like Wi-Fi stations
   if dt > 0 then
     local seen_w = {}
+    live.w_present = live.w_present or {}
+    live.seeded = live.seeded or {}
     local function wired_acct(mac, key)
       if st[mac] or seen_w[mac] or (L.privacy and L.privacy[mac]) then return end
       seen_w[mac] = true
+      local ip = L.mac2ip and L.mac2ip[mac]
       local port = ports and ports[mac]
+      if not live.w_present[mac] then
+        if not live.seeded[mac] then
+          local found = false
+          local ml = tostring(mac or ""):lower()
+          for i = #(P.events or {}), 1, -1 do
+            local ev = P.events[i]
+            if ev and tostring(ev[2] or ""):lower() == ml then found = true; break end
+          end
+          if not found then
+            local at = (P.dev[mac] and P.dev[mac].first) or math.floor(t)
+            E.event(mac, "join", string.format("Connected via Wired LAN%s%s.", port and (" (" .. tostring(port) .. ")") or "", ip and (" · " .. ip) or ""), at)
+          end
+          live.seeded[mac] = true
+        elseif L.prev.st then
+          E.event(mac, "join", string.format("Connected via Wired LAN%s%s.", port and (" (" .. tostring(port) .. ")") or "", ip and (" · " .. ip) or ""))
+        end
+        live.w_present[mac] = true
+      end
+      if ip and live.lastip[mac] ~= ip then
+        if live.lastip[mac] then E.event(mac, "ip", cfg.topology == "ap" and ("Has IP address " .. ip .. ".") or ("Got IP address " .. ip .. " from the router.")) end
+        live.lastip[mac] = ip
+      end
       local r = (port and prates and prates[port])
                 or (key and flow_ok and L.flowrate and L.flowrate[key])
                 or (L.nlbwrate and L.nlbwrate[mac])

@@ -10,10 +10,16 @@ local M = {}
 local P, privacy
 function M.init(L) P, privacy = L.P, L.privacy end
 
-local function event(mac, kind, text)
-  if privacy and privacy[mac] then return end
-  ring(P.events, { math.floor(now()), mac, kind, text }, 400)
-  Q.uprow("events", math.floor(now()), mac, kind, text)
+local function event(mac, kind, text, ts_opt)
+  local who = mac == "router" and "router" or tostring(mac or ""):lower()
+  if who == "" or (privacy and privacy[who]) then return end
+  local at = ts_opt and math.floor(ts_opt) or math.floor(now())
+  local n = #P.events
+  ring(P.events, { at, who, kind, text }, 400)
+  if ts_opt and n > 0 and P.events[#P.events - 1] and at < (P.events[#P.events - 1][1] or 0) then
+    table.sort(P.events, function(a, b) return (a[1] or 0) < (b[1] or 0) end)
+  end
+  Q.uprow("events", at, who, kind, text)
 end
 M.event = event
 

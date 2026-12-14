@@ -169,6 +169,36 @@ for idx, st in enumerate(states):
                 u['sites'] = sites_seen
             d['flows'] = flows
     st['feed'] = sorted(feed, key=lambda f: -f[0])[:60]
+    evs = [list(e) for e in (st.get('events') or []) if isinstance(e, (list, tuple)) and len(e) >= 4]
+    existing_who = {(str(e[1]).lower(), str(e[2])) for e in evs if len(e) >= 3}
+    for d_i, d in enumerate(st.get('devices') or []):
+        mac = str(d.get('mac') or '').lower()
+        if not mac:
+            continue
+        k = d.get('conn') or {}
+        if isinstance(k, dict):
+            band = k.get('band') or ('wired' if k.get('type') == 'wired' else 'wifi')
+            if band in ('5', '2.4'):
+                band = f'{band} GHz'
+            ch = k.get('channel')
+            conn_s = int(k.get('connected_s') or (1800 + d_i * 640))
+        else:
+            band = '5 GHz' if d_i % 2 == 0 else '2.4 GHz'
+            ch = None
+            conn_s = 1800 + d_i * 640
+        join_ts = int(now - conn_s)
+        if (mac, 'join') not in existing_who:
+            lbl = f'Joined on {band}' + (f' (ch {ch})' if ch else '')
+            evs.append([join_ts, mac, 'join', lbl])
+            existing_who.add((mac, 'join'))
+        ip4 = d.get('ip4')
+        if ip4 and d_i < 4 and (mac, 'ip') not in existing_who:
+            evs.append([join_ts + 2, mac, 'ip', f'Assigned IP {ip4}'])
+            existing_who.add((mac, 'ip'))
+        if band == '5 GHz' and d_i in (0, 2) and (mac, 'roam') not in existing_who:
+            evs.append([int(now - 900 - d_i * 420), mac, 'roam', 'Switched 2.4 GHz -> 5 GHz (ch 36)'])
+            existing_who.add((mac, 'roam'))
+    st['events'] = sorted(evs, key=lambda e: int(e[0]))[-200:]
 
 # Enrich perf mock with 1.0.5.1 per-core, split, IRQ, slab, conntrack, storage, and rss_bytes fields
 perf_ans = answers.get('/api/x?op=perf')
