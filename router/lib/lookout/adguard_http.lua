@@ -122,6 +122,11 @@ function M.get(ctx, connection, path)
   if code ~= 200 or not body:match("^%s*{") then return nil, DOWN end
   local ok, parsed = pcall(sys.json.parse, body)
   if not ok or type(parsed) ~= "table" then return nil, DOWN end
+  -- With no subscriptions the upstream Go slice is nil (JSON null).
+  -- jsonc drops null keys. Require the other filtering fields so a random
+  -- JSON object cannot masquerade as an empty installation.
+  if path == "/control/filtering/status" and parsed.filters == nil and type(parsed.interval) == "number"
+    and type(parsed.enabled) == "boolean" then parsed.filters = {} end
   return parsed
 end
 return M
