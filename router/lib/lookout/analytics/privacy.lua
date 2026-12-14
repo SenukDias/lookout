@@ -132,14 +132,25 @@ function M.erase_all(L)
     end
   end
 
-  local names = sys.loadjson_checked(DATA .. "/names.json") or {}
-  local kept_names = {}
-  for mac, nm in pairs(names) do
-    if active[tostring(mac):lower()] then kept_names[mac] = nm end
-  end
-  L.names = kept_names
-  if not sys.writef(DATA .. "/names.json", sys.json.stringify(kept_names)) then
-    return nil, "Could not update saved device names."
+  local names_path = DATA .. "/names.json"
+  local nf = io.open(names_path, "r")
+  if nf then
+    local raw = nf:read("*a")
+    nf:close()
+    if raw and raw:match("%S") then
+      local names = sys.json.parse(raw)
+      if type(names) ~= "table" then
+        return nil, "Could not read saved device names."
+      end
+      local kept_names = {}
+      for mac, nm in pairs(names) do
+        if active[tostring(mac):lower()] then kept_names[mac] = nm end
+      end
+      if not sys.writef(names_path, sys.json.stringify(kept_names)) then
+        return nil, "Could not update saved device names."
+      end
+      L.names = kept_names
+    end
   end
 
   local uci_out = sys.run("uci -q show lookout 2>/dev/null") or ""
@@ -156,18 +167,6 @@ function M.erase_all(L)
     sys.exec("uci -q commit lookout 2>/dev/null")
   end
 
-  for _, f in ipairs(sys.ls(DATA .. "/days") or {}) do sys.remove(DATA .. "/days/" .. f) end
-  for _, rel in ipairs({ "/hist.json", "/ins.json", "/blackbox.json", "/blackbox-prev.json", "/geoprobe.txt", "/hb" }) do
-    sys.remove(DATA .. rel)
-  end
-  for _, f in ipairs(sys.ls(DATA .. "/crashes") or {}) do sys.remove(DATA .. "/crashes/" .. f) end
-  for _, rel in ipairs({ "/ins.json", "/perf-hist.json", "/perf.json", "/ipdom.json", "/geoprobe.txt", "/state-slim.json", "/state.ev", "/writes.json" }) do
-    sys.remove(RUN .. rel)
-  end
-  local df = io.open(RUN .. "/dns.log", "w")
-  if df then df:close() end
-  if S.state.snapshot_dir then os.remove(S.state.snapshot_dir .. "/snapshot.tar.gz") end
-
   if type(doc) == "table" then
     for _, d in ipairs(doc.devices or {}) do
       d.first_seen, d.last_seen, d.roams, d.roams_today, d.roam_sig = nil, nil, nil, nil, nil
@@ -180,8 +179,22 @@ function M.erase_all(L)
     doc.apps = {}
     doc.days = {}
     doc.history = nil
-    sys.writef(statep, sys.json.stringify(doc))
+    if not sys.writef(statep, sys.json.stringify(doc)) then
+      return nil, "Could not update runtime state."
+    end
   end
+
+  for _, f in ipairs(sys.ls(DATA .. "/days") or {}) do sys.remove(DATA .. "/days/" .. f) end
+  for _, rel in ipairs({ "/hist.json", "/ins.json", "/blackbox.json", "/blackbox-prev.json", "/geoprobe.txt", "/hb" }) do
+    sys.remove(DATA .. rel)
+  end
+  for _, f in ipairs(sys.ls(DATA .. "/crashes") or {}) do sys.remove(DATA .. "/crashes/" .. f) end
+  for _, rel in ipairs({ "/ins.json", "/perf-hist.json", "/perf.json", "/ipdom.json", "/geoprobe.txt", "/state-slim.json", "/state.ev", "/writes.json" }) do
+    sys.remove(RUN .. rel)
+  end
+  local df = io.open(RUN .. "/dns.log", "w")
+  if df then df:close() end
+  if S.state.snapshot_dir then os.remove(S.state.snapshot_dir .. "/snapshot.tar.gz") end
 
   L.P = {
     h1 = { d = {}, u = {}, w = {}, c = {} },

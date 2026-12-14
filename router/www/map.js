@@ -14,11 +14,6 @@ const WN = { today: 1, week: 7, month: 30, year: 365 }, WL = { now: 'Right now',
 // country most of the data goes to. Never a fixed country.
 const realCC = v => typeof v === 'string' && /^[A-Z]{2}$/.test(v) && !!W.c[v];
 let userTurned = false;
-const isPrivWan = () => {
-  const st = L.D && L.D();
-  const ip = String((st && st.wan && st.wan.ip4) || '');
-  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
-};
 const centerOnHome = cc => {
   const ll = cen(cc || HOME());
   if (ll) { M.G.lam = ll[0]; M.G.phi = Math.max(-35, Math.min(45, ll[1] * 0.7)); }
@@ -30,13 +25,11 @@ const HOME = () => {
   } catch (e) {}
   const v = (M.data && M.data.home_cc) || (L.homeCC && L.homeCC());
   if (realCC(v)) return v;
-  const navLang = String(navigator.language || '');
-  if (isPrivWan() && /^en-US$/i.test(navLang)) return 'IN';
-  const loc = (navigator.languages || [navLang]).map(l => (String(l).split('-')[1] || '').toUpperCase()).find(realCC);
+  const loc = (navigator.languages || [navigator.language || '']).map(l => (String(l).split('-')[1] || '').toUpperCase()).find(realCC);
   if (loc) return loc;
   const c = (M.data && M.data.days && Object.values(M.data.days).slice(-1)[0] || {}).geo || {};
   const top = Object.entries(obj(c.c)).filter(([k]) => realCC(k)).sort((a, b) => b[1] - a[1])[0];
-  return top ? top[0] : (isPrivWan() ? 'IN' : 'US');
+  return top ? top[0] : 'US';
 };
 const HOMENAME = () => cname(HOME());
 const ISP = () => (M.data && M.data.home_org) || L.isp() || '';   // ins.json home_org (plan 5.2), else wan.isp
@@ -68,7 +61,6 @@ function pick() {
     const uKey = new Date(now.getTime() + now.getTimezoneOffset() * 60000);
     const base = (!days[dkey(now)] && days[dkey(uKey)]) ? uKey : now;
     for (let i = 0; i < n; i++) { const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - i); const x = days[dkey(d)]; if (x) take(x.geo); }
-    if (n === 1 && !sum(c) && X.now) take(X.now);
     label = n === 1 ? 'today' : `in the last ${n === 365 ? '12 months' : n + ' days'}`; }
   return { c, o, ca, sr, ai, label, tot: sum(c) };
 }

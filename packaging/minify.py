@@ -16,7 +16,9 @@ def strip_js(src: str) -> str:
     out = []
     # Track expression brace stack for template literals: entries are ('tpl_brace', depth)
     brace_stack = []
-    prev_tok_type = "op"  # 'op' | 'id' | 'num' | 'close'
+    # Track whether '(' opened a control-flow header (if/while/for/with) so closing ')' allows regex
+    paren_stack = []
+    prev_tok_type = "op"  # 'op' | 'id' | 'num' | 'close' | 'ctrl_close'
     prev_kw = ""
     pending_ws = ""
 
@@ -27,7 +29,7 @@ def strip_js(src: str) -> str:
         pending_ws = ""
 
     def can_regex() -> bool:
-        if prev_tok_type == "op":
+        if prev_tok_type in ("op", "ctrl_close"):
             return True
         if prev_tok_type == "kw":
             return prev_kw in REGEX_PREV_KW
@@ -229,11 +231,22 @@ def strip_js(src: str) -> str:
             prev_tok_type = "close" if prev_tok_type in ("id", "close") else "op"
             prev_kw = ""
             continue
+        if c == "(":
+            flush_ws()
+            out.append(c)
+            i += 1
+            paren_stack.append(prev_tok_type == "kw" and prev_kw in ("if", "while", "for", "with"))
+            prev_tok_type = "op"
+            prev_kw = ""
+            continue
         if c in ")]":
             flush_ws()
             out.append(c)
             i += 1
-            prev_tok_type = "close"
+            if c == ")" and paren_stack:
+                prev_tok_type = "ctrl_close" if paren_stack.pop() else "close"
+            else:
+                prev_tok_type = "close"
             prev_kw = ""
             continue
         flush_ws()
@@ -281,22 +294,24 @@ def strip_css(src: str) -> str:
 
 def main() -> int:
     for d in sys.argv[1:]:
-        for name in sorted(os.listdir(d)):
-            p = os.path.join(d, name)
-            if not os.path.isfile(p) or name.endswith(".min.js"):
-                continue
-            if name.endswith(".js"):
-                fn = strip_js
-            elif name.endswith(".css"):
-                fn = strip_css
-            else:
-                continue
-            with open(p, "r", encoding="utf-8") as f:
-                orig = f.read()
-            mini = fn(orig)
-            if len(mini) < len(orig):
-                with open(p, "w", encoding="utf-8") as f:
-                    f.write(mini)
+        for root, dirs, files in os.walk(d):
+            dirs.sort()
+            for name in sorted(files):
+                p = os.path.join(root, name)
+                if name.endswith(".min.js"):
+                    continue
+                if name.endswith(".js"):
+                    fn = strip_js
+                elif name.endswith(".css"):
+                    fn = strip_css
+                else:
+                    continue
+                with open(p, "r", encoding="utf-8") as f:
+                    orig = f.read()
+                mini = fn(orig)
+                if len(mini) < len(orig):
+                    with open(p, "w", encoding="utf-8") as f:
+                        f.write(mini)
     return 0
 
 

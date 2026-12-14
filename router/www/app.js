@@ -776,16 +776,7 @@ function drawChartHead() {
   document.querySelectorAll('#cTab .chip').forEach(b => { b.hidden = (b.dataset.s === 'flows' && !D.has('flows')) || (b.dataset.s === 'wifi' && (!wifiAny() || wifiOnly)); if (b.dataset.s === 'wan') b.textContent = wanName(); });
   $('cTab').hidden = [...$('cTab').children].filter(b => !b.hidden).length < 2;   // one choice is no choice
   $('cH2').textContent = wifiOnly ? 'Wi-Fi traffic' : 'Traffic';
-  const [N, step, name] = HR[S.range], rawTt = D.history.totals[S.range], tt = (() => {
-    if (S.range !== 'm1') return rawTt;
-    const hasTot = t => t && ((t.rx_bytes || 0) > 0 || (t.tx_bytes || 0) > 0 || (t.wifi_bytes || 0) > 0);
-    if (hasTot(rawTt)) return rawTt;
-    for (const k of ['w1', 'd1', 'h1']) {
-      const fb = D.history.totals[k];
-      if (hasTot(fb)) return fb;
-    }
-    return rawTt;
-  })(), ser = hser(), a = ser[0].a, r = D.router, w = D.wan, ct = r.conntrack;
+  const [N, step, name] = HR[S.range], tt = D.history.totals[S.range], ser = hser(), a = ser[0].a, r = D.router, w = D.wan, ct = r.conntrack;
   $('cRange').children[1].textContent = name;
   setOn('#cTab .chip', b => b.dataset.s === S.series);
   // a young install has less than the full range: say how much the total really covers
