@@ -18,7 +18,7 @@
 -- Public:
 --   TYPES, ID_PAT
 --   where(cfg) -> "uci" | "file"
---   settings(cfg) -> { queue_mb, queue_persist, history_source }
+--   settings(cfg) -> { queue_mb, queue_persist, history_source, https_client }
 --   list(cfg) -> { sink, ... }  (enabled or not; secrets never read here)
 --   get(cfg, id) -> sink | nil
 --   legacy_env(cfg) -> { url, token } | nil         <data>/turso.env
@@ -34,6 +34,7 @@ local CONFIG = require "lookout.config"
 local SET = require "lookout.settings"
 local LV = require "lookout.sync.levels"
 
+local HTTPS = require "lookout.sync.https"
 local M = {}
 M.TYPES = { libsql = true, webhook = true, metrics = true }
 M.ID_PAT = "^[%w_]+$"   -- UCI section names: letters, digits, underscore
@@ -46,10 +47,11 @@ function M.where(cfg) return (SET.where(cfg and cfg.base, sys)) end
 local function store(cfg) return SET.load(cfg and cfg.base) end
 local function sections(cfg) local st = store(cfg); return st.secs, st.src end
 
-function M.settings(cfg)
-  local s = { queue_mb = 4, queue_persist = false, history_source = "auto" }
-  for _, x in ipairs((sections(cfg))) do
+local function settings(secs)
+  local s = { queue_mb = 4, queue_persist = false, history_source = "auto", https_client = "auto" }
+  for _, x in ipairs(secs) do
     if x.type == "sync" then
+      if HTTPS.valid(x.o.https_client) then s.https_client = x.o.https_client end
       s.queue_mb = math.max(1, math.min(64, tonumber(x.o.queue_mb) or 4))
       s.queue_persist = truthy(x.o.queue_persist)
       local h = x.o.history_source
@@ -57,6 +59,42 @@ function M.settings(cfg)
     end
   end
   return s
+end
+
+function M.settings(cfg) return settings(sections(cfg)) end
+
+local CLIENT_PACKAGE = { openssl = "openssl-util", curl = "curl" }
+
+function M.save_client(cfg, mode, install)
+  if not HTTPS.valid(mode) then return nil, "Choose Automatic, curl or OpenSSL." end
+  local clients = HTTPS.clients(mode)
+  local pkg = CLIENT_PACKAGE[mode]
+  if install and not pkg then return nil, "Choose a client to install." end
+  if pkg and not clients.active then
+    if not install then return nil, HTTPS.unavailable(mode) end
+    local platform = require "lookout.platform"
+    local pl = platform.open({ cfg = cfg })
+    if pl.manager == "none" then return nil, "This firmware has no supported package manager." end
+    -- Only the server-side package names above may reach apk or opkg.
+    local out, busy = pl:install(pkg, { update = true, timeout = 240 })
+    if busy then return nil, platform.BUSY_TEXT end
+    clients = HTTPS.clients(mode)
+    if not clients.active then
+      local msg = (out or ""):lower()
+      if msg:find("no space") or msg:find("not enough space") or msg:find("insufficient space") then
+        return nil, "There isn't enough space to install " .. pkg .. ". Free some storage and try again."
+      end
+      return nil, "Couldn't install or start " .. pkg .. ". Check the router's connection and package feeds, then try again."
+    end
+  end
+  local st = store(cfg)
+  local sync = SET.sections(st, "sync")
+  local name = sync[#sync] and sync[#sync].name or "sync"
+  if SET.section(st, name) and SET.section(st, name).type ~= "sync" then return nil, "The sync section name is already in use." end
+  SET.set(st, name, "sync", "https_client", mode)
+  if not SET.commit(st) then return nil, "Couldn't save the HTTPS client." end
+  sys.writef(cfg.run_dir .. "/sync.reload", "1")
+  return clients
 end
 
 function M.legacy_env(cfg)
@@ -115,6 +153,8 @@ function M.list(cfg)
       if t then out[seen.turso] = l else out[#out + 1] = l end
     end
   end
+  local mode = settings(secs).https_client
+  for _, s in ipairs(out) do s.https_client = mode end
   return out
 end
 
@@ -168,12 +208,30 @@ function M.parse_url(u)
   if type(u) ~= "string" or u == "" then return nil, "Enter the address." end
   if #u > 300 or u:find("[%s%c'\"\\`$]") then return nil, "Remove the spaces and quotes from the address." end
   local scheme, rest = u:match("^(%a[%w+]*)://(.+)$")
-  if not scheme then return nil, "Start the address with https:// (or libsql:// for a database)." end
+  if not scheme then return nil, "Use https:// for webhooks, or turso://, libsql:// or https:// for databases." end
   scheme = scheme:lower()
   local host, port, path = rest:match("^([%w%.%-]+):?(%d*)(/?.*)$")
   if not host or host == "" then host, port, path = rest:match("^(%[[%x:]+%]):?(%d*)(/?.*)$") end
   if not host or host == "" then return nil, "Add the server name after https://." end
+  if path ~= "" and path:sub(1, 1) ~= "/" then return nil, "Check the server name and port." end
   return scheme, host, tonumber(port), path ~= "" and path or "/"
+end
+
+-- Test and save accept the same database URLs. Keep the original URL in the
+-- settings and use HTTPS for both Turso and libSQL database connections.
+function M.check_url(url, typ)
+  local scheme, host = M.parse_url(url)
+  if not scheme then return nil, host end
+  if scheme == "https" then return true end
+  if scheme == "http" then
+    if private_host(host) then return true end
+    return nil, "Use https://. Plain http:// works only for addresses on your own network."
+  end
+  if typ == "libsql" then
+    if scheme == "libsql" or scheme == "turso" then return true end
+    return nil, "Start the database URL with turso://, libsql:// or https://."
+  end
+  return nil, "Start the webhook URL with https://."
 end
 
 function M.check(d, cfg, perdom)
@@ -184,14 +242,8 @@ function M.check(d, cfg, perdom)
   if not M.TYPES[typ] then return nil, "Choose a database, a webhook or Prometheus." end
   local s = { id = id, type = typ, enabled = d.enabled ~= false and d.enabled ~= "0" }
   if typ ~= "metrics" then
-    local scheme, host = M.parse_url(d.url)
-    if not scheme then return nil, host end
-    local okscheme = scheme == "https" or (typ == "libsql" and scheme == "libsql")
-    if scheme == "http" then
-      if not private_host(host) then return nil, "Use https://. Plain http:// works only for addresses on your own network." end
-      okscheme = true
-    end
-    if not okscheme then return nil, "Start the address with https://." end
+    local valid, why = M.check_url(d.url, typ)
+    if not valid then return nil, why end
     s.url = d.url
     local iv = tonumber(d.interval) or (typ == "webhook" and 300 or 3600)
     if iv < 60 or iv > 86400 then return nil, "Choose a schedule between 1 minute and 24 hours." end

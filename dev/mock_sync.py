@@ -1,5 +1,5 @@
 """Settings → Cloud sync for dev/mock.py: answers the ops lib/lookout/sync/admin.lua serves
-(sync, sync_test, sync_preview, sync_estimate, sync_apply, sync_remove, history, history_hello)
+(sync, sync_client, sync_test, sync_preview, sync_estimate, sync_apply, sync_remove, history, history_hello)
 with the same shapes, from an in-memory list of destinations. Levels as in sync/levels.lua:
 totals keeps router figures, router events (addresses masked) and network-wide day totals;
 devices adds devices, traffic and device events; full adds dns and flows.
@@ -25,6 +25,8 @@ S = {'sinks': [], 'fx': None}
 def reset(device, rich, fx):
     t = int(time.time()); S['fx'] = fx
     S['sinks'] = []
+    S['can_install'] = device != 'airtel'
+    S['clients'] = {'mode': 'auto', 'active': 'curl', 'curl': True, 'openssl': rich}
     if device == 'airtel':
         S['sinks'].append({'id': 'turso', 'label': 'Turso', 'type': 'libsql', 'enabled': True, 'url': 'libsql://lookout-home.turso.io', 'level': 'full', 'interval': 3600,
                            'has_token': True, 'legacy': False, 'src': 'file', 'migrated_from': 'turso.env',
@@ -116,7 +118,7 @@ def find(i): return next((s for s in S['sinks'] if s['id'] == i), None)
 def origin(u):
     m = re.match(r'^(\w+)://([\w.-]+)(?::(\d+))?', u or '')
     if not m: return None
-    sch = 'https' if m.group(1).lower() == 'libsql' else m.group(1).lower()
+    sch = 'https' if m.group(1).lower() in ('libsql', 'turso') else m.group(1).lower()
     return (sch, m.group(2).lower(), int(m.group(3) or (443 if sch == 'https' else 80)))
 
 
@@ -128,8 +130,18 @@ def again(cur, sink, token):
 
 def route(op, body, features, ndev):
     """(status, json) for a sync op, or None when op isn't one of them."""
+    if op == 'sync_client':
+        mode = body['client']
+        if body.get('install'):
+            if mode == 'auto' or not S['can_install']: return 400, {'ok': False, 'detail': 'Cannot install this client.'}
+            time.sleep(.5)
+            S['clients'][mode] = True
+        if mode != 'auto' and not S['clients'][mode]: return 400, {'ok': False, 'detail': 'That HTTPS client is unavailable.'}
+        S['clients'].update(mode=mode, active='curl' if mode == 'auto' else mode)
+        return 200, {'ok': True, 'clients': S['clients']}
     if op == 'sync':
-        return 200, {'sinks': S['sinks'], 'where': 'file', 'per_device_domains': bool(features.get('per_device_domains')) or any(s['level'] == 'full' for s in S['sinks']),
+        capabilities = {} if body.get('known_client') == S['clients']['mode'] else {'can_install': S['can_install'], 'clients': S['clients']}
+        return 200, {**capabilities, 'sinks': S['sinks'], 'where': 'file', 'per_device_domains': bool(features.get('per_device_domains')) or any(s['level'] == 'full' for s in S['sinks']),
                      'history_source': 'auto', 'queue_mb': 4, 'router_id': 'home', 'collector': True, 'levels': LABEL}
     if op == 'history_hello':
         return (200, {'n': 210, 'first': '2026-05-11', 'last': time.strftime('%Y-%m-%d', time.localtime(time.time() - 86400))}) if any(s['type'] == 'libsql' and s['enabled'] for s in S['sinks']) else (404, {'error': 'no libSQL destination'})
@@ -139,17 +151,22 @@ def route(op, body, features, ndev):
     sink = dict(cur); sink.update({k: v for k, v in d.items() if v is not None})
     if op == 'sync_preview': return 200, preview(sink)
     if op == 'sync_estimate': return 200, estimate(sink, ndev, features.get('per_device_domains'))
-    if op in ('sync_test', 'sync_apply') and again(cur, sink, (body or {}).get('token')): return again(cur, sink, body.get('token'))
     if op == 'sync_test':
         time.sleep(.5)
         if sink.get('type') == 'metrics':
             return 200, {'ok': True, 'detail': 'Prometheus reads /api/x?op=metrics with the bearer token. Add this to prometheus.yml:',
                          'scrape': "scrape_configs:\n  - job_name: lookout\n    metrics_path: /api/x\n    params: { op: [metrics] }\n    authorization: { credentials_file: /etc/prometheus/lookout.token }\n    static_configs:\n      - targets: ['192.168.1.1:8080']"}
         u = sink.get('url') or ''
-        if not re.match(r'^(https|libsql)://[\w.-]+', u): return 200, {'ok': False, 'detail': 'Start the address with https:// (or libsql:// for a database).'}
+        if not re.match(r'^https://[\w.-]+', u, re.I):
+            if sink.get('type') != 'libsql': return 200, {'ok': False, 'detail': 'Start the webhook URL with https://.'}
+            if not re.match(r'^(libsql|turso)://[\w.-]+', u, re.I): return 200, {'ok': False, 'detail': 'Start the database URL with turso://, libsql:// or https://.'}
+        retry = again(cur, sink, body.get('token'))
+        if retry: return retry
         if 'fail' in u: return 200, {'ok': False, 'detail': 'The receiver answered HTTP 401. Check that it uses the same shared secret.'}
         return 200, ({'ok': True, 'detail': 'Connected. The tables are up to date.', 'layout': 'current'} if sink.get('type') == 'libsql' else {'ok': True, 'detail': 'The receiver accepted a signed test batch (HTTP 200).'})
     if op == 'sync_apply':
+        retry = again(cur, sink, body.get('token'))
+        if retry: return retry
         if not re.fullmatch(r'[A-Za-z0-9_]{1,24}', sink.get('id') or ''): return 400, {'ok': False, 'detail': 'Use only letters, digits and _ in the id, 24 at most.'}
         if sink.get('type') != 'metrics' and not body.get('token') and not cur.get('has_token'):
             return 400, {'ok': False, 'detail': 'Enter the shared secret. The receiver uses it to check each batch.' if sink.get('type') == 'webhook' else 'Enter the database token.'}

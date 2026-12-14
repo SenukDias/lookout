@@ -111,6 +111,50 @@ check "no page errors" "$(errs)" '"[]"'
 echo "test-browser: one network, stock firmware (--device generic)"
 start --device generic
 check "no Network filter" "$(js "document.getElementById('fNet').parentNode.hidden")" true
+js "LK.ap.go('sync')" >/dev/null
+until_js "!!document.getElementById('yClient-auto')" >/dev/null
+check "Cloud sync uses curl automatically when OpenSSL is absent" "$(js "!document.getElementById('yClient-openssl').disabled && document.getElementById('yClient-auto').ariaPressed === 'true' && document.querySelector('.a-client [role=status]').textContent === 'Using curl'")" true
+js "const nameInput = document.getElementById('yLb'); nameInput.value = 'My database'; nameInput.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('yClient-curl').click()" >/dev/null
+until_js "document.getElementById('yClient-curl')?.ariaPressed === 'true'" >/dev/null
+check "changing the HTTPS client preserves unsaved destination edits" "$(js "document.getElementById('yLb').value")" '"My database"'
+check "the HTTPS client saves independently of the draft" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.clients.mode === 'curl' && !s.sinks.length; })()")" true
+js "document.getElementById('yClient-openssl').click()" >/dev/null
+check "selecting missing OpenSSL offers installation and keeps curl active" "$(js "!!document.getElementById('yInstall') && document.querySelector('.a-client [role=status]').textContent === 'Using curl'")" true
+js "document.getElementById('yInstall').click()" >/dev/null
+until_js "document.querySelector('.a-client [role=status]')?.textContent === 'Using OpenSSL'" >/dev/null
+check "install and use saves the client and preserves the draft" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.clients.mode === 'openssl' && s.clients.openssl && document.getElementById('yLb').value === 'My database'; })()")" true
+js "document.getElementById('yLv-devices').click()" >/dev/null
+until_js "!!document.getElementById('yTable-devices')" >/dev/null
+check "per-device preview starts collapsed and omits sites" "$(js "document.getElementById('yTable-devices')?.open === false && !document.getElementById('yTable-dns')")" true
+js "for (const [id, value] of [['yUrl','turso://db.turso.io'],['yTok','test-token']]) { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); } document.getElementById('ySave').click()" >/dev/null
+until_js "document.getElementById('yOn')?.checked && !document.getElementById('yOn').disabled" >/dev/null
+check "the status text does not toggle the destination" "$(js "document.getElementById('yState').click(); document.getElementById('yOn').checked && !document.getElementById('yOn').disabled")" true
+for enabled in false true; do
+  js "document.getElementById('yOn').click()" >/dev/null
+  until_js "document.getElementById('yOn')?.checked === $enabled && !document.getElementById('yOn').disabled" >/dev/null
+  check "the switch saves enabled=$enabled without Save changes" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.sinks.length === 1 && s.sinks[0].enabled === $enabled; })()")" true
+done
+# Hold removal open across a status refresh, then let the real mock request finish.
+check "removing locks the editor immediately and keeps it locked across a status poll" "$(js "(async () => {
+  const original = window.fetch, byId = id => document.getElementById(id);
+  let release, polled = false;
+  const hold = new Promise(resolve => { release = resolve; });
+  const locked = () => byId('yRm').disabled && !document.querySelector('#syncBody [data-sk]:enabled, .a-edit :is(input,select,button):enabled');
+  window.fetch = async (url, opts) => {
+    const q = new URL(url, location.href).searchParams;
+    if (q.get('op') === 'sync_remove') await hold;
+    if (q.get('op') === 'sync' && q.get('known_client') === 'openssl') polled = true;
+    return original(url, opts);
+  };
+  try {
+    byId('yRm').click(); byId('yRm').click();
+    const immediate = locked();
+    await LK_SYNC.load();
+    return immediate && polled && locked() && byId('yClient-openssl').ariaPressed === 'true';
+  } finally { window.fetch = original; release(); }
+})()")" true
+until_js "!!document.getElementById('ySave') && !document.getElementById('yRm')" >/dev/null
+check "removal unlocks the new destination form" "$(js "!document.getElementById('yLb').disabled && !document.getElementById('ySave').disabled")" true
 check "no page errors" "$(errs)" '"[]"'
 
 echo "test-browser: vendor firmware (--device airtel)"

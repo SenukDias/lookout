@@ -1250,7 +1250,7 @@ def adstate():
                         'mem_bytes': 80 * 1048576, 'mem_free_bytes': (71 if low else 178) * 1048576, 'mem_need_bytes': 120 * 1048576}
     return s
 WRITES = ('rename', 'block', 'unblock', 'device_privacy', 'erase_history', 'capture', 'adblock', 'adblock_update', 'adblock_allow', 'wifi_save', 'wifi_del',
-          'features', 'sync_apply', 'sync_remove', 'sync_test', 'chan_set', 'peer_confirm', 'ap_add', 'ap_rename', 'ap_addr', 'ap_remove',
+          'features', 'sync_client', 'sync_apply', 'sync_remove', 'sync_test', 'chan_set', 'peer_confirm', 'ap_add', 'ap_rename', 'ap_addr', 'ap_remove',
           'ap_setup', 'ap_check', 'ap_probe', 'ap_unlink', 'ap_pair', 'feed_pair', 'feed_unpair',
           'geo_update', 'adguard_install', 'adguard_remove', 'adguard_login', 'update_check', 'update_install', 'adguard_drop_list', 'dns_provider',
           'vpn_device', 'vpn_conn', 'vpn_apply', 'vpn_job', 'vpn_keygen', 'vpn_adopt')
@@ -1413,7 +1413,7 @@ class H(SimpleHTTPRequestHandler):
                 H = LT.get('h') or LT.setdefault('h', ins(200, 30)); time.sleep(.4)
                 answer = (200, {'days': {k: v for k, v in H['days'].items() if k >= f}, 'out': []})
             return self.j(202, {'queued': mock_spool.submit(answer)}) if OPT.get('queue') else self.j(*answer)
-        if op in ('sync', 'history_hello'): return self.j(*mock_sync.route(op, {}, FEATURES, len(FX['devices'])))
+        if op in ('sync', 'history_hello'): return self.j(*mock_sync.route(op, {'known_client': q.get('known_client', [''])[0]}, FEATURES, len(FX['devices'])))
         if op == 'remote':   # lib/lookout/remote_status.lua: read only
             if not OPT.get('remote'): return self.j(200, {'managed': False, 'tailscale': {'installed': False, 'running': False}, 'cloudflare': {'installed': False, 'running': False}})
             return self.j(200, {'managed': False,
