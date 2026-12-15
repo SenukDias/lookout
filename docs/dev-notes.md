@@ -3226,15 +3226,17 @@ purpose (public resolver addresses, the word "OpenWrt"). The raw capture never e
 `lookoutd.lua` passes a local snapshot to both WAN and LAN readers in each router
 cycle. Access points skip both readers. The first port read requests `switch.stats`
 through `sys.ubus`. Independent calls start fresh. A service that has never answered
-backs off for five minutes when MIB reads work. Even an empty reply counts as an
-answer, so Lookout retries on the next tick. Each missing port needs at most one
-MIB command per tick. The flat
+backs off for five minutes if at least one port on the switch returns MIB counters
+on the probe tick. A failed port cannot cancel that delay. If all reads fail on
+that tick, Lookout retries on the next tick. Even an empty reply counts as an
+answer. Each missing port needs at most one MIB command per tick. The flat
 `portN` keys cannot identify a second switch, so multiple switches use named MIB reads.
 A change of source starts a new baseline for both WAN and LAN.
 
 The **Staging** workflow builds a trusted branch using the release SDKs. Run it
 manually in Actions or push a branch under `staging/`. Each push to that prefix
-starts a build and replaces the public test download if all checks pass.
+starts a build. Publication requires all tests to pass and the repository owner
+to have triggered both the original run and any rerun.
 The fourth version component is the workflow run number times 100 plus the attempt.
 `dev/staging.sh` pins a copy of the installer to that version. It fetches only from
 `staging-dist` and verifies downloads with the same checks as the regular installer.

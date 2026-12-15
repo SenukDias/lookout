@@ -1,7 +1,6 @@
 name: Staging
 
-# Only trusted test branches should use this prefix. Publishing to staging-dist
-# does not match it, so a successful run never starts another build.
+# Test all staging branches. Only the repository owner can publish a build.
 on:
   workflow_dispatch:
   push:
@@ -92,6 +91,7 @@ jobs:
 
   publish:
     needs: [test, smoke]
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     timeout-minutes: 10
     runs-on: ubuntu-24.04
     permissions:

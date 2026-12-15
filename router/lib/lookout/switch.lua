@@ -198,12 +198,11 @@ function M.new(cfg)
         tick.stats = false
         if not self.retry_at or tick.t >= self.retry_at then
           tick.stats = switch_stats() or false
-          -- Most swconfig routers have no switch.stats service. Avoid a failed
-          -- RPC (or ubus subprocess) on every tick. Retry after a service restart.
+          -- Once the service has answered, retry every tick even after a miss.
           if tick.stats then
             self.ubus_ok, self.retry_at = true, nil
-          elseif not self.ubus_ok and self.sw and not self.mib_poll_off then
-            self.retry_at = tick.t + 300
+          elseif not self.ubus_ok then
+            tick.ubus_missing = true
           end
         end
       end
@@ -215,10 +214,9 @@ function M.new(cfg)
       local m = M.parse_mib(sys.sh("swconfig dev " .. sw .. " port " .. n .. " get mib 2>/dev/null"))
       if m then
         m.src = "mib"
-      elseif sw == self.sw then
-        -- No working fallback for this port. A temporary ubus outage must
-        -- not leave it on the shared CPU counters for five minutes.
-        self.retry_at = nil
+        -- Back off for five minutes only after a failed probe and a working
+        -- MIB read. Other ports cannot cancel it or move the deadline.
+        if tick.ubus_missing and sw == self.sw then self.retry_at = tick.t + 300 end
       end
       tick[key] = m or false
     end
@@ -306,6 +304,7 @@ function M.new(cfg)
             if m.rx >= WRAP32 or m.tx >= WRAP32 then self.is64 = true end
             next_prev[pnum] = m
             local p = self.prev[pnum]
+            -- A stale rate would add the same traffic to device totals again.
             if p and p.src == m.src and span > 0 then
               local dtx = M.delta(m.tx, p.tx, span, self.is64)
               local drx = M.delta(m.rx, p.rx, span, self.is64)

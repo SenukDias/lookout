@@ -232,6 +232,33 @@ T.test("switch: empty and malformed first replies retry immediately, independent
   if not ok then error(err, 0) end
 end)
 
+T.test("switch: one unreadable port cannot cancel or extend a switch-wide retry delay", function()
+  local orig_sh, orig_ubus = sys.sh, sys.ubus
+  local ok, err = pcall(function()
+    for _, bad in ipairs({ 1, 2 }) do
+      local s, calls = SW.new({ wan_port = "switch0:1" }), 0
+      s.probed, s.sw = true, "switch0"
+      s.arl = { ["aa:bb:cc:dd:ee:01"] = 2 }
+      sys.sh = function(cmd)
+        if cmd:find("port " .. bad .. " get mib", 1, true) then return "" end
+        return MIB_P2_T1
+      end
+      sys.ubus = function() calls = calls + 1 end
+      local function sample(t)
+        local tick = { t = t }
+        s:sample_wan(tick)
+        s:step_lan(15, {}, {}, {}, nil, tick)
+      end
+      sample(0); sample(15); sample(299)
+      T.eq(calls, 1, "port " .. bad .. " failed")
+      sample(300)
+      T.eq(calls, 2, "retry five minutes after the first probe")
+    end
+  end)
+  sys.sh, sys.ubus = orig_sh, orig_ubus
+  if not ok then error(err, 0) end
+end)
+
 T.test("switch: back off only for an absent service with working MIB counters", function()
   local orig_sh, orig_ubus = sys.sh, sys.ubus
   local calls, list = 0, "Found: switch0"

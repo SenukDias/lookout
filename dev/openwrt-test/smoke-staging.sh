@@ -28,7 +28,8 @@ wget -qO- "$LOOKOUT_RAW/install.sh" | sh > /tmp/staging.log || diagnose /tmp/sta
 grep -Fxq "$v-r1" /usr/lib/lookout/VERSION || { echo "Test version mismatch"; exit 1; }
 grep -q "checked against SHA256SUMS" /tmp/staging.log
 lookout version | grep -Fx "lookout $v-r1"
-if sh install.sh --version "$stable" > /dev/null 2>&1; then exit 1; fi
+if sh install.sh --version "$stable" > /tmp/version.log 2>&1; then exit 1; fi
+grep -Fxq "lookout: this test installer only installs $v" /tmp/version.log || diagnose /tmp/version.log
 echo "9999.0.0-r1" > /usr/lib/lookout/VERSION
 if sh install.sh > /tmp/downgrade.log 2>&1; then exit 1; fi
 grep -q "Refusing to downgrade" /tmp/downgrade.log
