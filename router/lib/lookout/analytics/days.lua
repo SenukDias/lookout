@@ -70,8 +70,9 @@ function M.erase(mac)
     if f:match("^%d%d%d%d%-%d%d%-%d%d%.json$") then
       local p = DAYS .. "/" .. f
       local d = sys.loadjson_checked(p)
-      if not d then ok = false end
-      if d and d.dev and d.dev[mac] then
+      if not d or (d.dev ~= nil and type(d.dev) ~= "table") then
+        ok = false
+      elseif d.dev and d.dev[mac] then
         d.dev[mac] = nil
         ok = writef(p, json.stringify(d)) and ok
       end

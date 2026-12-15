@@ -37,7 +37,8 @@ local function sys_step(st, ctot, cidle, mt, ma, up_s)
   if L.tickn % 5 == 1 then
     rsys.self_kb = SP.rss("self")
     local hpid = (readf(RUN .. "/httpd.pid") or ""):match("%d+") or rsys.httpd_pid
-    if not hpid or SP.rss(hpid) == 0 then
+    local httpd_kb = hpid and SP.rss(hpid) or 0
+    if httpd_kb == 0 then
       hpid = nil
       for _, p in ipairs(sys.ls("/proc")) do
         if p:match("^%d+$") then
@@ -46,8 +47,9 @@ local function sys_step(st, ctot, cidle, mt, ma, up_s)
         end
       end
       rsys.httpd_pid = hpid
+      if hpid then httpd_kb = SP.rss(hpid) end
     end
-    rsys.httpd_kb = SP.rss(hpid)
+    rsys.httpd_kb = httpd_kb
   end
   if L.tickn % 15 == 1 then
     local paths = dp == "/tmp" and { "/tmp" } or { dp, "/tmp" }

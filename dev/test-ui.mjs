@@ -186,6 +186,74 @@ function page(files, extra = {}) {
   return ctx;
 }
 
+/* ---------- device refresh and history ---------- */
+{
+  const app = read("router/www/app.js");
+  const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+  const handlers = {}, timers = new Set();
+  const listen = (name, fn) => { handlers[name] = fn; };
+  const P = page(["call.js"], {
+    addEventListener: listen, $: () => ({ addEventListener: listen, hidden: true, querySelector: () => null }),
+    setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn),
+    AbortController, S: {}, D: { byMac: {} }, DAYC: {}, deviceRates: new Map()
+  });
+  const pressed = vm.runInContext(part("let pressed =", "function drawList()") + "() => pressed", P);
+  handlers.pointerdown({ pointerId: 1 });
+  handlers.pointerdown({ pointerId: 2 });
+  handlers.pointerup({ pointerId: 1 });
+  check("devices: ignore a different pointer's release", pressed(), 2);
+  for (const expire of timers) expire();
+  check("devices: a lost release eventually allows refresh", pressed(), null);
+  for (const event of ["pointerup", "pointercancel", "blur"]) {
+    handlers.pointerdown({ pointerId: 3 });
+    handlers[event]({ pointerId: 3 });
+    check("devices: release and clear timer on " + event, [pressed(), timers.size], [null, 0]);
+  }
+
+  P.call = P.LOOKOUT_CALL.call;
+  vm.runInContext(part("let historyRequest =", "function deviceRecords("), P);
+  for (const phase of ["headers", "body"]) {
+    let signal;
+    P.fetch = (_, init) => {
+      signal = init.signal;
+      const stall = () => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      return phase === "headers" ? stall() : { ok: true, status: 200, json: stall };
+    };
+    const pending = P.readDeviceDay(phase);
+    await Promise.resolve();
+    for (const expire of timers) expire();
+    await pending;
+    ok("activity: abort stalled " + phase + " without caching empty data", signal.aborted && P.DAYC[phase]._err);
+  }
+  const reads = [];
+  P.fetch = (_, init) => new Promise(resolve => { reads.push({ resolve, signal: init.signal }); });
+  const old = P.readDeviceDay("old");
+  P.resetRecords();
+  ok("activity: changing range cancels the outstanding read", reads[0].signal.aborted);
+  const current = P.readDeviceDay("current");
+  const response = { ok: true, status: 200, json: async () => ({ dev: { a: 1 } }) };
+  reads[0].resolve(response);
+  await old;
+  check("activity: obsolete responses cannot refill the cache", P.DAYC.old, undefined);
+  P.readDeviceDay("duplicate");
+  check("activity: an obsolete response cannot release the new request", reads.length, 2);
+  reads[1].resolve(response);
+  await current;
+  check("activity: a new range succeeds after a timeout and cancellation", [P.DAYC.current.dev, timers.size], [{ a: 1 }, 0]);
+
+  const notices = [];
+  let polls = 0;
+  Object.assign(P, {
+    ask: async () => true, drawDetail() {}, identity: { forget() {} }, poll: () => polls++,
+    failed: f => notices.push(P.LOOKOUT_CALL.say(f)), toast: message => notices.push(message),
+    fetch: async () => ({ ok: false, status: 400, json: async () => ({ error: "erase_days_incomplete" }) })
+  });
+  vm.runInContext(part("const privacyPending =", "async function act("), P);
+  await P.devicePrivacy({ mac: "a", _c: { label: "Device" } });
+  check("erase: partial erasure invalidates cached days and refreshes state", [P.DAYC, polls], [{}, 1]);
+  ok("erase: only the incomplete erasure warning appears", notices.length === 1 && notices[0].includes("daily files"));
+}
+
 /* ---------- coverage ---------- */
 {
   let click, input, now = 10000, resolveRead;

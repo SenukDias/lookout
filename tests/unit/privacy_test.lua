@@ -185,6 +185,23 @@ T.test("erase: clears saved and live device history, preserves other devices and
   end
 end)
 
+T.test("erase: report unreadable days, scrub the others and allow a retry", function()
+  local L = start(T.tmpdir())
+  local broken, invalid, good = Days.DIR .. "/2000-01-01.json", Days.DIR .. "/2000-01-02.json", Days.DIR .. "/2000-01-03.json"
+  sys.writef(broken, "{broken")
+  sys.writef(invalid, '{"dev":42}')
+  sys.writef(good, sys.json.stringify({ dev = { [A] = { b = 1 }, [B] = { b = 2 } } }))
+  local result, reason = Privacy.erase(L, A)
+  T.eq(result, nil); T.eq(reason, "erase_days_incomplete")
+  T.eq(sys.readf(broken), "{broken"); T.eq(sys.readf(invalid), '{"dev":42}')
+  local saved = sys.loadjson(good, {})
+  T.eq(saved.dev[A], nil); T.eq(saved.dev[B].b, 2)
+  sys.writef(broken, sys.json.stringify({ dev = { [A] = { b = 3 } } }))
+  sys.writef(invalid, '{"dev":{}}')
+  T.ok(Privacy.erase(L, A))
+  T.eq(sys.loadjson(broken, {}).dev[A], nil)
+end)
+
 T.test("erase: a restart does not recreate a Wi-Fi join from before erasure", function()
   local dir = T.tmpdir()
   local L = start(dir)

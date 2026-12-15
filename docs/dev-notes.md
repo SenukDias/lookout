@@ -3260,6 +3260,8 @@ untouched. Use the [test build instructions](../README.md#test-builds) after pub
 
 ### Device activity and erasure
 
+Activity and Daily usage abort a stalled daily read after 15 seconds. Changing the device or activity range cancels the previous read. An incomplete device erase still invalidates cached days and refreshes device state. The collector returns `erase_days_incomplete` for failures confined to daily files and `erase_incomplete` for other failures after cleanup has started.
+
 The live device view uses state. Historical activity loads one daily file at a time, only while the Activity section is open. The collector samples remote traffic only with per-device site lists and reliable flow accounting. The per-device sync level drops site and connection details. After a device erase, the first flow scan establishes a new baseline for existing connections. If erasure empties the event ring, the saved cutoff prevents an active Wi-Fi session from recreating an older join on restart. A late response to either daily history view cannot refill the erased browser cache.
 
 The dashboard keeps a rolling minute of device rates in memory, keyed by MAC and router timestamp. Missing readings break the line. Pausing a list holds its source rows locally so search and sorting still work. The device path follows parent IDs until the router, a missing node or a cycle. Each uplink port belongs to the parent. VPN rate deltas require matching interface indices and counter sources.

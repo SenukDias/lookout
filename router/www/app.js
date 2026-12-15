@@ -1013,12 +1013,21 @@ function drawFilters() {
   $('v-clients').classList.toggle('fopen', S.fopen); $('v-clients').classList.toggle('showd', S.md);
 }
 // Keep the target under a finger through pointerup and the subsequent click.
-let pressed = null;
-$('v-clients').addEventListener('pointerdown', e => { pressed = e.pointerId; });
+let pressed = null, pressTimer;
+function releasePress() {
+  clearTimeout(pressTimer);
+  pressed = null;
+}
+$('v-clients').addEventListener('pointerdown', e => {
+  clearTimeout(pressTimer);
+  pressed = e.pointerId;
+  // A release outside the window can go unreported.
+  pressTimer = setTimeout(releasePress, 3000);
+});
 for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => {
-  if (e.pointerId === pressed) pressed = null;
+  if (e.pointerId === pressed) releasePress();
 }, true);
-window.addEventListener('blur', () => { pressed = null; });
+window.addEventListener('blur', releasePress);
 function drawList() {
   if (pressed != null) return;
   const held = overList || Date.now() - usedAt < 4000 || $('clist').contains(document.activeElement);
@@ -1289,12 +1298,23 @@ function trafficChart(d) {
     </div></div>`;
 }
 
-let historyBusy = false, historyEpoch = 0;
-function clearHistoryCache() {
+let historyRequest = null, historyEpoch = 0;
+function invalidateDays() {
   historyEpoch++;
   for (const key of Object.keys(DAYC)) delete DAYC[key];
+}
+function clearHistoryCache() {
+  invalidateDays();
   deviceRates.clear();
   resetRecords();
+}
+async function fetchDay(day, controller = new AbortController()) {
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    return await call('x', 'day', null, { date: day }, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 const calendarDay = (ts, back = 0) => {
   const date = new Date(ts * 1000);
@@ -1318,26 +1338,30 @@ function periodDays(range) {
 }
 // Only fetch dates while this view is open. A slow router sees one request at a time.
 async function readDeviceDay(day) {
-  if (historyBusy) return;
-  historyBusy = true;
+  if (historyRequest) return;
+  const request = new AbortController();
+  historyRequest = request;
   const epoch = historyEpoch;
+  let entry;
   try {
-    const response = await call('x', 'day', null, { date: day });
-    if (epoch === historyEpoch) DAYC[day] = { ...response, _at: Date.now() };
+    entry = await fetchDay(day, request);
   } catch (error) {
-    if (epoch === historyEpoch) DAYC[day] = { _at: Date.now(), _err: error.code === 'no data for that day' ? 'No saved data for this date.' : 'Could not read this date.' };
-  } finally {
-    historyBusy = false;
-    if (epoch !== historyEpoch || !$('keybox').hidden) return;
-    const body = $('detail').querySelector('.recordbody'), device = D.byMac[S.sel];
-    if (body && device && !device.private && S.view === 'clients' && S.tab === 'activity') {
-      body.innerHTML = deviceRecords(device, true);
-    }
+    entry = { _err: error.code === 'no data for that day' ? 'No saved data for this date.' : 'Could not read this date.' };
+  }
+  if (request !== historyRequest) return;
+  historyRequest = null;
+  if (epoch !== historyEpoch || !$('keybox').hidden) return;
+  DAYC[day] = { ...entry, _at: Date.now() };
+  const body = $('detail').querySelector('.recordbody'), device = D.byMac[S.sel];
+  if (body && device && !device.private && S.view === 'clients' && S.tab === 'activity') {
+    body.innerHTML = deviceRecords(device, true);
   }
 }
 // Pause freezes the source rows, so changing search or sort still works.
 let recordsView;
 function resetRecords() {
+  historyRequest?.abort();
+  historyRequest = null;
   recordsView = { query: '', sort: '', paused: false, source: [] };
   S.recordLimit = 50;
 }
@@ -1400,9 +1424,11 @@ function deviceRecords(d, bodyOnly = false) {
       } else records = (kind === 'apps' ? d.apps : d.domains || []).map(([name, queries]) => ({ name, queries }));
     } else {
       const dates = periodDays(range);
-      const next = dates.find(day => !DAYC[day] || ((DAYC[day]._err || day === activityDay()) && Date.now() - DAYC[day]._at > 60000));
-      if (next) {
-        readDeviceDay(next);
+      // Finish the range before retrying a slow day. Keep results visible during retries.
+      const unread = dates.find(day => !DAYC[day]);
+      const next = unread || dates.find(day => (DAYC[day]._err || day === activityDay()) && Date.now() - DAYC[day]._at > 60000);
+      if (next) readDeviceDay(next);
+      if (unread) {
         message = 'Loading history…';
       } else {
         const missing = dates.filter(day => DAYC[day]._err);
@@ -1942,7 +1968,7 @@ async function drawDays() {
     dayBusy = true;
     const want = dayPick, epoch = historyEpoch;
     try {
-      const r = await call('x', 'day', null, { date: want });
+      const r = await fetchDay(want);
       if (epoch === historyEpoch) DAYC[want] = { ...r, _at: Date.now() };
     }
     catch (f) {
@@ -2427,14 +2453,20 @@ async function devicePrivacy(d, enabled) {
   }
   privacyPending.add(mac); drawDetail(true);
   try {
-    await (erase ? call('x', 'erase_history', { mac }) : call('x', 'device_privacy', { mac, enabled }));
-    if (erase || enabled) { identity.forget(mac); deviceRates.delete(mac); resetRecords(); }
+    let incomplete;
     if (erase) {
-      historyEpoch++;
-      for (const key of Object.keys(DAYC)) delete DAYC[key];
-    }
+      try { await call('x', 'erase_history', { mac }); }
+      catch (f) {
+        if (f.code !== 'erase_days_incomplete' && f.code !== 'erase_incomplete') throw f;
+        incomplete = f;
+      }
+      // Even a partial erase changes the live state and any readable daily files.
+      invalidateDays();
+    } else await call('x', 'device_privacy', { mac, enabled });
+    if (erase || enabled) { identity.forget(mac); deviceRates.delete(mac); resetRecords(); }
+    if (incomplete) failed(incomplete, 'Erasure incomplete.');
     await poll(true);
-    toast(erase ? 'Device history erased' : enabled ? 'Privacy mode on' : 'Privacy mode off');
+    if (!incomplete) toast(erase ? 'Device history erased' : enabled ? 'Privacy mode on' : 'Privacy mode off');
   } catch (f) { failed(f); }
   finally {
     privacyPending.delete(mac);

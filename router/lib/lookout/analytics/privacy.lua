@@ -128,7 +128,8 @@ function M.erase(L, mac)
   local blackbox = BX.erase(mac)
   local current = state(L, mac, L.privacy[mac], true, set)
   local saved = not S.state.snapshot_dir or S.snapshot(sys.now(), true)
-  if not (hist and days and ins and blackbox and current and saved) then return nil, "Could not erase all local history." end
+  if not (hist and ins and blackbox and current and saved) then return nil, "erase_incomplete" end
+  if not days then return nil, "erase_days_incomplete" end
   return { ok = true }
 end
 
