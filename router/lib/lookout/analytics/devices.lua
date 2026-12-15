@@ -143,7 +143,8 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
         -- (a device on an access point with no signal yet, a join the live feed saw before the next poll: none is written)
         E.event(mac, "join", string.format("Connected to %s%s%s%s.", tostring(s.ssid or "Wi-Fi"), where, (sig or not s.node) and (" at " .. (sig or "?") .. " dBm") or "", s.channel and (" on channel " .. math.floor(s.channel)) or ""))
       end
-      if initial and not P.reset_at and not s.node and s.connected_s and s.connected_s >= 0 then
+      if initial and not s.node and s.connected_s and s.connected_s >= 0
+          and math.floor(t - s.connected_s) > (P.reset_at or 0) then
         E.event(mac, "join", "Connected to " .. tostring(s.ssid or "Wi-Fi") .. ".", t - s.connected_s)
       end
       mdns.last = math.min(mdns.last, t - 880)  -- ask who it is in about 20 s

@@ -285,7 +285,7 @@ function M.erase(mac, keys, day)
   local dirs, err = idle_queues()
   if not dirs then return nil, err end
   local function matches(tbl, who, ip)
-    return who == mac or ((tbl == "dns" or tbl == "flows") and keys[ip] and (not who or who == ip))
+    return (type(who) == "string" and who:lower() == mac) or ((tbl == "dns" or tbl == "flows") and keys[ip] and (not who or who == ip))
   end
   local function rows(tbl, list)
     local bytes, n = 0, 0

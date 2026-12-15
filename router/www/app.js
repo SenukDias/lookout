@@ -943,6 +943,8 @@ function drawAd() {
 }
 /* 6. access points (nodes[]): only once the owner named one, or confirmed another lookout working as one */
 // "1.8 ms" under Answering; when it is not: when it last answered
+// Some routers report only an upper bound for sub-millisecond replies.
+const deviceLatency = ms => ms == null ? '' : ms <= 1 ? '≤1 ms' : Math.round(ms) + ' ms';
 const apLat = n => n.latency_ms == null ? '' : `${n.latency_ms < 10 ? n.latency_ms.toFixed(1) : Math.round(n.latency_ms)} ms`;
 const apWhen = n => n.state === 'down' ? (n.last_ok ? `Last answered ${ago(n.last_ok)}` : 'Has not answered yet') : n.state === 'ok' ? (PM.apShares(n) && n.stations != null ? plural(n.stations, 'device') : apLat(n)) : '';
 const apAddr = n => n.ip || (n.why === 'no_address' ? 'Address not found' : 'Looking for its address');
@@ -1508,7 +1510,7 @@ function drawDetail(force) {
     <div class="devsection"${S.tab === 'overview' ? '' : ' hidden'}>
     ${trafficChart(d)}
     <div class="card path${parents.length ? ' chain' : ''}${parents.length > 1 || (parents.length && vpnDv(d)?.hop) ? ' longchain' : ''}" role="group" aria-label="Path to the internet">
-      ${hop(devIcon(d), esc(d._c.label), esc(d.ip || d.ip6.find(a => !/^fe80:/i.test(a)) || '—'), `<span class="mono">${esc(d.mac)}</span>${isRandom(d.mac) ? ' (private)' : ''}`, !d.offline && d.latency_ms != null ? `${Math.round(d.latency_ms)} ms to router` : '')}
+      ${hop(devIcon(d), esc(d._c.label), esc(d.ip || d.ip6.find(a => !/^fe80:/i.test(a)) || '—'), `<span class="mono">${esc(d.mac)}</span>${isRandom(d.mac) ? ' (private)' : ''}`, !d.offline && d.latency_ms != null ? `${deviceLatency(d.latency_ms)} to router` : '')}
       ${up ? `<div class="wire"></div>${hop(svgI('gw'), 'Main router', esc(U.gateway_ip4 || ''))}` : `<div class="wire dash"><span>${wire1}</span></div>
       ${via}${chain}
       <div class="wire"></div>
@@ -1597,7 +1599,7 @@ function drawTopo() {
         .replace('class="node"', `class="node${d._ap.state === 'down' ? ' apdown' : ''}"`); return; }
       const at = away(d) ? (d.ip ? d.ip + ', ' : '') : d.held ? 'link unknown, ' : d.sig ? d.sig + ' dBm, ' : d.port ? d.port + ', ' : '';
       const speed = d.down_bps == null ? '' : `↓ ${mbps(d.down_bps)} Mbps`;
-      const latency = d.latency_ms == null ? '' : `${Math.round(d.latency_ms)} ms`;
+      const latency = deviceLatency(d.latency_ms);
       const sub = [latency || at.replace(/, $/, ''), speed].filter(Boolean).join(' · ');
       out += node(tx(c) + G / 2, y, NW, d._c.label, sub || 'no speed reading', glyphFor(d), d.mac, d.me ? ' (you)' : ''); });
     return top + BUS + Math.ceil(n / cols) * (NH + RG);

@@ -185,6 +185,16 @@ T.test("erase: clears saved and live device history, preserves other devices and
   end
 end)
 
+T.test("erase: a restart does not recreate a Wi-Fi join from before erasure", function()
+  local dir = T.tmpdir()
+  local L = start(dir)
+  E.event(A, "join", "Connected")
+  T.ok(Privacy.erase(L, A))
+  L = start(dir)
+  D.step(sys.now(), 1, { [A] = { band = 5, connected_s = 120, tx_bytes = 0 } })
+  T.eq(#L.P.events, 0)
+end)
+
 T.test("erase: removes device rows from unsent SQL and webhook files, not network totals", function()
   local L = start(T.tmpdir())
   local run = L.cfg.run_dir
@@ -192,9 +202,10 @@ T.test("erase: removes device rows from unsent SQL and webhook files, not networ
   local LS = require "lookout.sync.sink_libsql"
   local W = require "lookout.sync.sink_webhook"
   local l = LS.new({ id = "test" }, { cfg = L.cfg, run = run, data = L.cfg.data_dir })
-  local b = { kind = "rows", order = { "devices", "router", "dns" }, ms = 1000,
+  local b = { kind = "rows", order = { "devices", "router", "dns", "events" }, ms = 1000,
     tables = { devices = { { n = 5, A, "first", "private", IP1, 1 }, { n = 5, B, "A'),(B", "other", IP2, 2 } },
       router = { { n = 3, 1, 500, 10 } },
+      events = { { n = 4, 1, A:upper(), "join", "old" }, { n = 4, 1, B, "join", "keep" } },
       dns = { { n = 5, 1, nil, IP1, "first.example" }, { n = 5, 1, B, IP2, "other.example" } } } }
   local day = { kind = "days", ms = 2000, days = { { day = "2000-01-01", ts = "1",
     j = json.stringify({ rx = 500, dev = { [A] = { h = { 1 } }, [B] = { h = { 2 } } } }) } } }
@@ -216,6 +227,8 @@ T.test("erase: removes device rows from unsent SQL and webhook files, not networ
   local hook = sys.loadjson(run .. "/q-web/1000.json", {}).tables
   T.eq(#hook.devices.rows, 1); T.eq(hook.devices.rows[1][1], B)
   T.eq(hook.router.rows[1][2], 500)
+  T.ok(not batch.requests[4].stmt.sql:find(A:upper(), 1, true))
+  T.eq(#hook.events.rows, 1); T.eq(hook.events.rows[1][2], B)
   T.eq(#hook.dns.rows, 1); T.eq(hook.dns.rows[1][3], IP2)
   local sql_day = sys.loadjson(l.outbox .. "/2000d.json", {}).requests[2].stmt.args[3].value
   local web_day = sys.loadjson(run .. "/q-web/2000d.json", {}).tables.days.rows[1][3]

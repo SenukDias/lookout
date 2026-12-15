@@ -585,7 +585,7 @@ function L.device_latency(t)
   end
   L.ping_cursor = ((L.ping_cursor or 0) + #targets) % #macs
   local cmd = "(: > '" .. path .. ".tmp'; for target in " .. table.concat(targets, " ") .. "; do "
-    .. [=[(ms=$(ping -c 1 -W 1 "${target#*@}" 2>/dev/null | sed -n 's/.*time=\([0-9.]*\).*/\1/p' | head -n1); ]=]
+    .. [=[(ms=$(ping -c 1 -W 1 "${target#*@}" 2>/dev/null | sed -n 's/.*time[=<]\([0-9.]*\).*/\1/p' | head -n1); ]=]
     .. 'echo "$target@' .. math.floor(t) .. '@$ms" >> ' .. "'" .. path .. ".tmp') & done; wait; mv -f '"
     .. path .. ".tmp' '" .. path .. "') </dev/null >/dev/null 2>&1 &"
   sys.exec(cmd)

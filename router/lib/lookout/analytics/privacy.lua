@@ -117,6 +117,8 @@ function M.erase(L, mac)
   P.dev[mac], P.seen[mac] = nil, nil
   require("lookout.analytics.identity").forget(L, mac)
   events(P.events, mac)
+  -- An empty ring on the next boot must not bring an erased association back.
+  if #P.events == 0 then P.reset_at = sys.time() end
   Roam.erase(mac)
   clear_live(mac, set)
   US.resume(mac, true)

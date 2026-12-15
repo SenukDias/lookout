@@ -85,9 +85,15 @@ function M.parse_statm(s)
   if not res then return nil end
   return max(0, tonumber(res) - tonumber(shr)) * M.PAGE
 end
-function M.parse_status_rss(s)
-  local rss = (s or ""):match("VmRSS:%s*(%d+)")
-  return rss and tonumber(rss) * 1024 or nil
+-- Match statm's resident-minus-shared estimate. VmRSS alone includes mapped files
+-- and shared memory and would count the same pages in multiple services.
+function M.parse_status_private(s)
+  s = s or ""
+  local function kb(key) return tonumber(s:match(key .. ":%s*(%d+)") or "") end
+  local anon = kb("RssAnon")
+  if anon then return anon * 1024 end
+  local rss, files, shared = kb("VmRSS"), kb("RssFile"), kb("RssShmem")
+  if rss and files and shared then return max(0, rss - files - shared) * 1024 end
 end
 -- /proc/stat: total and busy ticks, interrupt + softirq ticks, per-core ticks, intr counter, and core count
 function M.parse_cpu(s)
@@ -210,7 +216,7 @@ local function read_procs()
       if p then
         if not (p.kthread or p.ppid == 2 or p.pid == 2) then
           p.mem = M.parse_statm(sys.readf("/proc/" .. n .. "/statm"))
-            or M.parse_status_rss(sys.readf("/proc/" .. n .. "/status"))
+            or M.parse_status_private(sys.readf("/proc/" .. n .. "/status"))
         end
         procs[p.pid] = p
       end
