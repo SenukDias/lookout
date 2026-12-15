@@ -110,8 +110,9 @@ latest release from this repository's `dist` branch instead, and the same script
 ### Test builds
 
 Run **Actions → Staging → Run workflow** on a trusted branch or push a test
-branch under `staging/`. Only runs started by the repository owner can publish.
-After the publish job succeeds, install the test build on the router as root.
+branch under `staging/`. The publish job checks that the repository owner started
+the run. Anyone who can change the workflow or write to `staging-dist` can change
+the download. Install as root only after a maintainer confirms the build is ready.
 
 ```sh
 wget -qO- https://raw.githubusercontent.com/TheRohit/lookout/staging-dist/install.sh | sh

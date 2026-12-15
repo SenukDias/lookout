@@ -3235,8 +3235,13 @@ A change of source starts a new baseline for both WAN and LAN.
 
 The **Staging** workflow builds a trusted branch using the release SDKs. Run it
 manually in Actions or push a branch under `staging/`. Each push to that prefix
-starts a build. Publication requires all tests to pass and the repository owner
-to have triggered both the original run and any rerun.
+starts a build. The publish job checks that all tests passed and that the
+repository owner triggered both the original run and any rerun. This prevents
+accidental publication. A push uses the workflow from that commit, so anyone
+who can edit it or write to `staging-dist` must be trusted to publish. Before
+granting other contributors write access, restrict updates to `staging-dist`
+with repository rules if they should not be able to publish test builds.
+
 The fourth version component is the workflow run number times 100 plus the attempt.
 `dev/staging.sh` pins a copy of the installer to that version. It fetches only from
 `staging-dist` and verifies downloads with the same checks as the regular installer.

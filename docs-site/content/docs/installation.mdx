@@ -60,8 +60,9 @@ wget -qO- https://raw.githubusercontent.com/TheRohit/lookout/staging-dist/instal
 lookout version
 ```
 
-The fourth number identifies the test build. Only staging runs started by the
-repository owner can replace the download. Check the version before reporting your results.
+The fourth number identifies the test build. The download changes with each
+publication. Check that `lookout version` matches the build the maintainer asked
+you to test before reporting your results.
 
 To return to stable, replace `X.Y.Z` with the [stable release number](https://github.com/TheRohit/lookout/releases/latest)
 without the leading `v`. Specifying the version lets `opkg` install an older package.

@@ -1,6 +1,7 @@
 name: Staging
 
-# Test all staging branches. Only the repository owner can publish a build.
+# The pushed branch supplies this workflow. Trust anyone who can change it
+# or write staging-dist. The actor check prevents accidental publication.
 on:
   workflow_dispatch:
   push:
@@ -83,6 +84,7 @@ jobs:
         run: |
           platform=()
           if [ "$VERSION" = 24.10 ]; then
+            # This specific rootfs image declares aarch64_generic as its architecture.
             platform=(--platform linux/aarch64_generic)
             docker pull "${platform[@]}" openwrt/rootfs:armsr-armv8-24.10.4
           fi
