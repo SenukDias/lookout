@@ -80,6 +80,11 @@ def perf(opt):
            'mem': {'total': TOTAL, 'avail': avail, 'free': free, 'cache': cache, 'files': files, 'services': services,
                    'core': max(0, TOTAL - free - cache - files - services)},
            'groups': groups}
+    busy = doc['cpu_pct']
+    doc['cpu_cores'] = [round(busy * 1.1, 1), round(busy * .9, 1)]
+    doc['cpu_split'] = {'user': round(busy * .6, 1), 'sys': round(busy * .3, 1), 'irq': round(busy * .1, 1), 'idle': round(100 - busy, 1)}
+    doc['intr_s'] = 812
+    doc['mem'].update(buffers=3 * 1048576, cached=45 * 1048576, slab=17 * 1048576)
     if opt.get('empty'):
         doc['hist'] = {'h': {'sec': 60, 't': [], 'cpu': [], 'mem': [], 'g': {}}, 'd': {'sec': 300, 't': [], 'cpu': [], 'mem': [], 'g': {}}}
     else:

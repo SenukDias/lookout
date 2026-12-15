@@ -458,3 +458,18 @@ T.test("spool + actions end to end, as lookoutd would run it", function()
   T.eq(spool.result(run, id).ok, true)
   T.same(sys.loadjson(data .. "/names.json"), { ["02:00:5e:00:00:0c"] = "Laptop" })
 end)
+
+T.test("reset: remaining commands in a claimed batch cannot write old history back", function()
+  local _, run = fresh()
+  local reset = assert(spool.submit(run, "reset_all", {}))
+  local erase = assert(spool.submit(run, "erase_history", { mac = "02:00:5e:00:00:0a" }))
+  local collector, called = {}, false
+  spool.process(run, {
+    reset_all = function() collector.reset_restart = true; return { ok = true } end,
+    erase_history = function() called = true; return { ok = true } end,
+  }, { collector = collector })
+  T.eq(spool.result(run, reset).ok, true)
+  T.eq(called, false)
+  T.eq(spool.result(run, erase).ok, false)
+  T.match(spool.result(run, erase).error, "Retry")
+end)

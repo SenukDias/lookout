@@ -517,13 +517,13 @@ while `caps.vpn.ok`; `conns` is empty until a connection is added.
   remote-access mesh rules do not count), from the last check (`GET op=vpn`'s `check.other`); the
   page shows a notice. The tunnels and exit nodes not added yet are in `GET op=vpn` (below).
 - `conns[]`: `{ id, name, kind, owned, dev?, state, since?, handshake?, rx_bytes?, tx_bytes?, server?,
-  ip4?, down, dns, dns4, has_key?, devices }`.
+  ip4?, endpoint?, down_bps?, up_bps?, down, dns, dns4, has_key?, devices }`.
   - `id`: `c1` to `c4`, the slot (the `config vpn` section's name). Devices and the write calls name it.
   - `kind`: `wireguard` | `tunnel` (another kind of tunnel, set up outside lookout: an OpenVPN
     client's tun device) | `exit` (a Tailscale exit node). `owned`: lookout made it (its network and
     firewall sections); `false`: set up outside lookout, which only routes devices through it and
-    never changes, restarts or removes it. `dev`: set up outside lookout, the device it uses
-    (`tun0`, `wg0`; `tailscale0` for an exit node).
+    never changes, restarts or removes it. `dev` names the interface for managed and external
+    connections (`lkvpn1`, `tun0`, `wg0` or `tailscale0`).
   - `state`: `up`; `connecting` (saved, never answered); `down` (its interface is missing or not
     up; a tun device also when its operstate says down; an exit node also when Tailscale no longer
     uses it, as after a sign-in that reset Tailscale's settings, or isn't running: `why` `ts_off`
@@ -532,11 +532,13 @@ while `caps.vpn.ok`; `conns` is empty until a connection is added.
     network); `missing` (WireGuard is no longer
     installed, as after a firmware upgrade); `needs_firewall` (the firewall does not let the home
     network out through it). `since`: when it entered that state.
-  - `handshake` (ts), `rx_bytes`, `tx_bytes`: WireGuard, read with `wg show <dev>
-    latest-handshakes` and `transfer` every 30 cycles (never `dump` or `showconf`, which print the
-    private key). No `handshake`: none yet. A tunnel's `rx_bytes` and `tx_bytes` are its device's
-    counters (`/sys/class/net/<dev>/statistics`); an exit node has none (`tailscale0` carries all
-    the router's Tailscale traffic).
+  - `handshake` (ts) records the most recent WireGuard handshake. `endpoint` is present only
+    for a single peer with a known endpoint. Read with `wg show <dev> latest-handshakes`,
+    `transfer` and `endpoints`. Never use `dump` or `showconf`, which print the private key.
+  - `rx_bytes` and `tx_bytes` come from the interface statistics when available, otherwise from
+    WireGuard transfer totals. `down_bps` and `up_bps` need two readings from the same source
+    and interface index with increasing timestamps and nondecreasing counters. An exit node
+    omits these measurements because its interface carries other traffic.
   - `server`: the server's host name or address (an exit node: its name in Tailscale). `ip4`:
     this router's address in the tunnel.
   - `down`: `block` (its devices have no internet while it is not up) | `direct` (they use the
@@ -872,6 +874,8 @@ use. `POST op=login {"handoff":"<code>"}` signs in with it. While setup is unfin
 | `block`, `unblock` | POST | `{ mac, ... }` → `{ ok }` |
 | `capture` | POST | `{ mac, ip? }` → `{ ok }`: with `ip`, on the network that holds it (the main LAN, or another one a router with stock firmware serves); without, by MAC, for a device seen over IPv6 only |
 | `adblock`, `adblock_update`, `adblock_allow` | POST | ad blocker switch, list update, allowlist |
+| `adblock_deny` | POST | Built-in blocker only. `{ domain, block }` adds an exact name or removes it when `block` is false. The list is `adblock.deny`. |
+| `reset_all` | POST | Queue erasure of local network history and unsent uploads, then restart the collector. Empty arguments. |
 | `adguard_install`, `adguard_remove` | POST | `{}`, queued, minutes: AdGuard Home from the firmware's package feed in place of the built-in list (dnsmasq to port 54, AdGuard on 53, lookout restarts), or back. Errors `adguard_<why>` (`install_failed`, `no_answer`, `configured`, `flash`, ...) |
 | `adguard_login` | POST | `{}` → `{ user, pass, link }`: the sign-in lookout made for AdGuard Home's page (only one lookout installed) |
 | `adguard_drop_list` | POST | `{}`: takes the list lookout added before 0.9.10 (StevenBlack Unified) off an AdGuard Home lookout installed (`adblock.extra_list`). Error `adguard_not_managed` |
@@ -990,7 +994,16 @@ The router reset itself (watchdog) 3.5 min after that restore, so its profile se
 `wifi_change = false`: no `can_change`, and `chan_set` answers `unsupported`.
 Stock OpenWrt changes it through UCI `wireless` and `wifi down/up <radio>`.
 
+### Device activity
+
+`devices[].link.latency_ms` is an optional round-trip reading from the router to the client, less than one minute old. VPN connections may include `ip4`, `endpoint`, `down_bps` and `up_bps` when the interface reports them.
+
+In `op=day`, `dev[mac].flw` contains at most 150 recent traffic samples in time order. A row is `[unix_seconds, app_or_empty, host_or_ip, remote_ip, protocol, port, rx_bytes, tx_bytes]`.
+Older records with `dst2` and no `remote_flows` flag stored the client IP in column four. Use the host label alone for those rows. When appending to one of these days, the collector clears the client addresses, orders the rows oldest first and sets `remote_flows` to true. An empty remote IP means the address is unknown. Bytes are measured changes from the device’s perspective. Consecutive observations of one destination and port within a minute may share a row. The list requires site recording and working flow counters. App lookup counts (`app`) and measured app bytes (`ab`) are independent totals.
+
 ### Performance (`op=perf`)
+
+Optional fields include `cpu_cores` (percent busy per core), `cpu_split` (user, sys, irq and idle percentages), `intr_s` (interrupts per second) and `mem` counters for buffers, cached pages, slab, reclaimable and non-reclaimable slab, and swap in bytes.
 
 The Performance page's document ([schema/perf.v1.schema.json](schema/perf.v1.schema.json)),
 built by `lib/lookout/analytics/perf.lua`. The collector reads `/proc` once a minute whatever the

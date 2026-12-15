@@ -37,7 +37,7 @@ local function keys(L, mac)
 end
 
 local function events(list, mac)
-  for i = #list, 1, -1 do if list[i][2] == mac then table.remove(list, i) end end
+  for i = #list, 1, -1 do if tostring(list[i][2]):lower() == mac then table.remove(list, i) end end
 end
 
 local function clear_live(mac, set)
@@ -117,15 +117,63 @@ function M.erase(L, mac)
   P.dev[mac], P.seen[mac] = nil, nil
   require("lookout.analytics.identity").forget(L, mac)
   events(P.events, mac)
+  -- An empty ring on the next boot must not bring an erased association back.
+  if #P.events == 0 then P.reset_at = sys.time() end
   Roam.erase(mac)
   clear_live(mac, set)
+  US.resume(mac, true)
   local hist = sys.writef(L.cfg.data_dir .. "/hist.json", sys.json.stringify(P))
   local days = Days.erase(mac)
   local ins = I.erase(mac, M.day)
   local blackbox = BX.erase(mac)
   local current = state(L, mac, L.privacy[mac], true, set)
   local saved = not S.state.snapshot_dir or S.snapshot(sys.now(), true)
-  if not (hist and days and ins and blackbox and current and saved) then return nil, "Could not erase all local history." end
+  if not (hist and ins and blackbox and current and saved) then return nil, "erase_incomplete" end
+  if not days then return nil, "erase_days_incomplete" end
+  return { ok = true }
+end
+
+function M.erase_all(L)
+  if S.state.fallback or S.check(sys.now()) == "lost" then
+    return nil, "Reconnect history storage before erasing history."
+  end
+  local data, run = L.cfg.data_dir, L.cfg.run_dir
+  local names, why = sys.loadjson_checked(data .. "/names.json")
+  if not names then return nil, why end
+  local doc = sys.loadjson(run .. "/state.json", nil)
+  if not doc or type(doc.devices) ~= "table" then return nil, "Wait for a fresh device list and try again." end
+  local active, kept = {}, {}
+  for _, d in ipairs(doc.devices) do active[d.mac:lower()] = true end
+  for key, value in pairs(names) do
+    local mac = key:gsub("^type:", ""):gsub("^icon:", ""):lower()
+    if active[mac] then kept[key] = value end
+  end
+  local ok, err = Q.erase_all()
+  if not ok then return nil, err end
+  -- Do not let the normal stop path write the pre-reset history back to disk.
+  L.reset_restart = true
+  local function remove(path)
+    local exists, reason = sys.exists_checked(path)
+    if exists then return sys.remove(path) end
+    return reason == "missing"
+  end
+  for _, dir in ipairs({ data .. "/days", data .. "/crashes" }) do
+    local files, failure = sys.ls(dir)
+    if failure then ok = false end
+    for _, f in ipairs(files) do ok = remove(dir .. "/" .. f) and ok end
+  end
+  for _, file in ipairs({ "ins.json", "blackbox.json", "blackbox-prev.json", "geoprobe.txt", "hb" }) do
+    ok = remove(data .. "/" .. file) and ok
+  end
+  for _, file in ipairs({ "ins.json", "perf-hist.json", "perf.json", "ipdom.json", "geoprobe.txt", "state-slim.json",
+                           "state.ev", "state.json", "sync.json", "devlat.txt" }) do
+    ok = remove(run .. "/" .. file) and ok
+  end
+  local t = sys.time()
+  ok = sys.writef(data .. "/hist.json", sys.json.stringify({ reboot_ts = t, reset_at = t, crash_sig = L.P.crash_sig })) and ok
+  ok = sys.writef(data .. "/names.json", sys.json.stringify(kept)) and ok
+  if S.state.snapshot_dir then ok = S.snapshot(sys.now(), true) and ok end
+  if not ok then return nil, "Some history could not be erased. Check storage and try again." end
   return { ok = true }
 end
 

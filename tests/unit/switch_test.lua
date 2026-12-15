@@ -312,10 +312,14 @@ T.test("devices: wired devices with port rates accumulate daily bytes, minute hi
     H.minute = { dev = {}, cpu = 0, mem = 0, n = 0, clients = 0 }
     I.q = { bsince = {}, usince = {} }
     BX.init(L)
+    require("lookout.analytics.events").init(L)
     DV.init(L)
     local ports = { [MAC] = "lan1", [PRIV] = "lan2" }
     local prates = { lan1 = { down = 8000000, up = 2000000 }, lan2 = { down = 8000000, up = 2000000 } }
     DV.step(1800000000, 2, {}, ports, prates, false)
+    T.eq(#L.P.events, 1)
+    T.eq(L.P.events[1][2], MAC)
+    T.eq(L.P.events[1][3], "join")
     -- 8 Mbps down + 2 Mbps up over 2 s = (10e6 * 2 / 8) = 2,500,000 bytes
     T.eq(Days.DAY.dev[MAC].b, 2500000, "wired daily bytes accumulated")
     T.eq(H.minute.dev[MAC].d, 2000000, "wired minute down bytes")
@@ -323,9 +327,12 @@ T.test("devices: wired devices with port rates accumulate daily bytes, minute hi
     T.eq(L.live.devspark[MAC][1], 8, "wired sparkline populated")
     T.eq(Days.DAY.dev[PRIV], nil, "private wired device excluded from daily bytes")
     T.eq(L.P.seen[MAC], nil, "wired device does not pollute Wi-Fi offline list")
+    DV.step(1800000002, 2, {}, {}, {}, false)
+    DV.step(1800000004, 2, {}, ports, prates, false)
+    T.eq(#L.P.events, 2, "reconnecting on the same port logs a new join")
     -- wired P.dev entry is pruned after 24 h of inactivity
     L.mac2ip = {}
-    DV.step(1800000000 + 86401, 2, {}, {}, {}, false)
+    DV.step(1800000004 + 86401, 2, {}, {}, {}, false)
     T.eq(L.P.dev[MAC], nil, "stale wired P.dev entry pruned after 24 h")
   end)
   Days.DAY = old_day

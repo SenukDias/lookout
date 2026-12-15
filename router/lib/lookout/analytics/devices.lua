@@ -37,11 +37,12 @@ local DEVB = 900  -- per-device 15-min buckets, 96 per day
 local devacc
 function M.init(L_)
   L, cfg, P, live, insq = L_, L_.cfg, L_.P, L_.live, I.q
+  live.wired = {}
   devacc = { start = math.floor(now() / DEVB) * DEVB, b = {} }
 end
 
 function M.erase(mac)
-  devacc.b[mac] = nil
+  devacc.b[mac], live.wired[mac] = nil, nil
   for _, k in ipairs({ "devspark", "retry", "lastip", "sigwarn", "heavy" }) do live[k][mac] = nil end
 end
 
@@ -53,6 +54,8 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   local devs = {}
   local retryhist = { [5] = { 0, 0, 0, 0, 0, 0, 0 }, [2.4] = { 0, 0, 0, 0, 0, 0, 0 } }
   local bbs = {}
+  local initial = not L.prev.st and #P.events == 0
+
   for mac, s in pairs(st) do
     local p = L.prev.st and L.prev.st[mac]
     -- (another access point's counters, or another association's: no difference to take)
@@ -140,8 +143,16 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
         -- (a device on an access point with no signal yet, a join the live feed saw before the next poll: none is written)
         E.event(mac, "join", string.format("Connected to %s%s%s%s.", tostring(s.ssid or "Wi-Fi"), where, (sig or not s.node) and (" at " .. (sig or "?") .. " dBm") or "", s.channel and (" on channel " .. math.floor(s.channel)) or ""))
       end
+      if initial and not s.node and s.connected_s and s.connected_s >= 0
+          and math.floor(t - s.connected_s) > (P.reset_at or 0) then
+        E.event(mac, "join", "Connected to " .. tostring(s.ssid or "Wi-Fi") .. ".", t - s.connected_s)
+      end
       mdns.last = math.min(mdns.last, t - 880)  -- ask who it is in about 20 s
       live.present[mac] = true
+    end
+    local old = L.prev.st and L.prev.st[mac]
+    if not quiet and old and old.node == s.node and tonumber(old.band) and band and tonumber(old.band) ~= band then
+      E.event(mac, "roam", string.format("Switched from %g GHz to %g GHz.", tonumber(old.band), band))
     end
     if quiet then -- (no events, no history)
     elseif ip and live.lastip[mac] ~= ip then
@@ -207,6 +218,29 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   end
   -- (a device seen on an access point: kept while it is listed or in the offline list)
   for mac in pairs(L.apseen or {}) do if not st[mac] and not P.seen[mac] then L.apseen[mac] = nil end end
+  -- Neighbour entries alone cannot distinguish cables from a quiet Wi-Fi station.
+  -- A missing scan means unknown. A successful scan with no entry ends the session.
+  if ports then
+    local wired, scan = {}, { ports = ports, portmeta = L.portmeta }
+    for mac in pairs(ports) do
+      local port = NZ.wired_port(L, scan, mac)
+      if port and not st[mac] and not (L.privacy and L.privacy[mac]) and
+          (L.mac2ip[mac] or (L.v6only and L.v6only[mac]) or cfg.topology == "ap") and
+          not (L.uplink and port == L.uplink.port) then
+        local ip, old = L.mac2ip[mac], live.wired[mac]
+        if not old or old.port ~= port then
+          if initial or live.wired_ready then
+            E.event(mac, "join", "Connected by cable on " .. port .. (ip and " · " .. ip or "") .. ".")
+          end
+        elseif ip and old.ip ~= ip then
+          E.event(mac, "ip", "IP address is now " .. ip .. ".")
+        end
+        wired[mac] = { port = port, ip = ip }
+      end
+    end
+    live.wired, live.wired_ready = wired, true
+  end
+
   -- wired / non-Wi-Fi LAN hosts with a live rate source (switch/bridge port, conntrack flows, or nlbwmon):
   -- accumulate daily bytes, 15-min activity buckets, per-minute history, and sparklines just like Wi-Fi stations
   if dt > 0 then

@@ -40,6 +40,7 @@ local M = { SCHEMA = 2 }
 -- a profile adds its firmware's own (quirks.hostname_ignore).
 M.JUNK_NAMES = { "^wlan%d+$", "^eth%d+$", "^br%-lan$", "^localhost$", "^localhost%.localdomain$" }
 function M.junk_name(hn, extra)
+  if not U.clean_name(hn) then return true end
   for _, l in ipairs({ M.JUNK_NAMES, extra or {} }) do
     for _, pat in ipairs(l) do if hn:match(pat) then return true end end
   end
@@ -71,7 +72,7 @@ end
 
 local function mdns(md)
   if not md then return nil end
-  local info = { name = md.n, model = md.m, maker = md.mf, services = md.s }
+  local info = { name = U.clean_name(md.n), model = md.m, maker = md.mf, services = md.s }
   if md.category then info.category = md.category end
   return info
 end
@@ -172,6 +173,7 @@ local function wired_port(L, x, mac)
   if require("lookout.probes.hosts_fdb").is_wifi(port) then return nil end
   return port
 end
+M.wired_port = wired_port
 
 -- LAN hosts that are not Wi-Fi stations of this router: from the neighbour table. With a bridge
 -- forwarding table (hosts_fdb) a host behind a wired port is "wired", with that port's rate when
@@ -399,6 +401,8 @@ function M.build(L, x)
   end
   for _, d in ipairs(devices) do
     identity.fill(L, d, floor(x.t))
+    local sample = L.devlat and L.devlat[d.mac]
+    if sample and not (L.privacy and L.privacy[d.mac]) and sample.ip == d.ip4 and x.t >= sample.at and x.t - sample.at < 60 then d.link.latency_ms = sample.ms end
     if L.privacy and L.privacy[d.mac] then
       d.private = true
       d.first_seen, d.act, d.sig_hist, d.spark_down_mbps = nil, nil, nil, nil
@@ -506,6 +510,7 @@ function M.build(L, x)
     setup = setup, health = health, vendor = vendor,
   }
   -- (added here, not in the constructor above: a router's document keeps its key order)
+  if st.deny then doc.adblock.deny = st.deny end
   if AB.upstream then doc.dns.upstream = AB.upstream end
   if uplink then doc.uplink = uplink end
   -- the other lookouts found on this network (peers.lua); absent when finding them is off

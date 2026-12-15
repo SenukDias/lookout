@@ -85,27 +85,54 @@ function M.parse_statm(s)
   if not res then return nil end
   return max(0, tonumber(res) - tonumber(shr)) * M.PAGE
 end
--- /proc/stat: total and busy ticks, interrupt + softirq ticks, and the number of cores
+-- Match statm's resident-minus-shared estimate. VmRSS alone includes mapped files
+-- and shared memory and would count the same pages in multiple services.
+function M.parse_status_private(s)
+  s = s or ""
+  local function kb(key) return tonumber(s:match(key .. ":%s*(%d+)") or "") end
+  local anon = kb("RssAnon")
+  if anon then return anon * 1024 end
+  local rss, files, shared = kb("VmRSS"), kb("RssFile"), kb("RssShmem")
+  if rss and files and shared then return max(0, rss - files - shared) * 1024 end
+end
+-- /proc/stat: total and busy ticks, interrupt + softirq ticks, per-core ticks, intr counter, and core count
 function M.parse_cpu(s)
   s = s or ""
   local l = s:match("^cpu%s+([^\n]+)"); if not l then return nil end
   local f = {}; for n in l:gmatch("%d+") do f[#f + 1] = tonumber(n) end
   local tot = 0; for i = 1, min(8, #f) do tot = tot + f[i] end
-  local cores = 0; for _ in s:gmatch("\ncpu%d+ ") do cores = cores + 1 end
-  return { total = tot, busy = tot - (f[4] or 0) - (f[5] or 0), irq = (f[6] or 0) + (f[7] or 0), cores = cores > 0 and cores or nil }
+  local user = (f[1] or 0) + (f[2] or 0)
+  local sys_t = f[3] or 0
+  local idle = (f[4] or 0) + (f[5] or 0)
+  local irq = (f[6] or 0) + (f[7] or 0)
+  local per_core = {}
+  for rest in s:gmatch("\ncpu%d+%s+([^\n]+)") do
+    local cf = {}; for n in rest:gmatch("%d+") do cf[#cf + 1] = tonumber(n) end
+    local ctot = 0; for i = 1, min(8, #cf) do ctot = ctot + cf[i] end
+    local cbusy = ctot - (cf[4] or 0) - (cf[5] or 0)
+    per_core[#per_core + 1] = { total = ctot, busy = cbusy }
+  end
+  local cores = #per_core
+  local intr = tonumber(s:match("\nintr%s+(%d+)"))
+  return { total = tot, busy = tot - idle, irq = irq, user = user, sys = sys_t, idle = idle,
+           intr = intr, per_core = per_core, cores = cores > 0 and cores or nil }
 end
 -- /proc/meminfo, in bytes: total, available, free, cache (handed back when needed), files (tmpfs
--- and shared memory: the RAM disk's files among them)
+-- and shared memory), slab, buffers/cached breakdown, and swap
 function M.parse_mem(s)
   s = s or ""
   s = "\n" .. s   -- each key at a line start: "Cached" is not "SwapCached"
   local function kb(k) return (tonumber(s:match("\n" .. k .. ":%s*(%d+)")) or 0) * 1024 end
   local total = kb("MemTotal"); if total <= 0 then return nil end
   local shm, free = kb("Shmem"), kb("MemFree")
-  local cache = max(0, kb("Buffers") + kb("Cached") - shm + kb("SReclaimable"))
+  local buffers, cached, sreclaim = kb("Buffers"), kb("Cached"), kb("SReclaimable")
+  local cache = max(0, buffers + cached - shm + sreclaim)
   -- kernels before 3.14 have no MemAvailable: free plus what the cache hands back
   local avail = s:find("\nMemAvailable:") and kb("MemAvailable") or free + cache
-  return { total = total, avail = avail, free = free, files = shm, cache = cache }
+  return { total = total, avail = avail, free = free, files = shm, cache = cache,
+           buffers = buffers, cached = cached, sreclaim = sreclaim,
+           slab = kb("Slab"), sunreclaim = kb("SUnreclaim"),
+           swap_total = kb("SwapTotal"), swap_free = kb("SwapFree") }
 end
 -- a script's name from /proc/<pid>/cmdline (NUL-separated): the interpreter's first argument that
 -- is not an option, when it is a plain path to a script; its last part only. Never anything else:
@@ -187,7 +214,10 @@ local function read_procs()
     if n:match("^%d+$") then
       local p = M.parse_stat(sys.readf("/proc/" .. n .. "/stat"))
       if p then
-        if not (p.kthread or p.ppid == 2 or p.pid == 2) then p.mem = M.parse_statm(sys.readf("/proc/" .. n .. "/statm")) end
+        if not (p.kthread or p.ppid == 2 or p.pid == 2) then
+          p.mem = M.parse_statm(sys.readf("/proc/" .. n .. "/statm"))
+            or M.parse_status_private(sys.readf("/proc/" .. n .. "/status"))
+        end
         procs[p.pid] = p
       end
     end
@@ -234,7 +264,31 @@ function M.split(cur, prev)
     local id = cur.procs[pid].group; g[id] = (g[id] or 0) + v
   end
   if room - used > 0.5 then g.sys = (g.sys or 0) + (room - used) end
-  return { el = el, busy = busy, g = g, p = pt }
+  local split_pct
+  if cur.cpu.user and prev.cpu.user then
+    split_pct = {
+      user = r1(max(0, cur.cpu.user - prev.cpu.user) / el * 100),
+      sys  = r1(max(0, cur.cpu.sys - prev.cpu.sys) / el * 100),
+      irq  = r1(net / el * 100),
+      idle = r1(max(0, cur.cpu.idle - prev.cpu.idle) / el * 100),
+    }
+  end
+  local core_pct
+  if cur.cpu.per_core and prev.cpu.per_core and #cur.cpu.per_core > 0 then
+    core_pct = {}
+    for i = 1, #cur.cpu.per_core do
+      local c1, c0 = cur.cpu.per_core[i], prev.cpu.per_core[i]
+      if c1 and c0 and c1.total > c0.total then
+        core_pct[i] = r1(min(100, max(0, c1.busy - c0.busy) / (c1.total - c0.total) * 100))
+      else
+        core_pct = nil -- no valid interval after a core comes online
+        break
+      end
+    end
+  end
+  local dt = cur.t and prev.t and (cur.t - prev.t)
+  local intr_s = (cur.cpu.intr and prev.cpu.intr and dt and dt > 0) and floor(max(0, cur.cpu.intr - prev.cpu.intr) / dt + 0.5) or nil
+  return { el = el, busy = busy, g = g, p = pt, split_pct = split_pct, core_pct = core_pct, intr_s = intr_s }
 end
 
 -- add a closed bucket to a history ring (pure): every series stays as long as h.t
@@ -296,7 +350,10 @@ function M.doc(t)
       local svc = 0
       for _, p in pairs(cur.procs) do svc = svc + (p.mem or 0) end
       out.mem = { total = m.total, avail = m.avail, free = m.free, cache = m.cache, files = m.files, services = svc,
-                  core = max(0, m.total - m.free - m.cache - m.files - svc) }
+                  core = max(0, m.total - m.free - m.cache - m.files - svc),
+                  buffers = m.buffers, cached = m.cached, sreclaim = m.sreclaim,
+                  slab = m.slab, sunreclaim = m.sunreclaim,
+                  swap_total = m.swap_total, swap_free = m.swap_free }
     end
     -- every group with time or memory, and its busiest processes
     local G = {}
@@ -324,9 +381,24 @@ function M.doc(t)
     end
     table.sort(out.groups, function(a, b) return a.id < b.id end)
     out.cpu_pct = w and r1(w.busy / w.el * 100) or nil
+    if w then
+      out.cpu_split = w.split_pct
+      out.cpu_cores = w.core_pct
+      out.intr_s = w.intr_s
+    end
   end
   out.load = loadavg()
   out.temp_c = SP.temp()
+  out.uptime_s = SP.uptime()
+  local ct_c = tonumber(sys.readf("/proc/sys/net/netfilter/nf_conntrack_count") or "")
+  local ct_m = tonumber(sys.readf("/proc/sys/net/netfilter/nf_conntrack_max") or "")
+  if ct_c or ct_m then out.conntrack = { count = ct_c, max = ct_m } end
+  if sys.statvfs then
+    local ov = sys.statvfs("/overlay")
+    local dp = (L and L.cfg and L.cfg.data_dir) or "/srv/lookout"
+    local usb = sys.statvfs(dp)
+    if ov or usb then out.storage = { overlay = ov, data = usb, data_path = dp } end
+  end
   for _, s in ipairs(M.SPECS) do local h = HIST[s.k]; out.hist[s.k] = { sec = s.sec, t = h.t, cpu = h.cpu, mem = h.mem, g = h.g } end
   return out
 end
@@ -366,7 +438,7 @@ function M.tick(t)
   if open and st.prev then
     -- the page just opened: answer from the last scan now rather than after the next one
     local f = not due and sys.stat(RUN .. "/perf.json")
-    if due or not f or t - f.mtime > 15 then sys.writef(RUN .. "/perf.json", json.stringify(M.doc(t))) end
+    if due or not f or t - f.mtime > M.SCAN_LIVE + 1 then sys.writef(RUN .. "/perf.json", json.stringify(M.doc(t))) end
   end
   if not due then return end
   if t - st.saved >= M.SAVE_EVERY then st.saved = t; M.save() end

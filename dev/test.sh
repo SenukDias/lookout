@@ -10,6 +10,17 @@ cd "$(dirname "$0")/.."
 NARGS=$#
 IMAGES=${LOOKOUT_IMAGES:-"lookout-test:25.12.6 lookout-test:24.10.4"}
 plat() { case "$1" in *24.10*) echo "--platform linux/aarch64_generic" ;; *) echo "" ;; esac; }
+image_ready() {
+  docker image inspect "$1" >/dev/null 2>&1 || return 1
+  # Earlier 24.10 images silently skipped the live AP tests. Refresh only our
+  # default tag, leaving custom LOOKOUT_IMAGES alone.
+  [ "$1" = lookout-test:24.10.4 ] || return 0
+  docker run --rm --platform linux/aarch64_generic "$1" sh -c \
+    'ucode -e "require(\"uloop\")" && opkg list-installed' 2>/dev/null |
+    awk '$1 == "uhttpd" { server = $3 }
+         $1 == "uhttpd-mod-ubus" { plugin = $3 }
+         END { exit !(server && server == plugin) }'
+}
 build() {
   case "$1" in
     *25.12*) docker build -q -t "$1" -f dev/openwrt-test/Dockerfile.25.12 dev/openwrt-test >/dev/null ;;
@@ -39,7 +50,10 @@ LIBSQL=""; HOOK=""
 rc=0
 first=1
 for img in $IMAGES; do
-  docker image inspect "$img" >/dev/null 2>&1 || { echo "building $img ..."; build "$img" || { echo "could not build $img"; rc=1; continue; }; }
+  if ! image_ready "$img"; then
+    echo "building $img ..."
+    if ! build "$img" || ! image_ready "$img"; then echo "could not prepare $img"; rc=1; continue; fi
+  fi
   echo "== $img"
   # --init: a real init reaps exited background processes (the rename test starts some)
   # shellcheck disable=SC2046

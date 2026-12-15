@@ -164,7 +164,7 @@ const devIcon = (d, s = 20, inSvg = false) => customIcon(deviceIcons.get(d.mac),
 
 /* ---------- state ---------- */
 const VIEWS = ['dash', 'ins', 'map', 'wifi', 'channels', 'topo', 'radios', 'aps', 'clients', 'vpn', 'flows', 'perf', 'logs', 'settings', 'sync', 'remote'];
-const S = { view: 'dash', ap: null, range: 'd1', series: 'wan', hi: null, show: { d: true, u: true, c: true }, sel: null, md: false, fopen: false, tab: 'logs', q: '', deviceSort: 'traffic', bands: {}, rband: 'all', types: {}, status: { on: true, off: false }, caps: {}, nets: {}, aps: {} };   // bands, nets, aps: connection, network and access point filters, key -> false when hidden
+const S = { view: 'dash', ap: null, range: 'd1', series: 'wan', hi: null, show: { d: true, u: true, c: true }, sel: null, md: false, fopen: false, tab: 'overview', q: '', deviceSort: 'traffic', bands: {}, rband: 'all', types: {}, status: { on: true, off: false }, caps: {}, nets: {}, aps: {} };   // bands, nets, aps: connection, network and access point filters, key -> false when hidden
 const root = document.documentElement;
 let D = null, failCount = 0, busy = false;
 /* Before the first answer the page shows what it showed last time. An access point is remembered
@@ -329,6 +329,7 @@ dlg.addEventListener('mousedown', e => { if (e.target === dlg) fin(null); });
 // POST op=login sets an HttpOnly cookie, so page scripts never hold the key. Any request answered
 // 401 brings this box up (call.js onAuth); requests and their failures are call.js's.
 function showKey(err) {
+  clearHistoryCache();
   deviceIcons = new Map();
   iconRequest = null;
   iconRetryAt = 0;
@@ -433,6 +434,12 @@ async function poll(force) {
           }
         }
         apNote(D.ap); prep();
+        const active = new Map();
+        for (const d of D.devices) {
+          const points = PM.sampleRates(deviceRates.get(d.mac) || [], d, D.ts);
+          if (points.length) active.set(d.mac, points);
+        }
+        deviceRates = active;
         // don't wipe text the user is selecting to copy; a selection left behind (15 s untouched, or the tab
         // just came back) no longer holds the page still, or it would never update again
         const s = getSelection();
@@ -587,6 +594,7 @@ const adUpd = { at: 0, focus: false };   // Update now: show it as running for a
 function drawAdSettings() {
   const a = adState(), q = D.dns.today;
   offCard($('adOn2').closest('.card2'), 'Ad blocker', a ? '' : D.why('adblock'), apOff('adblock')); offCard($('allowForm').closest('.card2'), 'Allowed domains', a ? '' : D.why('adblock'), apOff('adblock'));
+  $('sDeny').hidden = !a?.managed || a.engine === 'adguard';
   if (!a) return;
   const loading = a.on && a.busy && !a.count, busy = a.busy || Date.now() - adUpd.at < 4000, ro = !a.managed; $('adOn2').checked = a.on; $('adOn2').disabled = ro;
   $('allowForm').hidden = ro;
@@ -605,6 +613,8 @@ function drawAdSettings() {
       + (a.engine !== 'adguard' ? sRow('Router memory', '<span>About 17 MB while on</span>') : a.rss ? sRow('Router memory', `<span>About ${MBs(a.rss)} while on</span>`) : ''))
     + agRows(a)) && upd && $('adUpdate')) $('adUpdate').focus({ preventScroll: true });
   put('sAdMsg', a.msg ? esc(a.msg) : '');
+  put('denyList', a.deny.map(d => `<li><span class="dm sen">${esc(d)}</span><button class="btn2 ghost" data-undeny="${esc(d)}" aria-label="Remove ${esc(d)}">Remove</button></li>`).join(''));
+  $('denyList').hidden = !a.deny.length;
   const l = a.allow || [];
   put('alNote', ro ? 'set in AdGuard Home' : l.length ? `${plural(l.length, 'domain')}, never blocked` : 'never blocked');
   put('allowList', l.map(d => `<li><span class="dm" data-tip="${esc(esc(d))}">${esc(d)}</span>${ro ? '' : `<button class="btn2 ghost" data-unallow="${esc(d)}" aria-label="Block ${esc(d)} again">Block again</button>`}</li>`).join(''));
@@ -619,6 +629,7 @@ async function toggleAd(on) {
 const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 async function allowDomain(d, allow) {
   const a = D.adblock || {};
+  if (allow && a.deny?.includes(d)) return toast('Remove this domain from Blocked domains first.', 'bad');
   try {
     await call('x', 'adblock_allow', { domain: d, allow });
     a.allow = (a.allow || []).filter(x => x !== d).concat(allow ? [d] : []);
@@ -932,6 +943,8 @@ function drawAd() {
 }
 /* 6. access points (nodes[]): only once the owner named one, or confirmed another lookout working as one */
 // "1.8 ms" under Answering; when it is not: when it last answered
+// Some routers report only an upper bound for sub-millisecond replies.
+const deviceLatency = ms => ms == null ? '' : ms <= 1 ? '≤1 ms' : Math.round(ms) + ' ms';
 const apLat = n => n.latency_ms == null ? '' : `${n.latency_ms < 10 ? n.latency_ms.toFixed(1) : Math.round(n.latency_ms)} ms`;
 const apWhen = n => n.state === 'down' ? (n.last_ok ? `Last answered ${ago(n.last_ok)}` : 'Has not answered yet') : n.state === 'ok' ? (PM.apShares(n) && n.stations != null ? plural(n.stations, 'device') : apLat(n)) : '';
 const apAddr = n => n.ip || (n.why === 'no_address' ? 'Address not found' : 'Looking for its address');
@@ -999,13 +1012,30 @@ function drawFilters() {
   $('fToggle').textContent = n ? `Filters (${n})` : 'Filters'; $('fToggle').setAttribute('aria-expanded', S.fopen); $('fReset').hidden = !n;
   $('v-clients').classList.toggle('fopen', S.fopen); $('v-clients').classList.toggle('showd', S.md);
 }
+// Keep the target under a finger through pointerup and the subsequent click.
+let pressed = null, pressTimer;
+function releasePress() {
+  clearTimeout(pressTimer);
+  pressed = null;
+}
+$('v-clients').addEventListener('pointerdown', e => {
+  clearTimeout(pressTimer);
+  pressed = e.pointerId;
+  // A release outside the window can go unreported.
+  pressTimer = setTimeout(releasePress, 3000);
+});
+for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, e => {
+  if (e.pointerId === pressed) releasePress();
+}, true);
+window.addEventListener('blur', releasePress);
 function drawList() {
+  if (pressed != null) return;
   const held = overList || Date.now() - usedAt < 4000 || $('clist').contains(document.activeElement);
   if (!held || !ord.length) ord = [...D.devices].sort(byTraffic).map(d => d.mac);
   const v = visible();
   const net = v.length ? '' : netEmpty();
   $('clist').innerHTML = v.map(d => `<li data-dev="${esc(d.mac)}" tabindex="0" class="${d.mac === S.sel ? 'sel' : ''} ${d.offline ? 'offl' : ''} ${d.me ? 'me' : ''}" role="option" aria-selected="${d.mac === S.sel}">
-    <span class="st ${d.offline ? 'off' : d.blocked || vpnBlk(d) ? 'blk' : ''}"></span><span class="ic">${devIcon(d, 16)}</span><b>${esc(d._c.label)}</b>${d.me ? '<span class="you">You</span>' : ''}${netL(d)}${apL(d)}${vpnL(d)}<em>${d.blocked ? 'Blocked' : vpnBlk(d) && !d.offline ? 'No internet' : d.offline ? (d.last_seen ? ago(d.last_seen) : 'Offline') : d.down_bps == null ? (away(d) ? (onMain(d) ? 'Main router' : '—') : d.link === 'wired' ? 'Wired' : '—') : mbps(d._s ?? d._t) + ' Mbps'}</em><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></li>`).join('')
+    <span class="st ${d.offline ? 'off' : d.blocked || vpnBlk(d) ? 'blk' : ''}"></span><span class="ic">${devIcon(d, 16)}</span><span class="clientname"><span><b>${esc(d._c.label)}</b>${d.me ? '<span class="you">You</span>' : ''}</span><small>${esc([d.ip || d.ip6[0], !d.offline && (d.band ? d.band + ' GHz' : d.port)].filter(Boolean).join(' · '))}</small></span>${netL(d)}${apL(d)}${vpnL(d)}<em>${d.blocked ? 'Blocked' : vpnBlk(d) && !d.offline ? 'No internet' : d.offline ? (d.last_seen ? ago(d.last_seen) : 'Offline') : d.down_bps == null ? (away(d) ? (onMain(d) ? 'Main router' : '—') : d.link === 'wired' ? 'Wired' : '—') : mbps(d._s ?? d._t) + ' Mbps'}</em><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></li>`).join('')
     || net;
   const any = D.devices.length + D.offline.length, empty = $('cEmpty');
   $('clist').hidden = !v.length && !net;
@@ -1076,7 +1106,7 @@ function deviceHeading(d) {
     <span class="bigico">${devIcon(d, 28)}</span>
     <div><h2>${esc(c.label)}</h2>
       <p><button class="linkbtn dtype" data-act="rename" aria-haspopup="dialog" aria-label="${esc(type)} — edit name and type" title="Name and type">${esc(type)}
-        <svg class="li" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 16 17 3a2.8 2.8 0 0 1 4 4L8 20l-5 1Z"/></svg></button>${netOf(d)}${d.node && !d.offline ? ` · on ${esc(apName(d))}` : ''}
+        <svg class="li" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5 4 4M4 16 17 3a2.8 2.8 0 0 1 4 4L8 20l-5 1Z"/></svg></button>${netOf(d)}${d.node && !d.offline ? `<span class="aplocation">On ${esc(apName(d))}</span>` : ''}
         ${d.me ? '<span class="tag blu">This device</span>' : ''} ${d.blocked ? '<span class="tag red">Blocked</span>' : ''} ${state}</p>
       ${away(d) ? `<p class="dim small">${onMain(d) ? 'On the main router, not on this access point.' : 'On a cable here or on the main router. This access point can only tell for Wi-Fi.'}</p>` : ''}
     </div>
@@ -1230,34 +1260,242 @@ function roamCard(d) {
       <ol class="rmt" aria-label="Moves in the last 24 hours, newest first">${runs.slice(0, all ? runs.length : MAXR).map(row).join('')}</ol>${runs.length > MAXR ? `<button class="linkbtn blue rmall" data-roamall="${esc(d.mac)}">${all ? 'Show fewer' : `Show all ${runs.length}`}</button>` : ''}
     </div>`;
 }
+let deviceRates = new Map();
+function trafficChart(d) {
+  if (d.offline || d.private || !d.rate_src) return '';
+  const points = deviceRates.get(d.mac) || [];
+  const first = points.find(p => p.down != null || p.up != null);
+  const title = '<b>Live traffic</b>';
+  if (!first || first.ts === D.ts) return `<div class="card ratechart">${title}<p class="dim">${first ? 'Waiting for the next speed reading…' : 'No speed readings available.'}</p></div>`;
+  const span = Math.max(10, D.ts - first.ts);
+  const peak = Math.max(1, ...points.flatMap(p => [p.down || 0, p.up || 0]));
+  const unit = peak >= 1e6 ? 'Mbps' : 'Kbps', scale = peak >= 1e6 ? 1e6 : 1e3;
+  const step = 10 ** Math.floor(Math.log10(Math.max(1, peak / scale)));
+  const top = Math.ceil(peak / scale / step * 2) * step / 2;
+  const label = n => n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const line = (key, title) => {
+    let previous, path = '';
+    for (const point of points) {
+      if (point[key] == null) { previous = null; continue; }
+      const x = 600 * (1 - (D.ts - point.ts) / span), y = 108 * (1 - point[key] / (top * scale));
+      const join = previous && point.ts - previous.ts <= Math.max(8, D.interval_s * 3 || 0);
+      // A round, zero-length segment also shows isolated readings after gaps.
+      path += `${join ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}${join ? '' : 'h0'}`;
+      previous = point;
+    }
+    return path ? `<path class="${key}" vector-effect="non-scaling-stroke" d="${path}"><title>${title}</title></path>` : '';
+  };
+  const legend = key => points.some(p => p[key] != null) ? `<span class="chartkey ${key}">${key === 'down' ? 'Download' : 'Upload'}</span>` : '';
+  return `<div class="card ratechart">
+    <div class="charttitle">${title}${legend('down')}${legend('up')}</div>
+    <div class="rateplot">
+      <div class="rateaxis"><span>${label(top)} ${unit}</span><span>${label(top / 2)}</span><span>0</span></div>
+      <svg role="img" aria-label="Traffic over the last ${span} seconds, peak ${label(peak / scale)} ${unit}" viewBox="0 0 600 108" preserveAspectRatio="none">
+        <path class="raterules" vector-effect="non-scaling-stroke" d="M0 0H600 M0 54H600 M0 108H600"/>
+        ${line('down', 'Download')}${line('up', 'Upload')}
+      </svg>
+      <div class="ratetime"><span>${span} s ago</span><span>${Math.round(span / 2)} s ago</span><span>Now</span></div>
+    </div></div>`;
+}
+
+let historyRequest = null, historyEpoch = 0;
+function invalidateDays() {
+  historyEpoch++;
+  for (const key of Object.keys(DAYC)) delete DAYC[key];
+}
+function clearHistoryCache() {
+  invalidateDays();
+  deviceRates.clear();
+  resetRecords();
+}
+async function fetchDay(day, controller = new AbortController()) {
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    return await call('x', 'day', null, { date: day }, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const calendarDay = (ts, back = 0) => {
+  const date = new Date(ts * 1000);
+  date.setDate(date.getDate() - back);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+};
+const shortDate = day => new Date(day + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+// The router lists its current date last, even before the first save after midnight.
+function activityDay(back = 0) {
+  const last = D.days.at(-1);
+  const noon = Date.parse(last + 'T12:00:00') / 1000;
+  return calendarDay(Number.isFinite(noon) && Math.abs(noon - D.ts) < 129600 ? noon : D.ts, back);
+}
+function periodDays(range) {
+  if (range === 'today' || range === 'yesterday') return [activityDay(range === 'today' ? 0 : 1)];
+  if (range === 'week' || range === 'month') {
+    const start = activityDay(range === 'week' ? 6 : 29);
+    return D.days.filter(day => day >= start && day <= activityDay());
+  }
+  return [range];
+}
+// Only fetch dates while this view is open. A slow router sees one request at a time.
+async function readDeviceDay(day) {
+  if (historyRequest) return;
+  const request = new AbortController();
+  historyRequest = request;
+  const epoch = historyEpoch;
+  let entry;
+  try {
+    entry = await fetchDay(day, request);
+  } catch (error) {
+    entry = { _err: error.code === 'no data for that day' ? 'No saved data for this date.' : 'Could not read this date.' };
+  }
+  if (request !== historyRequest) return;
+  historyRequest = null;
+  if (epoch !== historyEpoch || !$('keybox').hidden) return;
+  DAYC[day] = { ...entry, _at: Date.now() };
+  const body = $('detail').querySelector('.recordbody'), device = D.byMac[S.sel];
+  if (body && device && !device.private && S.view === 'clients' && S.tab === 'activity') {
+    body.innerHTML = deviceRecords(device, true);
+  }
+}
+// Pause freezes the source rows, so changing search or sort still works.
+let recordsView;
+function resetRecords() {
+  historyRequest?.abort();
+  historyRequest = null;
+  recordsView = { query: '', sort: '', paused: false, source: [] };
+  S.recordLimit = 50;
+}
+resetRecords();
+function deviceRecords(d, bodyOnly = false) {
+  const logs = S.tab === 'logs', range = logs ? S.logRange : S.activityRange, live = range === 'live';
+  const opts = (field, label, value, choices) => `<select class="btn" data-record="${field}" aria-label="${label}">${choices.map(([key, text]) => `<option value="${esc(key)}"${key === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>`;
+  const events = logs ? PM.deviceLog(d, D.events, nodeNm) : [];
+  const dates = logs ? [...new Set(events.map(e => calendarDay(e.ts)))] : D.days.slice().sort().reverse();
+  const periods = [...(logs ? [['all', 'All events'], ['hour', 'Last hour']] : [['live', 'Live']]), ['today', 'Today'], ['yesterday', 'Yesterday'],
+    ...(logs ? [] : [['week', 'Last 7 days'], ['month', 'Last 30 days']]), ...dates.filter(day => /^\d{4}-\d\d-\d\d$/.test(day) && day < (logs ? calendarDay(D.ts, 1) : activityDay(1))).map(day => [day, shortDate(day)])];
+  if (!periods.some(([k]) => k === range)) periods.push([range, shortDate(range)]);
+  const kind = S.activityKind;
+  const head = logs ? '<b>Connectivity</b>' : opts('activityKind', 'Group activity by', kind, [['apps', 'Apps'], ['domains', 'Domains'], ['destinations', 'Destinations'], ['flows', 'Connections']]);
+  const view = recordsView;
+  const connection = kind === 'flows', destination = kind === 'destinations';
+  const sortBy = logs ? [['newest', 'Newest first'], ['oldest', 'Oldest first'], ['name', 'Event A–Z']]
+    : [...(connection && !live ? [['newest', 'Newest first'], ['oldest', 'Oldest first']] : []),
+      ...(destination && live ? [['connections', 'Most open']] : []),
+      ...((!live && kind !== 'domains') || (connection && D.has('flow_bytes')) ? [['bytes', 'Most data']] : []),
+      ...(!destination && !connection ? [['queries', 'Most lookups']] : []), ['name', 'Name A–Z']];
+  const sort = sortBy.some(([k]) => k === view.sort) ? view.sort : sortBy[0][0];
+  const prompt = logs ? 'Search events' : connection ? 'Search connections' : destination ? 'Search destinations' : kind === 'apps' ? 'Search apps' : 'Search domains';
+  const network = connection || destination;
+  const needsSites = kind === 'domains' || (!live && network);
+  const canRead = logs || ((!needsSites || D.sites) && (!live || D.has(network ? 'flows' : 'dns')));
+  const pause = (live && canRead) || (logs && ['all', 'hour', 'today'].includes(range));
+  if (!pause) view.paused = false;
+  const controls = `<div class="recbar">${head}${opts(logs ? 'logRange' : 'activityRange', 'Time period', range, periods)}
+    ${pause ? `<button type="button" class="btn" data-record-pause aria-label="${view.paused ? 'Resume' : 'Pause'} list updates">${view.paused ? 'Resume' : 'Pause'}</button>` : ''}</div>
+    ${canRead ? `<div class="recfilter"><input id="recordSearch" type="search" autocomplete="off" placeholder="${prompt}" aria-label="${prompt}" value="${esc(view.query)}">
+      ${opts('sort', 'Sort by', sort, sortBy)}</div>` : ''}`;
+  let noMatch = false;
+  function filter(records) {
+    if (!view.paused) view.source = records;
+    const found = PM.filterRecords(view.source, view.query, sort);
+    noMatch = !found.length && !!view.source.length;
+    return found;
+  }
+  const time = ts => `<time datetime="${new Date(ts * 1000).toISOString()}">${shortDate(calendarDay(ts))}<small>${clk(ts)}</small></time>`;
+  let rows = [], message = '', note = '';
+  if (logs) {
+    rows = filter(events.filter(e => range === 'all' || (range === 'hour' ? e.ts >= D.ts - 3600 : calendarDay(e.ts) === (range === 'today' || range === 'yesterday' ? calendarDay(D.ts, range === 'today' ? 0 : 1) : range))))
+      .map(e => `<li><span>${unitNb(esc(e.text))}</span>${time(e.ts)}</li>`);
+    if (!rows.length) message = range === 'all' ? 'No connection changes recorded yet.' : 'No connection changes in this period.';
+  } else {
+    let records = [];
+    if (needsSites && !D.sites) {
+      message = 'To record sites and destinations, turn on <button class="linkbtn blue" data-go="settings">per-device site lists</button> in Settings.';
+    } else if (live) {
+      if (network && !D.has('flows')) message = esc(D.why('flows'));
+      else if (!network && !D.has('dns')) message = esc(D.why('dns'));
+      else if (network) {
+        records = d.flows.map(([name, proto, port, size, app]) => ({ name, proto, port, bytes: D.has('flow_bytes') && num(size) ? size : null, app }));
+        if (kind === 'destinations') {
+          const counts = new Map();
+          for (const { name } of records) counts.set(name, (counts.get(name) || 0) + 1);
+          records = [...counts].map(([name, n]) => ({ name, connections: n, detail: plural(n, 'connection') }));
+        }
+      } else records = (kind === 'apps' ? d.apps : d.domains || []).map(([name, queries]) => ({ name, queries }));
+    } else {
+      const dates = periodDays(range);
+      // Finish the range before retrying a slow day. Keep results visible during retries.
+      const unread = dates.find(day => !DAYC[day]);
+      const next = unread || dates.find(day => (DAYC[day]._err || day === activityDay()) && Date.now() - DAYC[day]._at > 60000);
+      if (next) readDeviceDay(next);
+      if (unread) {
+        message = 'Loading history…';
+      } else {
+        const missing = dates.filter(day => DAYC[day]._err);
+        if (missing.length) note = dates.length === 1 ? DAYC[missing[0]]._err : `${plural(missing.length, 'saved day')} unavailable.`;
+        records = PM.deviceActivity(dates.map(day => DAYC[day].dev?.[d.mac]).filter(Boolean), kind);
+        if (network && records.length) note += ' Based on up to 150 recent traffic samples per day.';
+      }
+    }
+    records = filter(records);
+    rows = records.slice(0, S.recordLimit).map(r => {
+      const meta = [r.app, r.ip !== r.name && r.ip, r.proto && `${String(r.proto).toUpperCase()} ${r.port || ''}`, r.ts && `${shortDate(calendarDay(r.ts))}, ${clk(r.ts).replace(/ /g, '\u00a0')}`].filter(Boolean);
+      const count = r.queries == null ? '' : `${r.queries.toLocaleString()} ${r.queries === 1 ? 'lookup' : 'lookups'}`;
+      return `<li>${kind === 'apps' ? appTile(r.name, 16, 'mini') : ''}<span class="${kind !== 'apps' ? 'sen' : ''}">${esc(r.name)}${meta.length ? `<small>${meta.map(x => `<span class="recordpart">${esc(x)}</span>`).join(' · ')}</small>` : ''}</span><span>${r.bytes != null ? bytes(r.bytes) + (count ? `<small>${count}</small>` : '') : r.detail || count || '—'}</span></li>`;
+    });
+    if (!message && !rows.length && !note) message = live ? 'No recent activity.' : 'No saved activity in this period.';
+    if (records.length > rows.length) rows.push('<li><button class="linkbtn blue" data-record-more>Show more</button></li>');
+  }
+  if (noMatch) message = 'No matches. <button type="button" class="linkbtn blue" data-clear-records>Clear search</button>';
+  const body = `${message || note ? `<p class="dim">${message || note}</p>` : ''}<ul>${rows.join('')}</ul>`;
+  return bodyOnly ? body : `<div class="card records">${controls}<div class="recordbody">${body}</div></div>`;
+}
+function refreshRecordRows() {
+  const d = D.byMac[S.sel], body = $('detail').querySelector('.recordbody');
+  if (body && d && !d.private) body.innerHTML = deviceRecords(d, true);
+}
+$('detail').addEventListener('input', e => {
+  if (e.target.id !== 'recordSearch') return;
+  recordsView.query = e.target.value;
+  S.recordLimit = 50;
+  refreshRecordRows();
+});
+$('detail').addEventListener('change', e => {
+  const field = e.target.dataset.record;
+  if (!field) return;
+  if (field === 'sort') {
+    recordsView.sort = e.target.value;
+    S.recordLimit = 50;
+    return refreshRecordRows();
+  }
+  S[field] = e.target.value;
+  resetRecords();
+  drawDetail(true);
+  $('detail').querySelector(`[data-record="${field}"]`)?.focus({ preventScroll: true });
+});
 function drawDetail(force) {
+  if (!force && pressed != null) return;
   const d = D.byMac[S.sel], box = $('detail');
-  // (a select being used is not swapped under the pointer by the 2 s refresh; its change redraws with force)
-  if (!force && box.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
+  // Update readings without replacing an open menu or the search caret.
+  const focused = !force && d && d.mac === S.panelMac && !d.private && box.contains(document.activeElement);
+  const editing = focused && document.activeElement.matches('#recordSearch,select[data-record]');
+  if (focused && !editing && document.activeElement.tagName === 'SELECT') return;
   if (!d) { box.innerHTML = D.devices.length + D.offline.length ? '<div class="card pad dim">Pick a device from the list.</div>'
     : '<div class="card pad dnone"><b>No devices seen yet</b><p>Phones, laptops and TVs show up here within a minute of joining Wi-Fi or plugging in, with their speed' + (apOff('dns') ? ' and signal' : ', signal and apps') + '.</p></div>'; return; }
   const wifi = d.link === 'wifi', wired = d.link === 'wired', apn = wifi ? apOf(d) : null;
-  const r = (d.node ? D.apRadios.find(x => x.id === d.radio) : D.radios.find(x => x.band === d.band)) || {};
+  const r = (d.node ? D.apRadios.find(x => x.id === d.radio) : D.radios.find(x => x.id && x.id === d.radio) || D.radios.find(x => x.band === d.band)) || {};
   const act = d.act;
   const W = 1000, H = 110, sl = sigLines(d, W, H);
   const line = (a, f, cls) => a.length > 1 ? `<path d="${a.map((v, i) => `${i ? 'L' : 'M'}${(W - (a.length - 1 - i) * (W / 95)).toFixed(1)} ${(H - 6 - f(v) * (H - 16)).toFixed(1)}`).join(' ')}" class="${cls}"/>` : '';
   const am = Math.max(1, ...act);
   const health = act.length > 1 || sl ? `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${sl ? (sl.nodes ? 'Signal on each access point' : 'Signal') + (act.length > 1 ? ' and activity' : '') : 'Activity'}, last 24 hours">${(sl ? sl.svg : '') + line(act, v => v / am, 'ln-d')}</svg>${sl ? sl.ylab : ''}`
     : `<p>${d.rate_src || wifi ? 'The 24-hour chart fills in every 15 minutes.' : onMain(d) ? `No activity reading for this device: its traffic does not pass through this ${BOX()}.` : `No activity reading for this device: the ${BOX()} does not measure its traffic.`}</p>`;
-  // (a device's moves are listed in its Roaming card, not twice)
-  const evs = D.events.filter(e => e.who === d.mac && !(d.roams.length && e.kind === 'roam' && e.ts >= D.ts - 86400)).slice(-30).reverse();
-  const warnI = '<svg class="warn" viewBox="0 0 24 24" aria-label="Warning"><path d="M12 3 2 21h20L12 3zM12 10v4M12 17.5h.01"/></svg>';
-  const fb = D.has('flow_bytes'), noSites = !D.has('dns') ? esc(D.why('dns')) : d.domains == null ? 'Per-device site lists are off, so only app totals are kept. <button class="linkbtn blue" data-go="settings">Change in Settings</button>' : '';
-  const tabs = [['logs', 'Connectivity logs'], ...(apOff('flows') ? [] : [['flows', 'Connections']]), ...(apOff('dns') ? [] : [['doms', 'Talks to']])];
-  if (!tabs.some(t => t[0] === S.tab)) S.tab = 'logs';
-  const tbl = S.tab === 'logs'
-    ? `<table><thead><tr><th>Description</th><th class="r">When</th></tr></thead><tbody>${evs.map(e => `<tr><td>${e.kind === 'warn' ? warnI : ''}${unitNb(esc(e.text))}</td><td class="r dim nowrap">${ago(e.ts)}</td></tr>`).join('') || '<tr><td colspan="2" class="dim">Nothing logged for this device yet.</td></tr>'}</tbody></table>`
-    : S.tab === 'flows'
-    ? `<table><thead><tr><th>Destination</th><th>App</th><th>Protocol</th><th class="r">Port</th><th class="r"${fb ? '' : ` tabindex="0" data-tip="${esc(D.why('flow_bytes'))}"`}>Data</th></tr></thead><tbody>${D.has('flows') ? d.flows.map(f => `<tr><td class="brk">${esc(f[0])}</td><td>${f[4] ? `<span class="inl">${appTile(f[4], 10, 'mini')}${esc(f[4])}</span>` : '<span class="dim">—</span>'}</td><td>${esc(f[1]).toUpperCase()}</td><td class="r">${esc(f[2])}</td><td class="r nowrap">${fb && num(f[3]) ? bytes(f[3]) : '<span class="dim">—</span>'}</td></tr>`).join('') || '<tr><td colspan="5" class="dim">No open internet connections right now.</td></tr>' : `<tr><td colspan="5" class="dim">${esc(D.why('flows'))}</td></tr>`}</tbody></table>`
-    : `<table><thead><tr><th>Domain</th><th class="r">Lookups (recent)</th></tr></thead><tbody>${noSites ? `<tr><td colspan="2" class="dim">${noSites}</td></tr>` : d.domains.map(x => `<tr><td class="brk">${esc(x[0])}</td><td class="r">${esc(x[1])}</td></tr>`).join('') || `<tr><td colspan="2" class="dim">${D.dns.logging ? 'No lookups recently.' : 'Turns on with DNS logging.'}</td></tr>`}</tbody></table>`;
+  if (S.panelMac !== d.mac || d.private) resetRecords();
+  if (S.panelMac !== d.mac) Object.assign(S, { panelMac: d.mac, tab: 'overview', logRange: 'all', activityRange: 'live', activityKind: 'apps', recordLimit: 50 });
+  const tabs = [['overview', 'Overview'], ...(d.private ? [] : [['activity', 'Activity'], ['logs', 'Logs']]), ['controls', 'Controls']];
+  if (!tabs.some(([key]) => key === S.tab)) S.tab = 'overview';
   const cap = S.caps[d.mac], left = cap ? Math.ceil((cap - Date.now()) / 1000) : 0, canCap = D.has('capture'), canBlock = D.has('block');
   const hop = (ic, t, ...sub) => `<div class="hop"><div class="hi">${ic}</div><div class="hx"><b>${t}</b>${sub.filter(Boolean).map(x => `<span>${x}</span>`).join('')}</div></div>`;
-  const sx = box.querySelector('.tblwrap')?.scrollLeft || 0;
   const rate = v => d.offline || v == null ? '—' : mbps(v) + ' Mbps';
   const up = away(d), U = D.uplink || {}, bare = up && d.down_bps == null;   // bare: nothing about it is measured here
   const when = d.offline ? (d.last_seen ? 'Last seen ' + ago(d.last_seen) : 'Offline') : d.connected_s ? 'Connected ' + dur(d.connected_s) : d.first_seen ? 'First seen ' + ago(d.first_seen) : '';
@@ -1272,25 +1510,35 @@ function drawDetail(force) {
     : wired && d.node ? hop(svgI('ap'), esc(apName(d)), d.port ? `Cable, port ${esc(d.port)}` : 'Cable')
     : wired ? hop(svgI('eth'), 'Wired', d.port ? `Port ${esc(d.port)}` : 'Connected by cable')
     : hop(svgI('unknown'), 'Local network', D.has('wifi') ? 'Wi-Fi or cable, not known' : esc(D.why('wifi')));
+  const parents = !d.offline && !up ? PM.upstreamAps(apOf(d), D.nodeById) : [];
+  const chain = parents.map(({ node, port }) => `<div class="wire"></div>${hop(svgI('ap'), esc(node.name), 'Port ' + esc(port))}`).join('');
   const wire1 = wifi && d.tx_bps && !d.held ? Math.round(d.tx_bps / 1e6) + ' Mbps' : wired && d.speed_mbps ? d.speed_mbps + ' Mbps' : '';
   const usage = `Daily usage <svg class="li" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13"/></svg>`;
-  box.innerHTML = `
-    <div class="dnav">
-      <button class="linkbtn dback" data-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Devices</button>
-      <button class="linkbtn" data-k="mobile" data-usage="${esc(d.mac)}">${usage}</button>
-    </div>
-    <div class="card dhead">
+  const header = `
       ${deviceHeading(d)}
       <button class="btn dusage" data-k="desktop" data-usage="${esc(d.mac)}">${usage}</button>
       <div class="dstats">
         ${bare ? '' : `<span>Download<b>${rate(d.down_bps)}</b></span><span>Upload<b>${rate(d.up_bps)}</b></span>`}
         ${stats}
-      </div>
+      </div>`;
+  if (editing) {
+    box.querySelector('.dhead').innerHTML = header;
+    return refreshRecordRows();
+  }
+  box.innerHTML = `
+    <div class="dnav">
+      <button class="linkbtn dback" data-back><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>Devices</button>
+      <button class="linkbtn" data-k="mobile" data-usage="${esc(d.mac)}">${usage}</button>
     </div>
-    <div class="card path" role="group" aria-label="Path to the internet">
-      ${hop(devIcon(d), esc(d._c.label), esc(d.ip || d.ip6.find(a => !/^fe80:/i.test(a)) || '—'), `<span class="mono">${esc(d.mac)}</span>${isRandom(d.mac) ? ' (private)' : ''}`)}
+    <div class="card dhead">${header}</div>
+    <div class="devtabs" role="group" aria-label="Device sections">${tabs.map(([key, label]) => `<button data-tab="${key}" aria-pressed="${S.tab === key}">${label}</button>`).join('')}</div>
+    ${S.tab === 'activity' || S.tab === 'logs' ? deviceRecords(d) : ''}
+    <div class="devsection"${S.tab === 'overview' ? '' : ' hidden'}>
+    ${trafficChart(d)}
+    <div class="card path${parents.length ? ' chain' : ''}${parents.length > 1 || (parents.length && vpnDv(d)?.hop) ? ' longchain' : ''}" role="group" aria-label="Path to the internet">
+      ${hop(devIcon(d), esc(d._c.label), esc(d.ip || d.ip6.find(a => !/^fe80:/i.test(a)) || '—'), `<span class="mono">${esc(d.mac)}</span>${isRandom(d.mac) ? ' (private)' : ''}`, !d.offline && d.latency_ms != null ? `${deviceLatency(d.latency_ms)} to router` : '')}
       ${up ? `<div class="wire"></div>${hop(svgI('gw'), 'Main router', esc(U.gateway_ip4 || ''))}` : `<div class="wire dash"><span>${wire1}</span></div>
-      ${via}
+      ${via}${chain}
       <div class="wire"></div>
       ${hop(svgI(D.ap ? 'radio' : 'gw'), esc(D.router.model || Box()), esc(D.ap ? U.ip4 || D.router.lan_ip || '' : (segOf(d) || {}).ip4 || D.router.lan_ip || ''))}
       <div class="wire"><span>${num(D.wan.latency_ms.isp) && !D.bridge ? Math.round(D.wan.latency_ms.isp) + ' ms' : ''}</span></div>
@@ -1304,9 +1552,9 @@ function drawDetail(force) {
       <div class="appsrow"${apOff('dns') ? ' hidden' : ''}>${d.apps.slice(0, 8).map(([n, c]) => `<span title="${esc(n)}: ${esc(c)} lookups">${appTile(n, 10, 'mini')}${esc(n)} <em>${esc(c)}</em></span>`).join('') || `<span class="dim">${!D.has('dns') ? esc(D.why('dns')) : D.dns.logging ? 'No app traffic recently.' : 'App breakdown turns on with DNS logging.'}</span>`}</div>
     </div>`}
     ${d.roams.length ? roamCard(d) : ''}
+    </div>
+    <div class="devsection"${S.tab === 'controls' ? '' : ' hidden'}>
     <div class="card">
-      ${d.private ? '' : `${tabs.length > 1 ? `<div class="tabsx" role="tablist">${tabs.map(([k, l]) => `<button role="tab" data-tab="${k}" class="${S.tab === k ? 'on' : ''}" aria-selected="${S.tab === k}">${l}</button>`).join('')}</div>` : `<div class="hhead"><b>${tabs[0][1]}</b></div>`}
-      <div class="tblwrap"${tabs.length > 1 ? ' role="tabpanel"' : ''}>${tbl}</div>`}
       ${vpnCtl(d)}
       <div class="btns">
         ${d.offline || up ? '' : `<button class="btn" data-act="capture" ${left > 0 || !canCap ? 'aria-disabled="true"' : ''}${canCap ? '' : ` data-tip="${esc(D.why('capture'))}"`}>${left > 0 ? `Capturing… ${left} s` : 'Capture 30 seconds'}</button>`}
@@ -1322,8 +1570,7 @@ function drawDetail(force) {
       <div class="devprivacy-row"><div><b id="devPrivacyTitle">Privacy mode</b><p id="devPrivacyHelp">Pause history and cloud sync for this device. It still appears while connected.</p></div>
         <label class="sw"><input type="checkbox" role="switch" id="devPrivacy" aria-labelledby="devPrivacyTitle" aria-describedby="devPrivacyHelp"${d.private ? ' checked' : ''}${privacyPending.has(d.mac) ? ' disabled' : ''}><i aria-hidden="true"></i></label></div>
       <div class="devprivacy-row"><p>Erasing history does not delete copies already sent to cloud destinations.</p><button class="btn dng" data-act="erase_history"${privacyPending.has(d.mac) ? ' disabled' : ''}>Erase history</button></div>
-    </div>`;
-  if (sx && box.querySelector('.tblwrap')) box.querySelector('.tblwrap').scrollLeft = sx;
+    </div></div>`;
 }
 
 /* ---------- topology: fixed-size nodes on a tree, laid out to fit the width ---------- */
@@ -1377,12 +1624,15 @@ function drawTopo() {
       if (d._ap) { out += node(tx(c) + G / 2, y, NW, d._c.label, d._sub, gsvg(ICON.ap), null, '', `data-apgo="${esc(d._ap.id)}" tabindex="0" role="button" aria-label="${esc(`${d._c.label}, access point, ${d._sub}. Open its page`)}"`)
         .replace('class="node"', `class="node${d._ap.state === 'down' ? ' apdown' : ''}"`); return; }
       const at = away(d) ? (d.ip ? d.ip + ', ' : '') : d.held ? 'link unknown, ' : d.sig ? d.sig + ' dBm, ' : d.port ? d.port + ', ' : '';
-      out += node(tx(c) + G / 2, y, NW, d._c.label, d.down_bps == null ? at.replace(/, $/, '') || 'no speed reading' : `${at}↓ ${mbps(d.down_bps)} Mbps`, glyphFor(d), d.mac, d.me ? ' (you)' : ''); });
+      const speed = d.down_bps == null ? '' : `↓ ${mbps(d.down_bps)} Mbps`;
+      const latency = deviceLatency(d.latency_ms);
+      const sub = [latency || at.replace(/, $/, ''), speed].filter(Boolean).join(' · ');
+      out += node(tx(c) + G / 2, y, NW, d._c.label, sub || 'no speed reading', glyphFor(d), d.mac, d.me ? ' (you)' : ''); });
     return top + BUS + Math.ceil(n / cols) * (NH + RG);
   };
   all.forEach(g => g.bps = g.list.reduce((s, d) => s + d._t, 0));
   // bridge mode: the line enters here from the provider; the router is one of the devices below
-  const head = ap && !D.bridge ? ['Main router', [U.gateway_ip4, num(U.latency_ms) ? Math.round(U.latency_ms) + ' ms' : ''].filter(Boolean).join(', '), gsvg(ICON.gw)] : [ispName(), D.wan.ip4 || '', ispGlyph(20, true)];
+  const head = ap && !D.bridge ? ['Main router', [U.gateway_ip4, num(U.latency_ms) ? Math.round(U.latency_ms) + ' ms' : ''].filter(Boolean).join(', '), gsvg(ICON.gw)] : [ispName(), [D.wan.ip4, !D.bridge && num(D.wan.latency_ms.isp) ? Math.round(D.wan.latency_ms.isp) + ' ms' : ''].filter(Boolean).join(' · '), ispGlyph(20, true)];
   const self = [D.router.model || Box(), `${(ap && U.ip4) || D.router.lan_ip || ''}, ${localDevs().length} online`, gsvg(ap ? ICON.radio : ICON.gw)];
   const wanBps = (D.wan.down_bps || 0) + (D.wan.up_bps || 0);
   const rsub = g => g.r ? `Ch. ${g.r.channel}, ${g.r.width_mhz} MHz, ${g.list.length} online` : g === up ? plural(g.n, 'device')
@@ -1714,15 +1964,22 @@ async function drawDays() {
   let j = DAYC[dayPick];
   if (!j || ((j._err || dayPick === days[0]) && Date.now() - j._at > 6e4)) {
     if (!j) show('', '', '', empty('Loading daily usage…'));
-    if (dayBusy) return; dayBusy = true; const want = dayPick;
-    try { const r = await call('x', 'day', null, { date: want }); r._at = Date.now(); DAYC[want] = r; }
+    if (dayBusy) return;
+    dayBusy = true;
+    const want = dayPick, epoch = historyEpoch;
+    try {
+      const r = await fetchDay(want);
+      if (epoch === historyEpoch) DAYC[want] = { ...r, _at: Date.now() };
+    }
     catch (f) {
-      if (f.kind !== 'auth' && (!DAYC[want] || DAYC[want]._err)) {
+      if (epoch === historyEpoch && f.kind !== 'auth' && (!DAYC[want] || DAYC[want]._err)) {
         const missing = want === days[0] ? `Nothing saved for today yet. The ${BOX()} writes it every 30 minutes.` : 'No usage was saved for this day.';
         DAYC[want] = { _at: Date.now(), _err: f.code === 'no data for that day' ? missing : f.code === 'storage_read' ? say(f) : 'Could not load this day. Try again in a moment.' };
       }
-    }
-    dayBusy = false; if (S.view !== 'logs') return; if (want !== dayPick) return drawDays(); j = DAYC[want]; if (!j) return;
+    } finally { dayBusy = false; }
+    if (epoch !== historyEpoch || S.view !== 'logs') return;
+    if (want !== dayPick) return drawDays();
+    j = DAYC[want]; if (!j) return;
   }
   if (j._err) return show('', '', '', empty(j._err));
   $('dMore').disabled = !dayReady();
@@ -1976,11 +2233,12 @@ function drawSettings(force) {
   const hr = healthRows(r);
   put('sBars', [hr.cpu, hr.mem, ...hr.store, ...(apOff('flows') ? [] : [hr.conn])].map(({ sk: k, v, p, tip }, i) => { const val = esc(v) + (i || v === '—' ? '' : ' busy' + (num(r.load1) ? ', load ' + r.load1.toFixed(2) : ''));
     return `<div${tip ? ` tabindex="0" data-k="r${i}" data-tip="${tip}"` : ''}><span class="k">${k}</span><span class="v">${val}</span><span class="bar" role="img" aria-label="${k} ${p == null ? 'unknown' : Math.round(p) + '%'}"><b style="width:${p == null ? 0 : Math.max(1, p)}%" class="${p >= 90 ? 'r' : p >= 75 ? 'y' : ''}"></b></span></div>`; }).join(''));
-  const sitesTip = 'Keeps the list of sites each device looked up (Devices → Talks to, Logs → Top sites). Anyone with the dashboard key can read them. Off keeps only app totals.';
+  const sitesTip = 'Saves site lookups and recent connection samples, including destination addresses, in Devices → Activity. Anyone with the dashboard key can read them. Off keeps only app totals.';
   put('sData', (apOff('dns') ? '' : sRow('DNS logging', sSt(log ? 'ok' : 'off', log ? 'On' : 'Off'), log ? 'The router notes which apps and sites devices look up. App stats come from this.' : esc(D.why('dns')), 'dns')
     + `<div><span class="k" tabindex="0" data-k="sites" data-tip="${sitesTip}">Per-device site lists</span><span class="v"><span class="${log ? 'swst' : ''}${son && log ? '' : ' dimv'}">${!log ? 'Needs DNS logging' : son ? 'On' : 'Off'}</span><label class="sw"><input type="checkbox" id="sitesOn" role="switch" aria-label="Per-device site lists"${son ? ' checked' : ''}${log ? '' : ' disabled'}><i aria-hidden="true"></i></label></span></div>`)
     + sRow('Cloud sync', sSt(!s.on ? 'off' : bad ? 'slow' : 'ok', syncTxt(s)) + '<button class="btn2 ghost" data-go="sync" aria-label="Manage cloud sync">Manage</button>', !s.on ? `Nothing leaves the ${BOX()} until you add a destination.` : bad ? 'A destination is failing. lookout retries on its own. Open Manage to see why.' : (n => `Sending to ${n === 1 ? 'one destination' : n + ' destinations'}.`)((s.sinks || []).filter(x => x.on || x.enabled).length || 1), 'sync')
     + sRow('Dashboard footprint', `<span>${ndTxt(r)}</span>`, `Memory and storage lookout itself uses on the ${BOX()}.` + (num(r.self.written_today_bytes) ? ` Written to storage today: ${mb(r.self.written_today_bytes)}.` : ''), 'nd')
+    + sRow('Local history', '<button class="btn2 ghost dng" id="resetAll">Erase all history</button>', 'Remove saved activity and pending uploads for all devices.', 'reset')
     + sRow('Data last updated', `<span>${clk(D.ts)}</span>`, `Refreshes automatically from the ${BOX()}, slowing down on remote links.`, 'ts'));
   drawApSettings(); drawPeers();
   const l = D.devices.concat(D.offline).filter(d => d.blocked);
@@ -2195,11 +2453,20 @@ async function devicePrivacy(d, enabled) {
   }
   privacyPending.add(mac); drawDetail(true);
   try {
-    await (erase ? call('x', 'erase_history', { mac }) : call('x', 'device_privacy', { mac, enabled }));
-    if (erase || enabled) identity.forget(mac);
-    if (erase) for (const day of Object.values(DAYC)) if (day.dev) delete day.dev[mac];
+    let incomplete;
+    if (erase) {
+      try { await call('x', 'erase_history', { mac }); }
+      catch (f) {
+        if (f.code !== 'erase_days_incomplete' && f.code !== 'erase_incomplete') throw f;
+        incomplete = f;
+      }
+      // Even a partial erase changes the live state and any readable daily files.
+      invalidateDays();
+    } else await call('x', 'device_privacy', { mac, enabled });
+    if (erase || enabled) { identity.forget(mac); deviceRates.delete(mac); resetRecords(); }
+    if (incomplete) failed(incomplete, 'Erasure incomplete.');
     await poll(true);
-    toast(erase ? 'Device history erased' : enabled ? 'Privacy mode on' : 'Privacy mode off');
+    if (!incomplete) toast(erase ? 'Device history erased' : enabled ? 'Privacy mode on' : 'Privacy mode off');
   } catch (f) { failed(f); }
   finally {
     privacyPending.delete(mac);
@@ -2267,7 +2534,18 @@ document.addEventListener('click', e => {
   const rb = t.closest('#rChips .chip'); if (rb) { S.rband = rb.dataset.rb; drawRadioDevs(); return $('rChips').querySelector('.on')?.focus(); }
   const c = t.closest('#cTab .chip'); if (c) { S.series = c.dataset.s; S.hi = null; drawChartHead(); return drawChart(); }
   const lg = t.closest('#cLeg .lgt'); if (lg) { const k = lg.dataset.k; S.show[k] = !S.show[k]; drawChartHead(); drawChart(); return $('cLeg').querySelector(`[data-k="${k}"]`)?.focus(); }
-  const tb = t.closest('[data-tab]'); if (tb) { S.tab = tb.dataset.tab; drawDetail(); return document.querySelector(`#detail [data-tab="${S.tab}"]`)?.focus(); }
+  if (t.closest('[data-record-pause]')) {
+    recordsView.paused = !recordsView.paused;
+    drawDetail(true);
+    return $('detail').querySelector('[data-record-pause]')?.focus({ preventScroll: true });
+  }
+  if (t.closest('[data-clear-records]')) {
+    recordsView.query = $('recordSearch').value = '';
+    refreshRecordRows();
+    return $('recordSearch').focus();
+  }
+  if (t.closest('[data-record-more]')) { S.recordLimit += 50; return drawDetail(true); }
+  const tb = t.closest('[data-tab]'); if (tb) { if (S.tab !== tb.dataset.tab) resetRecords(); S.tab = tb.dataset.tab; drawDetail(true); return document.querySelector(`#detail [data-tab="${S.tab}"]`)?.focus(); }
   const a = t.closest('[data-act]'); if (a) return act(a.dataset.act);
   if (t.closest('[data-back]')) { const st = history.state; if (st && st.lk && st.md && st.from === 'clients') return history.back();
     S.md = false; drawFilters(); $('main').scrollTop = listTop; record(false); return (document.querySelector('#clist li.sel') || $('q')).focus({ preventScroll: true }); }
@@ -2283,6 +2561,9 @@ document.addEventListener('click', e => {
   }
   if (t.closest('[data-netall]')) { S.nets = {}; drawFilters.n = ''; drawFilters(); drawList(); return $('q').focus(); }
   const al = t.closest('[data-allow]'); if (al) return allowDomain(al.dataset.allow, true);
+  if (t.closest('#resetAll')) return resetAll();
+  const removeDomain = t.closest('[data-undeny]');
+  if (removeDomain) return denyDomain(removeDomain.dataset.undeny, false);
   const un = t.closest('[data-unallow]'); if (un) return allowDomain(un.dataset.unallow, false);
   const th = t.closest('#thSeg button'); if (th) return setTheme(th.dataset.th);
   if (t.closest('#agInstall')) return agInstall();
@@ -2345,6 +2626,37 @@ $('sIdx').addEventListener('click', e => { const a = e.target.closest('a'); if (
   const c = $(a.hash.slice(1)); c.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   (c.querySelector('h2') || c).setAttribute('tabindex', '-1'); (c.querySelector('h2') || c).focus({ preventScroll: true }); sIdx(); });   // (at the bottom already: no scroll follows)
 $('main').addEventListener('scroll', sIdx, { passive: true });
+async function resetAll() {
+  if (!await ask({ title: 'Erase all local history?', body: 'This permanently removes recorded activity, queued uploads and saved names and icons for offline devices. Your settings and copies already sent to the cloud stay in place. Recording starts again after a brief restart.', ok: 'Erase all history', danger: true })) return;
+  try {
+    await call('x', 'reset_all', {});
+    clearHistoryCache();
+    identity.clear();
+    location.reload();
+  } catch (error) { failed(error); }
+}
+async function denyDomain(domain, block) {
+  const a = D.adblock;
+  if (block && a.allow.includes(domain)) return toast('Remove this domain from Allowed domains first.', 'bad');
+  try {
+    await call('x', 'adblock_deny', { domain, block });
+    a.deny = a.deny.filter(v => v !== domain).concat(block ? [domain] : []);
+    if (block) $('denyIn').value = '';
+    drawAdSettings();
+    toast(block ? `${domain} is blocked` : `Removed ${domain} from blocked domains`);
+  } catch (error) { failed(error); }
+}
+$('denyForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const field = $('denyIn'), domain = field.value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
+  if (!DOMAIN.test(domain) || domain.length > 253) {
+    $('denyErr').textContent = 'Enter a domain like example.com.';
+    field.setAttribute('aria-invalid', 'true');
+    return field.focus();
+  }
+  denyDomain(domain, true);
+});
+$('denyIn').addEventListener('input', () => { $('denyErr').textContent = ''; $('denyIn').removeAttribute('aria-invalid'); });
 $('allowForm').addEventListener('submit', e => {
   e.preventDefault(); const d = $('allowIn').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/:].*$/, '');
   if (!DOMAIN.test(d) || d.length > 253) { $('allowErr').textContent = 'Enter a domain like example.com.'; $('allowIn').setAttribute('aria-invalid', 'true'); return $('allowIn').focus(); }
@@ -2382,7 +2694,7 @@ const apLeave = () => new Promise(res => { const st = history.state;
 const apKit = { go, back, leave: apLeave, toList: () => { S.ap = null; record(false); }, cur: () => S.view === 'aps' ? S.ap : null, view: () => S.view, refresh: () => poll(), gl, clk, durH, dayName, dbm, sigSt, sigPos, mbps, mbpsOr, nodeNm, andList, failed,
   brandSvg, BRAND, SIG_GOOD, clampTitles, nowS, Box: () => Box(), BOX: () => BOX(), AP_BLOCKED, ownName: () => ownName() };
 // the VPN page (vpn.js): its place in the history and the helpers it draws with
-const vpnKit = { go, refresh: () => poll(), failed, gl, bytes, isRandom, clampTitles, nowS, view: () => S.view, SHIELD: VPN_SHIELD };
+const vpnKit = { go, refresh: () => poll(), failed, gl, bytes, mbps, isRandom, clampTitles, nowS, view: () => S.view, SHIELD: VPN_SHIELD };
 window.LK = { ask, appTile, svgI, devIcon, drawBanner, D: () => D, ap: apKit, vpn: vpnKit, box: () => D ? BOX() : 'router', Box: () => D ? Box() : 'Router', boxed, isp: () => D && D.isp, homeCC: () => D && D.wan && D.wan.home_cc, logsFilter: null, chanBand: null,
   menus: { nodes: nodeMenu, day: () => D.days.slice().reverse().map(d => ({ t: dayName(d), on: d === dayPick, go: () => setDay(d) })),
     daymore: () => [{ t: 'Download usage totals (CSV)', go: dayDownload }],

@@ -186,6 +186,74 @@ function page(files, extra = {}) {
   return ctx;
 }
 
+/* ---------- device refresh and history ---------- */
+{
+  const app = read("router/www/app.js");
+  const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+  const handlers = {}, timers = new Set();
+  const listen = (name, fn) => { handlers[name] = fn; };
+  const P = page(["call.js"], {
+    addEventListener: listen, $: () => ({ addEventListener: listen, hidden: true, querySelector: () => null }),
+    setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn),
+    AbortController, S: {}, D: { byMac: {} }, DAYC: {}, deviceRates: new Map()
+  });
+  const pressed = vm.runInContext(part("let pressed =", "function drawList()") + "() => pressed", P);
+  handlers.pointerdown({ pointerId: 1 });
+  handlers.pointerdown({ pointerId: 2 });
+  handlers.pointerup({ pointerId: 1 });
+  check("devices: ignore a different pointer's release", pressed(), 2);
+  for (const expire of timers) expire();
+  check("devices: a lost release eventually allows refresh", pressed(), null);
+  for (const event of ["pointerup", "pointercancel", "blur"]) {
+    handlers.pointerdown({ pointerId: 3 });
+    handlers[event]({ pointerId: 3 });
+    check("devices: release and clear timer on " + event, [pressed(), timers.size], [null, 0]);
+  }
+
+  P.call = P.LOOKOUT_CALL.call;
+  vm.runInContext(part("let historyRequest =", "function deviceRecords("), P);
+  for (const phase of ["headers", "body"]) {
+    let signal;
+    P.fetch = (_, init) => {
+      signal = init.signal;
+      const stall = () => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      return phase === "headers" ? stall() : { ok: true, status: 200, json: stall };
+    };
+    const pending = P.readDeviceDay(phase);
+    await Promise.resolve();
+    for (const expire of timers) expire();
+    await pending;
+    ok("activity: abort stalled " + phase + " without caching empty data", signal.aborted && P.DAYC[phase]._err);
+  }
+  const reads = [];
+  P.fetch = (_, init) => new Promise(resolve => { reads.push({ resolve, signal: init.signal }); });
+  const old = P.readDeviceDay("old");
+  P.resetRecords();
+  ok("activity: changing range cancels the outstanding read", reads[0].signal.aborted);
+  const current = P.readDeviceDay("current");
+  const response = { ok: true, status: 200, json: async () => ({ dev: { a: 1 } }) };
+  reads[0].resolve(response);
+  await old;
+  check("activity: obsolete responses cannot refill the cache", P.DAYC.old, undefined);
+  P.readDeviceDay("duplicate");
+  check("activity: an obsolete response cannot release the new request", reads.length, 2);
+  reads[1].resolve(response);
+  await current;
+  check("activity: a new range succeeds after a timeout and cancellation", [P.DAYC.current.dev, timers.size], [{ a: 1 }, 0]);
+
+  const notices = [];
+  let polls = 0;
+  Object.assign(P, {
+    ask: async () => true, drawDetail() {}, identity: { forget() {} }, poll: () => polls++,
+    failed: f => notices.push(P.LOOKOUT_CALL.say(f)), toast: message => notices.push(message),
+    fetch: async () => ({ ok: false, status: 400, json: async () => ({ error: "erase_days_incomplete" }) })
+  });
+  vm.runInContext(part("const privacyPending =", "async function act("), P);
+  await P.devicePrivacy({ mac: "a", _c: { label: "Device" } });
+  check("erase: partial erasure invalidates cached days and refreshes state", [P.DAYC, polls], [{}, 1]);
+  ok("erase: only the incomplete erasure warning appears", notices.length === 1 && notices[0].includes("daily files"));
+}
+
 /* ---------- coverage ---------- */
 {
   let click, input, now = 10000, resolveRead;
@@ -1489,6 +1557,53 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
     const slug = v => v in arms ? arms[v] : arms["*"] === "$1" ? v : undefined;
     check(`${f}: slug() gives SLUG's address for every view`, Object.keys(SLUG).map(slug), Object.values(SLUG));
   }
+}
+
+{
+  const M = page(["model.js"]).LOOKOUT_MODEL;
+  const d = { mac: "aa", roams: [[300, "a", "b"], [900, "b", "a"]] };
+  const log = M.deviceLog(d, [{ ts: 301, kind: "roam", who: "aa" }, { ts: 500, who: "bb" }], id => id);
+  check("device logs merge the same move once and keep other devices out", log.map(e => e.ts), [900, 301]);
+  const days = [{ app: { Music: 2 }, ab: { Music: 400 }, flw: [[25, "Music", "music.example", "203.0.113.2", "tcp", 443, 300, 100]] },
+    { app: { Music: 9 }, flw: [[75, "", "", "203.0.113.2", "udp", 443, 70, 20]] }];
+  check("historical bytes and lookups have different units", M.deviceActivity(days, "apps"), [{ name: "Music", queries: 11, bytes: 400 }]);
+  check("no made-up domain history", M.deviceActivity(days, "domains"), []);
+  check("remote destination data totals both directions", M.deviceActivity(days, "destinations"), [{ name: "203.0.113.2", bytes: 490 }]);
+  const legacy = [{ dst2: {}, flw: [[25, "", "host.example", "192.168.1.2", "tcp", 443, 7, 5]] }];
+  check("legacy source address is not a destination", M.deviceActivity(legacy, "destinations"), [{ name: "host.example", bytes: 12 }]);
+  check("legacy source address hidden in connection row", M.deviceActivity(legacy, "flows")[0].ip, "");
+  check("sample order and host fallback", M.deviceActivity(days, "flows").map(r => r.name), ["203.0.113.2", "music.example"]);
+}
+
+{
+  const M = page(["model.js"]).LOOKOUT_MODEL;
+  const d = { down_bps: 0, up_bps: 100 };
+  const prior = M.sampleRates([], d, 10);
+  check("zero download is measured", prior, [{ ts: 10, down: 0, up: 100 }]);
+  check("duplicate snapshot replaces one point", M.sampleRates(prior, d, 10), prior);
+  check("missing samples leave gaps", M.sampleRates(prior, {}, 70)[1], { ts: 70, down: null, up: null });
+  check("discard readings older than a minute", M.sampleRates(prior, d, 71).length, 1);
+  for (const state of ["private", "offline"])
+    check("forget samples once " + state, M.sampleRates(prior, { ...d, [state]: true }, 11), []);
+
+  const root = { self: true }, garage = { parent: { node: "root" } };
+  const office = { parent: { node: "garage", port: "lan3" } };
+  const nodes = { office, garage, root };
+  check("parent owns the port and router appears only once", M.upstreamAps(office, nodes), [{ node: garage, port: "lan3" }]);
+  check("missing upstream AP", M.upstreamAps(office, {}), []);
+  garage.parent.node = "office";
+  check("ignore AP cycles", M.upstreamAps(office, nodes).length, 1);
+
+  const source = [{ name: "Unmeasured", ts: 3 }, { name: "Host 10", app: "Music", ts: 1, bytes: 0 },
+    { name: "Host 2", ip: "192.0.2.5", port: 443, proto: "TCP", ts: 2, bytes: 8 }];
+  const names = (q, sort) => M.filterRecords(source, q, sort).map(r => r.name);
+  check("sort measured zero above unknown", names("", "bytes"), ["Host 2", "Host 10", "Unmeasured"]);
+  check("case insensitive app search", names(" MUSIC ", "name"), ["Host 10"]);
+  check("natural ordering", names("host", "name"), ["Host 2", "Host 10"]);
+  for (const q of ["443", "tcp", "192.0.2"]) check("search connection " + q, names(q, "name"), ["Host 2"]);
+  check("search event text", M.filterRecords([{ text: "Moved to Office" }], "office", "oldest").length, 1);
+  check("chronological ordering", names("", "oldest"), ["Host 10", "Host 2", "Unmeasured"]);
+  check("paused source order survives sorting", source.map(r => r.ts), [3, 1, 2]);
 }
 
 console.log(failed ? `ui: ${failed} of ${n} failed` : `ui: ${n} passed`);

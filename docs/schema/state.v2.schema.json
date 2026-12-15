@@ -554,6 +554,7 @@
             "null"
           ]
         },
+        "deny": { "type": "array", "items": { "type": "string" } },
         "allow": {
           "type": "array",
           "items": {
@@ -1753,6 +1754,7 @@
         "inactive_ms": {
           "$ref": "#/$defs/bytes"
         },
+        "latency_ms": { "type": "number", "minimum": 0 },
         "connected_s": {
           "$ref": "#/$defs/count"
         },
@@ -2236,7 +2238,7 @@
         },
         "dev": {
           "type": "string",
-          "description": "set up outside lookout: the device it uses (tun0, wg0, tailscale0)"
+          "description": "Network interface for managed or external connections (lkvpn1, tun0, wg0, tailscale0)"
         },
         "why": {
           "enum": ["ts_off", "other_exit", "not_set"],
@@ -2258,6 +2260,10 @@
           "$ref": "#/$defs/ts",
           "description": "when it entered this state (as lookoutd saw it)"
         },
+        "ip4": { "type": "string" },
+        "endpoint": { "type": "string" },
+        "down_bps": { "type": "number", "minimum": 0 },
+        "up_bps": { "type": "number", "minimum": 0 },
         "handshake": {
           "$ref": "#/$defs/ts",
           "description": "WireGuard: the last handshake; absent: none yet"

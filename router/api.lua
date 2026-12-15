@@ -510,10 +510,10 @@ local OPS = {
   sync_client = { method = "POST", action = "sync_client" },
   sync_test = { method = "POST", action = "sync_test" },
   rename = { method = "POST", action = "rename" }, block = { method = "POST", action = "block" },
-  device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" },
+  device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" }, reset_all = { method = "POST", action = "reset_all" },
   unblock = { method = "POST", action = "unblock" }, capture = { method = "POST", action = "capture" },
   adblock = { method = "POST", action = "adblock" }, adblock_update = { method = "POST", action = "adblock_update" },
-  adblock_allow = { method = "POST", action = "adblock_allow" },
+  adblock_allow = { method = "POST", action = "adblock_allow" }, adblock_deny = { method = "POST", action = "adblock_deny" },
   -- the Map page's location table; AdGuard Home in place of the built-in list, back, its sign-in
   geo_update = { method = "POST", action = "geo_update" },
   -- Settings › Updates: check the download site for a newer lookout now

@@ -94,7 +94,7 @@ function M.fill(L, d, now)
   local mac = d.mac
   local owner = d.ip4 and L.lease_owners and L.lease_owners[d.ip4]
   if owner and owner ~= mac then d.host = nil end
-  d.host = d.host or (L.lease_names and L.lease_names[mac])
+  d.host = (L.lease_names and L.lease_names[mac]) or d.host
   local r = L.P and L.P.device_meta and L.P.device_meta[mac]
   if not r or (L.privacy and L.privacy[mac]) then return end
   if changed(r.host, d.host) or (d.mdns and (changed(r.model, d.mdns.model) or changed(r.maker, d.mdns.maker))) then return end

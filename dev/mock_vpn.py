@@ -195,7 +195,11 @@ class Vpn:
         e['dns4'] = list(c['dns4']); e['since'] = int(c['since'])
         e['devices'] = sum(1 for d in self.devs.values() if d['via'] == c['id'])
         st, age = c['state'], now - c['since']
+        if c.get('owned'): e['dev'] = 'lkvpn' + c['id'][1]
+        if st in ('down', 'off', 'missing'): e.pop('ip4', None)
         if c['kind'] == 'wireguard' and st in ('up', 'stalled', 'needs_firewall', 'connecting'):
+            e['endpoint'] = '203.0.113.%d:51820' % (24 + int(c['id'][1]))
+            if st == 'up': e.update(down_bps=1_440_000, up_bps=176_000)
             if st == 'connecting': e['rx_bytes'], e['tx_bytes'] = 0, int(age / 5) * 148   # a handshake try every 5 s, no answer
             else:
                 frozen = st == 'stalled'

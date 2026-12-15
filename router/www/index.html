@@ -152,7 +152,7 @@ input[type=checkbox]{accent-color:var(--blue); margin:0; width:15px; height:15px
 .you{flex:none; font-style:normal; font-size:11px; font-weight:600; line-height:1; padding:3px 6px; border-radius:999px; background:var(--t1); color:var(--card)}
 .clist li.me{box-shadow:inset 3px 0 0 var(--blue)}
 .tag.blu{background:rgba(0,111,255,.14); color:var(--blue)}
-.node.me rect{stroke:var(--blue); stroke-width:2}
+.node.me > rect{stroke:var(--blue); stroke-width:2}
 .clist li em{margin-left:auto; font-style:normal; color:var(--t3); font-size:12px; white-space:nowrap; padding-left:6px}
 .clist li.offl b{color:var(--t2)}
 .clist li.empty-li{color:var(--t3); cursor:default; background:none}
@@ -270,11 +270,11 @@ td.r,th.r{text-align:right}
 @media (max-width:600px){ .vh .leg{gap:8px; margin:8px 0 4px} }   /* phone: the legend wraps under the title with room to breathe */
 #topoBox{padding:16px; overflow:hidden}
 svg.topo{display:block}
-.node rect{fill:var(--card); stroke:var(--line-2)}
+.node > rect{fill:var(--card); stroke:var(--line-2)}
 .node .nt{fill:var(--t1); font-size:12px; font-family:var(--font); font-weight:500} .node .ns{fill:var(--t3); font-size:11px; font-family:var(--font)}
 .node svg.li{color:var(--t2)}
-.node:is([data-dev],[data-upf]){cursor:pointer} .node:is([data-dev],[data-upf]):hover rect{stroke:var(--blue)}
-.node:focus{outline:none} .node:focus-visible rect{stroke:var(--blue); stroke-width:2}
+.node:is([data-dev],[data-upf]){cursor:pointer} .node:is([data-dev],[data-upf]):hover > rect{stroke:var(--blue)}
+.node:focus{outline:none} .node:focus-visible > rect{stroke:var(--blue); stroke-width:2}
 .link{fill:none; stroke:var(--line-2); stroke-width:1.5}
 .flow{fill:none; stroke-width:2; stroke-linecap:round; stroke-dasharray:2 10; animation:dash linear infinite}
 .flow.f5{stroke:var(--blue)} .flow.f24{stroke:var(--cyan)} .flow.fw{stroke:var(--green)} .flow.fhot{stroke:var(--yellow)}
@@ -437,14 +437,14 @@ dialog::backdrop{background:var(--shade)}
    and the value or control on the right. A sticky section index sits beside the column on wide screens. */
 [data-redesign] #v-settings .col{grid-template-columns:168px minmax(0,720px); justify-content:center; column-gap:48px; row-gap:0; padding-top:24px}
 [data-redesign] #v-settings .scol.scol{display:contents}   /* beats the 1100/760 px column rules in views.css */
-[data-redesign] #sRouter{order:1} [data-redesign] #sRes{order:2} [data-redesign] #sUpd{order:3} [data-redesign] #sAd{order:4} [data-redesign] #sAllow{order:5}
+[data-redesign] #sRouter{order:1} [data-redesign] #sRes{order:2} [data-redesign] #sUpd{order:3} [data-redesign] #sAd{order:4} [data-redesign] #sAllow{order:5} [data-redesign] #sDeny{order:5}
 [data-redesign] #sBlk{order:6} [data-redesign] #sRec{order:7} [data-redesign] #sRemoteC{order:8} [data-redesign] #sAps{order:9} [data-redesign] #sPeers{order:10} [data-redesign] #sSetup{order:11} [data-redesign] #sBrowser{order:12}
 [data-redesign] #v-settings .scol > .card2,[data-redesign] #v-settings #sBrowser{grid-column:2; position:relative; margin:68px 0 0; padding:0 16px; gap:0;
   background:var(--tile); border-radius:12px; box-shadow:0 0 0 1px var(--hair), 0 1px 2px rgba(0,0,0,.04); scroll-margin-top:64px}
 [data-redesign] #v-settings #sRouter{margin-top:40px}
-[data-redesign] #v-settings :is(#sRes,#sAllow){margin-top:44px}   /* a part of the section above: 16px gap, smaller title */
-[data-redesign] #v-settings :is(#sRes,#sAllow) > .th{min-height:20px}
-[data-redesign] #v-settings :is(#sRes,#sAllow) > .th h2{font-size:13px; color:var(--t2)}
+[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny){margin-top:44px}   /* a part of the section above: 16px gap, smaller title */
+[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny) > .th{min-height:20px}
+[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny) > .th h2{font-size:13px; color:var(--t2)}
 [data-redesign] #v-settings .card2 > .th{position:absolute; left:16px; right:16px; bottom:calc(100% + 8px); min-height:28px}
 [data-redesign] #v-settings .card2 > .th h2{font-size:15px; line-height:20px}
 /* rows */
@@ -649,6 +649,7 @@ dialog::backdrop{background:var(--shade)}
         <div class="fbar">
           <button class="xpill" data-menu="when" id="mWhen" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><span>Today</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <button class="xpill" data-menu="mdev" id="mDev" aria-haspopup="menu" aria-expanded="false"><span class="dic" aria-hidden="true" style="display:contents"></span><span>All devices</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <select class="xpill" id="mHomeCc" aria-label="Home country" title="Home country for this map"><option value="">Home country (auto)</option></select>
           <span class="sp"></span><span class="pqs" id="mPq" role="status" aria-live="polite" tabindex="0"></span>
         </div>
         <div id="mapBody" style="display:contents"></div>
@@ -798,6 +799,13 @@ dialog::backdrop{background:var(--shade)}
             <p class="red2" id="allowErr" role="alert"></p>
             <ul class="rows" id="allowList"></ul>
             <div class="nod" id="allowNone" hidden>None yet.</div>
+          </div>
+          <div class="card2" id="sDeny" hidden>
+            <div class="th"><h2>Blocked domains</h2></div>
+            <p class="note">These domains stay blocked even when the ad blocker is off.</p>
+            <form class="allowf" id="denyForm" novalidate><input class="xin" id="denyIn" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="example.com" aria-label="Domain to block" aria-describedby="denyErr"><button class="btn2 ghost" type="submit">Block</button></form>
+            <p class="red2" id="denyErr" role="alert"></p>
+            <ul class="rows" id="denyList"></ul>
           </div>
         </div>
         <div class="scol c3">

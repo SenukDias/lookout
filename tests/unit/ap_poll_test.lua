@@ -1,9 +1,9 @@
 -- router/ap-poll.lua against real daemons: the test image's ubusd, rpcd (session, ACLs, crypt) and
 -- uhttpd with uhttpd-mod-ubus, set up by aps.setup_command exactly as the owner would paste it.
 -- The images have no radios and no hostapd, so the system, iwinfo and hostapd.* objects come from
--- tests/lib/fake-ap.uc (the synthetic answers in tests/fixtures/aps/): published on their own in
--- 25.12; in 24.10 (no ucode uloop module) loaded into rpcd, where rpcd's real iwinfo answers
--- (no wireless interfaces, so no stations there). What is real here: sign-in
+-- tests/lib/fake-ap.uc (synthetic answers in tests/fixtures/aps/). Both test images run it
+-- standalone. Images without uloop can load it in rpcd and use rpcd's real iwinfo instead.
+-- What is real here: sign-in
 -- with the generated $5$ hash, the ACL file and its wildcard, session expiry and the -32002 that
 -- follows, the legacy POST /ubus answers and batches, a missing hostapd object (-32000), a wrong
 -- password ([6]), no ubus plugin (404), redirect_https (307), the unsigned `list`.

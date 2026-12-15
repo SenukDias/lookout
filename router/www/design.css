@@ -499,3 +499,121 @@
 @media (max-width:760px){
   :root[data-redesign] #v-settings .ssel{height:36px; font-size:16px; width:100%; max-width:100%}
 }
+
+/* Devices: keep the actions in the same place across all four sections. */
+[data-redesign] #detail .devsection:not([hidden]){display:contents}
+[data-redesign] #detail .devsection[hidden]{display:none}
+[data-redesign] #detail .devtabs{display:flex;gap:4px;align-self:flex-start;max-width:100%;flex:none}
+[data-redesign] #detail .devtabs button{background:none;color:var(--t2);border:0;border-radius:8px;font:inherit;font-size:13px;font-weight:500;min-height:32px;padding:0 14px;cursor:pointer}
+[data-redesign] #detail .devtabs button:hover{background:var(--hover);color:var(--t1)}
+[data-redesign] #detail .devtabs button[aria-pressed=true]{background:var(--soft);color:var(--t1);font-weight:600}
+[data-redesign] #detail .records{padding:16px 20px 8px}
+[data-redesign] #detail .recbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:12px}
+[data-redesign] #detail .recbar select{max-width:50%;min-width:0;font-size:13px;padding:0 8px}
+[data-redesign] #detail .records ul{list-style:none;padding:0;margin:0}
+[data-redesign] #detail .records li{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+[data-redesign] #detail .records li>:last-child{flex:none;margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+[data-redesign] #detail .records :is(time,small){color:var(--t2);font-size:12px;display:block}
+[data-redesign] #detail .records p{margin:4px 0 12px;font-size:13px;line-height:1.5}
+@container (max-width:520px){
+  [data-redesign] #detail .devtabs{width:100%}
+  [data-redesign] #detail .devtabs button{flex:1;padding:0 4px;font-size:12px;min-height:36px}
+  [data-redesign] #detail .records{padding:12px 12px 4px}
+  [data-redesign] #detail .recbar select{min-height:36px}
+}
+[data-redesign] #v-clients .clist .clientname{min-width:0;display:grid;gap:4px;line-height:1.35}
+[data-redesign] #v-clients .clientname small{font-size:12px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+[data-redesign] #v-clients .clist li[data-dev]{padding-block:9px}
+[data-redesign] #v-clients .clist li em{color:var(--t2);padding-left:0}
+[data-redesign] #detail .unow{padding-bottom:16px}
+[data-redesign] #detail .unow .unote:last-child{margin-bottom:0}
+[data-redesign] #detail .hop .hx span.mono{display:inline}
+[data-redesign] #v-perf .pfdetails{display:flex;gap:8px;flex-wrap:wrap}
+[data-redesign] #v-perf .pfdetails button[aria-expanded=true] svg{transform:rotate(180deg)}
+[data-redesign] #v-perf #pfReadings:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:16px;width:100%;margin:8px 0 0;padding-block:16px;border-block:1px solid var(--line)}
+[data-redesign] #v-perf #pfReadings dt{font-size:12px;color:var(--t2)}
+[data-redesign] #v-perf #pfReadings dd{font-size:15px;font-variant-numeric:tabular-nums;font-weight:500;margin:4px 0 0}
+[data-redesign] #v-clients .clientname>span{display:flex;align-items:center;gap:4px;min-width:0}
+[data-redesign] #detail .records li small,[data-redesign] #detail .hop .hx>span{margin-top:4px;line-height:1.35}
+:root[data-redesign] #v-perf .pfdetails .btn2{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;padding:0 10px}
+:root[data-redesign] #v-map #mHomeCc{width:auto;max-width:175px;padding:0 8px;cursor:pointer}
+@media(max-width:760px){
+  :root[data-redesign] #v-perf :is(.pfdetails .btn2,.chips .chip),:root[data-redesign] #v-map #mHomeCc{min-height:36px}
+  :root[data-redesign] #v-perf .pfdetails .btn2{flex:1;padding-inline:6px}
+  :root[data-redesign] #v-map .fbar{flex-wrap:wrap}
+}
+@media(max-width:520px){
+  :root[data-redesign] #v-perf .pfnow>div:nth-child(3){grid-column:1/-1;display:flex;align-items:center;gap:8px}
+  :root[data-redesign] #v-perf .pfnow>div:nth-child(3) .note{display:none}
+  :root[data-redesign] #v-perf .pfnow>div:nth-child(3) :is(.xbig,.u){font-size:14px;line-height:1.4;color:var(--t1);letter-spacing:normal}
+}
+[data-redesign] #detail .recordpart{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+
+[data-redesign] #detail .aplocation{display:block;margin-top:4px}
+:root[data-redesign] #detail .dtitle .dtype{line-height:1.4}
+:root[data-redesign].redact :is(#detail #recordSearch,#allowIn,#denyIn):not(:placeholder-shown){color:transparent;text-shadow:0 0 6px var(--t1)}
+/* Live device traffic uses one scale for both directions. */
+[data-redesign] #detail .ratechart{padding:16px 20px;font-size:13px;line-height:1.4}
+[data-redesign] #detail .charttitle{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+[data-redesign] #detail .charttitle b{margin-right:auto}
+[data-redesign] #detail .chartkey{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--t2)}
+[data-redesign] #detail .chartkey:before{content:"";width:12px;height:3px;border-radius:2px;background:var(--series)}
+[data-redesign] #detail .ratechart .down{--series:var(--viz)}
+[data-redesign] #detail .ratechart .up{--series:var(--green)}
+[data-redesign] #detail .ratechart p{margin:16px 0 0;min-height:104px;display:grid;place-items:center}
+[data-redesign] #detail .rateplot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;margin-top:20px;color:var(--t2);font-size:12px;font-variant-numeric:tabular-nums}
+[data-redesign] #detail .rateaxis,[data-redesign] #detail .ratetime{display:flex;justify-content:space-between}
+[data-redesign] #detail .rateaxis{grid-column:2;grid-row:1;flex-direction:column;text-align:right;margin-block:-8px}
+[data-redesign] #detail .rateplot svg{width:100%;height:112px;overflow:visible;grid-area:1/1}
+[data-redesign] #detail .rateplot path{stroke:var(--series);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;fill:none}
+[data-redesign] #detail .rateplot .raterules{stroke:var(--line);stroke-width:1}
+[data-redesign] #detail .rateplot .up{stroke-dasharray:6 4}
+[data-redesign] #detail .chartkey.up:before{background:linear-gradient(to right,var(--series) 40%,transparent 40% 60%,var(--series) 60%)}
+[data-redesign] #detail .ratetime{grid-column:1}
+
+/* Device list controls. Leave room for the longest native select labels. */
+:root[data-redesign] #detail :is(.recbar,.recfilter){display:flex;align-items:center;gap:8px;justify-content:flex-start;padding-bottom:12px}
+:root[data-redesign] #detail .recbar b{margin-right:auto}
+:root[data-redesign] #detail .recbar [data-record-pause]{margin-left:auto;min-width:76px}
+:root[data-redesign] #detail :is(.recbar,.recfilter) .btn{min-width:0;height:32px;padding:0 8px;font-size:13px;border-radius:8px}
+:root[data-redesign] #detail .recfilter select{flex:none}
+:root[data-redesign] #detail #recordSearch{flex:1;min-width:0;width:100%;height:32px;font:inherit;font-size:13px;color:var(--t1);background:var(--card);border:1px solid var(--line-2);padding:0 10px;border-radius:8px}
+:root[data-redesign] #detail #recordSearch::placeholder{color:var(--t3)}
+:root[data-redesign] #detail #recordSearch:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+:root[data-redesign] #detail .records li{min-width:0}
+:root[data-redesign] #detail .records li>span:not(:last-child){min-width:0}
+@container (max-width:520px){
+  [data-redesign] #detail .ratechart{padding:14px 16px}
+  [data-redesign] #detail .charttitle{gap:10px}
+  [data-redesign] #detail .rateplot svg{height:92px}
+  :root[data-redesign] #detail :is(.recbar,.recfilter) :is(.btn,#recordSearch){min-height:36px;padding-inline:6px}
+  :root[data-redesign] #detail .recbar select{flex:1 1 auto}
+  :root[data-redesign] #detail .recbar [data-record-pause]{flex:none;min-width:64px}
+  :root[data-redesign] #detail .recbar:has([data-record="logRange"]) select{flex:0 1 auto}
+}
+@container (max-width:345px){
+  :root[data-redesign] #detail .recbar{flex-wrap:wrap}
+  :root[data-redesign] #detail .recbar:has([data-record-pause]) select{max-width:calc(50% - 4px)}
+}
+
+/* Long paths retain the same device-to-internet order as the short path. */
+[data-redesign] #detail .path.chain .hx b{white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+@container (min-width:621px){
+  [data-redesign] #detail .path.chain .wire{min-width:16px}
+  [data-redesign] #detail .path.chain .hop{flex:1 1 110px}
+  [data-redesign] #detail .path.chain .hx span{white-space:normal;overflow-wrap:anywhere}
+}
+[data-redesign] #detail .path.longchain{flex-direction:column;align-items:stretch;gap:0}
+[data-redesign] #detail .path.longchain .hop{flex:none;flex-direction:row;gap:12px;text-align:left}
+[data-redesign] #detail .path.longchain .wire{flex:none;margin:4px 0 4px 9px;width:0;min-width:0;height:20px;border:0;border-left:1.5px solid var(--green)}
+[data-redesign] #detail .path.longchain .wire.dash{border-left:1.5px dashed var(--line-2)}
+[data-redesign] #detail .path.longchain .wire span{left:22px;bottom:auto;top:50%;transform:translateY(-50%)}
+
+/* Keep VPN connection readings separate from the routing choices. */
+:root[data-redesign] #v-vpn .vdetails{min-width:0;margin-top:-8px}
+:root[data-redesign] #v-vpn .vdetails button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0;color:var(--blue);font-size:13px}
+:root[data-redesign] #v-vpn .vdetails [aria-expanded=true] svg{transform:rotate(180deg)}
+:root[data-redesign] #v-vpn .vdetails dl:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;margin:12px 0 0;line-height:1.4}
+:root[data-redesign] #v-vpn .vdetails dt{font-size:12px;color:var(--t2)}
+:root[data-redesign] #v-vpn .vdetails dd{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums;margin:4px 0 0;overflow-wrap:anywhere}
+@media(max-width:760px){:root[data-redesign] #v-vpn .vdetails button{height:36px}}

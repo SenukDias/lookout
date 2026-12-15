@@ -552,6 +552,45 @@ local function topology_watch(t)
   SETUPD.restart_wanted = true
 end
 
+-- Round trips from the router to the actual devices. Rotate a small batch and
+-- invalidate timeouts, stale samples and reassigned addresses.
+function L.device_latency(t)
+  if ONESHOT or sys.replay then return end
+  local path = RUN .. "/devlat.txt"
+  local results = readf(path)
+  L.devlat = L.devlat or {}
+  if results then
+    sys.remove(path)
+    for line in results:gmatch("[^%s]+") do
+      local mac, ip, at, ms = line:match("^([%x:]+)@([%d.]+)@(%d+)@([%d.]*)$")
+      if mac and L.mac2ip[mac] == ip then
+        L.devlat[mac] = tonumber(ms) and { ip = ip, at = tonumber(at), ms = U.r2(tonumber(ms)) } or nil
+      end
+    end
+  end
+  if L.next_ping and t < L.next_ping then return end
+  L.next_ping = t + 10
+  local macs, targets = {}, {}
+  for mac, ip in pairs(L.mac2ip) do
+    if not L.privacy[mac] and mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") and ip ~= cfg.lan_ip and ip:match("^%d+%.%d+%.%d+%.%d+$") then
+      macs[#macs + 1] = mac
+    end
+  end
+  table.sort(macs)
+  for mac in pairs(L.devlat) do if not L.mac2ip[mac] or L.privacy[mac] then L.devlat[mac] = nil end end
+  if #macs == 0 then return end
+  for i = 1, math.min(8, #macs) do
+    local mac = macs[((L.ping_cursor or 0) + i - 1) % #macs + 1]
+    targets[i] = mac .. "@" .. L.mac2ip[mac]
+  end
+  L.ping_cursor = ((L.ping_cursor or 0) + #targets) % #macs
+  local cmd = "(: > '" .. path .. ".tmp'; for target in " .. table.concat(targets, " ") .. "; do "
+    .. [=[(ms=$(ping -c 1 -W 1 "${target#*@}" 2>/dev/null | sed -n 's/.*time[=<]\([0-9.]*\).*/\1/p' | head -n1); ]=]
+    .. 'echo "$target@' .. math.floor(t) .. '@$ms" >> ' .. "'" .. path .. ".tmp') & done; wait; mv -f '"
+    .. path .. ".tmp' '" .. path .. "') </dev/null >/dev/null 2>&1 &"
+  sys.exec(cmd)
+end
+
 local function step()
   local t = now()
   local dt = t - L.prev.t
@@ -834,6 +873,7 @@ local function step()
     local ok, sp = pcall(L.sw.step_lan, L.sw, dt, L.ports, st, prates, ap_macs, switch_tick)
     if ok and sp then ports_eff = sp end
   end
+  if live_ then L.device_latency(t) end
   local devs, offline, apps, retryhist = DV.step(t, dt, st, ports_eff, prates, COV.good())
   L.here = st   -- the devices connected now (devices[]; the VPN Health count)
   local cpu_pct, up_s = RT.step(st, ctot, cidle, mt, ma, smp.uptime)
@@ -1009,7 +1049,13 @@ while true do
   end
   -- the spool before reload(): a rename or block queued from the dashboard shows in this cycle
   if not sys.replay then
-    ok, err = pcall(SPOOL.process, RUN, HANDLERS, { start = START }); if not ok then warn("spool: ", err) end
+    ok, err = pcall(SPOOL.process, RUN, HANDLERS, { start = START, collector = L }); if not ok then warn("spool: ", err) end
+    if L.reset_restart then
+      pcall(PE.stop)
+      sys.remove(PIDF)
+      restart_self()
+      break
+    end
     SETUPD.restart_asked(SPATHS)
   end
   remote_tick()

@@ -1140,6 +1140,7 @@ def state():
                     if usites and d['down_bps'] * 0.05 >= 8000:
                         rates.append([usites[0][0], 'site', int(d['down_bps'] * 0.05), 4000])
                     d['using']['rates'] = rates
+        if d.get('link'): d['link']['latency_ms'] = 1 + len(d.get('flows', [])) % 9
         if not flows_ok: d['flows'] = []
         elif not c['flow_bytes']['ok']: d['flows'] = [f[:3] + [None] + f[4:] for f in d['flows']]
         if ip in MDNS and c['mdns']['ok']: d['mdns'] = MDNS[ip]
@@ -1172,7 +1173,7 @@ def state():
         dom = rnd.choice(DOMS[d['ip4']])[0]
         FEED.append([int(t), d['ip4'], dom, 'tcp' if rnd.random() < .8 else 'udp', 443, rnd.randint(500, 9_000_000)]); del FEED[:-80]
     s['feed'] = [] if not flows_ok else [f[:5] + [f[5] if c['flow_bytes']['ok'] else None] for f in FEED]
-    s['days'] = [] if empty else ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']
+    s['days'] = [] if empty else [time.strftime('%Y-%m-%d', time.localtime(time.time() - i * 86400)) for i in range(6, -1, -1)]
     s['events'] = [] if empty else [e for e in EVENTS if (OPT['device'] == 'airtel' or e[2] not in ('ssh',)) and not (OPT.get('showcase') and e[2] == 'crash')]
     if c['adblock']['ok']: s['adblock'] = adstate()
     else: s.pop('adblock', None)
@@ -1229,7 +1230,7 @@ def live_feed(s):
         o['left_at'], o['left_why'] = o['last_seen'] - 20, 'left'   # (listed DROP_S after the leave)
         s['events'] = sorted(s['events'] + [[o['left_at'] + 20, o['mac'], 'leave', 'Disconnected from Wi-Fi. The device ended the connection.']])
 OFFLINE = [{'mac': 'f8:ab:05:17:44:94', 'ip4': '192.168.1.7', 'ago': 5400}, {'mac': '60:32:b1:18:25:30', 'ip4': '192.168.1.3', 'ago': 20000}]
-AB = {'on': False, 'since': 0, 'allow': ['spclient.wg.spotify.com']}
+AB = {'on': False, 'deny': [], 'since': 0, 'allow': ['spclient.wg.spotify.com']}
 DNS_UP = {'provider': 'cloudflare'}
 ABTOP = [['googleads.g.doubleclick.net', 412], ['app-measurement.com', 298], ['graph.facebook.com', 0], ['ads.mopub.com', 141], ['analytics.tiktok.com', 96], ['securepubads.g.doubleclick.net', 77], ['data.mistat.xiaomi.com', 61]]
 def adstate():
@@ -1238,7 +1239,7 @@ def adstate():
     on = AB['on'] or not managed or mine; busy = on and time.time() - AB['since'] < 4 and not mine
     top = [x for x in ABTOP if x[1] and x[0] not in AB['allow']]
     s = {'on': on, 'managed': managed, 'busy': busy, 'count': 0 if busy or not on else ((290542 if OPT.get('adguard-extra') else 202849) if mine else 80608) - len(AB['allow']), 'updated': int(time.time() - 3 * 3600),
-         'blocked_today': 1873 if on and not busy else 0, 'top': top if on and not busy else [], 'allow': AB['allow'] if managed else [], 'msg': None,
+         'blocked_today': 1873 if on and not busy else 0, 'top': top if on and not busy else [], 'deny': AB['deny'], 'allow': AB['allow'] if managed else [], 'msg': None,
          'link': 'http://192.168.1.1:3000' if mine or not managed else None}
     if mine or not managed: s['engine'] = 'adguard'
     if mine:
@@ -1249,7 +1250,7 @@ def adstate():
         s['adguard'] = {'can': not low, 'why': 'memory' if low else None, 'download_bytes': 11706936, 'installed_bytes': 33761293, 'free_bytes': 106325606,
                         'mem_bytes': 80 * 1048576, 'mem_free_bytes': (71 if low else 178) * 1048576, 'mem_need_bytes': 120 * 1048576}
     return s
-WRITES = ('rename', 'block', 'unblock', 'device_privacy', 'erase_history', 'capture', 'adblock', 'adblock_update', 'adblock_allow', 'wifi_save', 'wifi_del',
+WRITES = ('rename', 'block', 'unblock', 'device_privacy', 'erase_history', 'capture', 'adblock', 'adblock_update', 'adblock_allow', 'adblock_deny', 'reset_all', 'wifi_save', 'wifi_del',
           'features', 'sync_client', 'sync_apply', 'sync_remove', 'sync_test', 'chan_set', 'peer_confirm', 'ap_add', 'ap_rename', 'ap_addr', 'ap_remove',
           'ap_setup', 'ap_check', 'ap_probe', 'ap_unlink', 'ap_pair', 'feed_pair', 'feed_unpair',
           'geo_update', 'adguard_install', 'adguard_remove', 'adguard_login', 'update_check', 'update_install', 'adguard_drop_list', 'dns_provider',
@@ -1292,6 +1293,13 @@ def write(op, a):
     if op.startswith('adblock') and OPT.get('adguard'): return 400, {'error': 'the ad blocker is managed by AdGuard Home'}
     if op == 'adblock': AB['on'] = a['on']; AB['since'] = time.time(); return 200, {'ok': True, 'on': AB['on']}
     if op == 'adblock_update': return 200, {'ok': True}
+    if op == 'reset_all':
+        erased_devices.update(x['mac'] for x in FX['devices'] + FX.get('offline', []))
+        return 200, {'ok': True}
+    if op == 'adblock_deny':
+        d = a['domain']
+        AB['deny'] = [x for x in AB['deny'] if x != d] + ([d] if a.get('block', True) else [])
+        return 200, {'ok': True}
     if op == 'adblock_allow':
         d = a['domain']; AB['allow'] = [x for x in AB['allow'] if x != d] + ([d] if a.get('allow', True) else []); return 200, {'ok': True}
     m = a['mac']
@@ -1394,7 +1402,7 @@ class H(SimpleHTTPRequestHandler):
             return self.j(200, {'icons': device_icons})
         if op == 'state':   # api.lua adds the device that asks
             doc = json.load(open(OPT['state'])) if OPT.get('state') else state()
-            return self.j(200, doc | {'you': {'ip': '192.168.1.15', 'mac': '7e:29:99:fd:af:e5'}})
+            return self.j(200, doc | {'you': {'ip': '192.168.1.9', 'mac': '7e:29:99:fd:af:e5'}})
         if op == 'wifi': return self.j(200, wifi(op, {}))
         if op == 'update':   # lib/lookout/update.lua view() of the last check (dev/mock_update.py)
             if method != 'GET': return self.j(405, {'error': 'GET'})
@@ -1446,6 +1454,11 @@ class H(SimpleHTTPRequestHandler):
                     ap = appof(k)
                     if ap: app[ap] = app.get(ap, 0) + v * r.randint(5, 40)
                 dev[x['mac']] = {'b': int(r.random() * 9e9), 'q': r.randint(50, 9000), 'dom': {k: v * r.randint(5, 40) for k, v in doms} if FEATURES['per_device_domains'] else {}, 'app': app}
+                rec = dev[x['mac']]
+                if app: rec['ab'] = {name: queries * 12000 for name, queries in app.items()}
+                if FEATURES['per_device_domains'] and doms:
+                    ts = min(int(time.time()) - 60, int(time.mktime(time.strptime(d, '%Y-%m-%d'))) + 43200)
+                    rec['flw'] = [[ts - i * 90, appof(k) or '', k, '203.0.113.' + str(i + 1), 'tcp', 443, v * 5000, v * 400] for i, (k, v) in enumerate(doms[:10])]
             if d != '2026-12-03':
                 dev['f8:ab:05:17:44:94'] = {'b': 12_000_000, 'q': 40, 'dom': [], 'app': []}
             if d == '2026-12-04':

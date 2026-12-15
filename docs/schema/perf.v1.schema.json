@@ -35,6 +35,17 @@
       "maximum": 100,
       "description": "busy share since the reading before"
     },
+    "cpu_cores": { "type": "array", "items": { "type": "number", "minimum": 0, "maximum": 100 } },
+    "cpu_split": {
+      "type": "object",
+      "properties": {
+        "user": { "type": "number" },
+        "sys": { "type": "number" },
+        "irq": { "type": "number" },
+        "idle": { "type": "number" }
+      }
+    },
+    "intr_s": { "type": "number", "minimum": 0 },
     "load": {
       "type": "array",
       "items": {
@@ -73,6 +84,13 @@
           "type": "integer",
           "minimum": 0
         },
+        "buffers": { "type": "integer", "minimum": 0 },
+        "cached": { "type": "integer", "minimum": 0 },
+        "sreclaim": { "type": "integer", "minimum": 0 },
+        "slab": { "type": "integer", "minimum": 0 },
+        "sunreclaim": { "type": "integer", "minimum": 0 },
+        "swap_total": { "type": "integer", "minimum": 0 },
+        "swap_free": { "type": "integer", "minimum": 0 },
         "cache": {
           "type": "integer",
           "minimum": 0,
