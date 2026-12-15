@@ -690,9 +690,9 @@ local function step()
   -- hardware flow offloading: the WAN port's own counters (the kernel's miss offloaded traffic;
   -- they include the Ethernet and PPPoE headers, a percent or two). A change of source skips one
   -- sample (prev.wan.src)
-  if not AP and L.sw then L.sw:begin_tick(t) end
-  if not AP and cfg.wan_port and L.sw then
-    local ok, sw_wan = pcall(L.sw.sample_wan, L.sw)
+  local switch_tick = not AP and L.sw and { t = t }
+  if switch_tick and cfg.wan_port then
+    local ok, sw_wan = pcall(L.sw.sample_wan, L.sw, switch_tick)
     if ok and sw_wan then wan = sw_wan end
   elseif not AP and L.wan_phys and NP.hw_bytes then
     local ok, hw = pcall(NP.hw_bytes, NP, L.wan_phys)
@@ -825,13 +825,13 @@ local function step()
   if APF.take_wifi_bytes then H.add_wifi(APF.take_wifi_bytes()) end
   pcall(APF.lease_fill, st, mac2ip, ip2mac, L.lease4)   -- a quiet device on an access point: its address from its lease
   local ports_eff = L.ports
-  if not AP and L.sw then
+  if switch_tick then
     local ap_macs = {}
     for _, x in ipairs(NODES.ubus_list(lk_) or {}) do
       local m = x.addr and ip2mac[x.addr]
       if m then ap_macs[m] = true end
     end
-    local ok, sp = pcall(L.sw.step_lan, L.sw, dt, L.ports, st, prates, ap_macs)
+    local ok, sp = pcall(L.sw.step_lan, L.sw, dt, L.ports, st, prates, ap_macs, switch_tick)
     if ok and sp then ports_eff = sp end
   end
   local devs, offline, apps, retryhist = DV.step(t, dt, st, ports_eff, prates, COV.good())

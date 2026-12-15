@@ -99,26 +99,24 @@ T.test("switch: step_lan attributes single-MAC ports, skips multi-MAC AP ports, 
 
   local ok, err = pcall(function()
     local s = SW.new({ wan_port = "1" })
-    s:begin_tick(0)
+    local tick = { t = 0 }
     s:scan_arl()
-    local w = s:sample_wan()
+    local w = s:sample_wan(tick)
     T.eq(w.rx, 999000); T.eq(w.tx, 111000); T.eq(w.wrap32, true)
     local stations = { ["aa:bb:cc:dd:ee:03"] = { node = "ap1" } }
     local prates = {}
-    local ports = s:step_lan(2, { ["aa:bb:cc:dd:ee:01"] = "eth0.1", ["aa:bb:cc:dd:ee:02"] = "eth0.1" }, stations, prates)
+    local ports = s:step_lan(2, { ["aa:bb:cc:dd:ee:01"] = "eth0.1", ["aa:bb:cc:dd:ee:02"] = "eth0.1" }, stations, prates, nil, tick)
     T.eq(ports["aa:bb:cc:dd:ee:01"], "lan1", "single-MAC ARL overrides shared eth0.1")
     T.eq(prates["lan1"], nil, "first sample primes counters")
     T.eq(prates["lan2"], nil, "multi-MAC port (AP + client) never attributed")
 
     T.eq(calls, 1, "WAN and LAN share one stats request")
-    s:begin_tick(2)
     -- second tick (dt=2, < 3.5s throttle): still returns cached empty rate without extra fork
     prates = {}
     ports = s:step_lan(2, { ["aa:bb:cc:dd:ee:01"] = "eth0.1", ["aa:bb:cc:dd:ee:02"] = "eth0.1" }, stations, prates)
     T.eq(prates["lan1"], nil, "throttled intermediate tick skips extra swconfig fork")
 
     T.eq(calls, 1, "throttled LAN tick without a WAN sample does no work")
-    s:begin_tick(4)
     -- third tick (accumulated span = 4 s): 2 MB tx (down), 0.5 MB rx (up) over 4 s -> 4 Mbps down, 1 Mbps up
     mib_p2 = MIB_P2_T2
     prates = {}
@@ -128,7 +126,6 @@ T.test("switch: step_lan attributes single-MAC ports, skips multi-MAC AP ports, 
     T.eq(prates["lan1"].up, 1000000)
     T.eq(prates["lan2"], nil, "multi-MAC port still excluded")
 
-    s:begin_tick(8)
     -- skip_macs excludes a paired AP MAC even if it is currently the sole ARL entry on its port
     prates = {}
     ports = s:step_lan(4, { ["aa:bb:cc:dd:ee:01"] = "eth0.1" }, stations, prates, { ["aa:bb:cc:dd:ee:01"] = true })
@@ -155,10 +152,10 @@ T.test("switch: one fresh snapshot per tick, fallback backoff and safe source ch
     s.probed, s.sw, s.meta = true, "switch0", SW.parse_board_ports(BOARD_A7, "switch0")
     s.arl = { ["aa:bb:cc:dd:ee:01"] = 2, ["aa:bb:cc:dd:ee:02"] = 3 }
     local function sample(t)
-      s:begin_tick(t)
-      local w, rates = s:sample_wan(), {}
-      s:step_lan(15, {}, {}, rates)
-      return w, rates
+      local tick = { t = t }
+      local w, rates = s:sample_wan(tick), {}
+      s:step_lan(15, {}, {}, rates, nil, tick)
+      return w, rates, tick
     end
     stats = { port1 = { rx_bytes = "100", tx_bytes = "200" }, port2 = { rx_bytes = 5, tx_bytes = 10 },
               port3 = { rx_bytes = 30, tx_bytes = 40 } }
@@ -169,15 +166,14 @@ T.test("switch: one fresh snapshot per tick, fallback backoff and safe source ch
     T.eq(w2.rx, 115); T.eq(rates.lan1.down, 800); T.eq(calls, 2); T.eq(forks, 0)
 
     stats = { port1 = { rx_bytes = -1, tx_bytes = 200 }, port2 = { tx_bytes = 999 } }
-    local fallback, changed = sample(30)
+    local fallback, changed, tick = sample(30)
     T.eq(fallback.rx, 1000000); T.ok(fallback.src ~= w.src, "WAN must rebaseline")
     T.eq(changed.lan1, nil, "no cross-source spike"); T.eq(calls, 3); T.eq(forks, 3)
-    s:sample_wan()
+    s:sample_wan(tick)
     T.eq(forks, 3, "MIB read cached within the tick")
     stats = { port1 = { rx_bytes = 300, tx_bytes = 400 } }
     T.eq(sample(45).rx, 300, "retry a working service on the next tick")
     T.eq(calls, 4); T.eq(forks, 5)
-    s:begin_tick(360)
     s.cfg.wan_port = "switch1:1"
     T.eq(s:sample_wan().rx, 1000000, "never use switch0's ubus for switch1")
     T.eq(calls, 4)
@@ -200,14 +196,37 @@ T.test("switch: retry ubus on the next tick when MIB is also unavailable", funct
   local ok, err = pcall(function()
     local s = SW.new({ wan_port = "switch0:1" })
     s.probed, s.sw = true, "switch0"
-    s:begin_tick(0)
-    T.eq(s:sample_wan(), nil); T.eq(s:sample_wan(), nil)
+    local tick = { t = 0 }
+    T.eq(s:sample_wan(tick), nil); T.eq(s:sample_wan(tick), nil)
     T.eq(calls, 1); T.eq(forks, 1)
-    s:begin_tick(15)
     T.eq(s:sample_wan().tx, 50); T.eq(calls, 2); T.eq(forks, 1)
     s.multiple = true
-    s:begin_tick(30)
     T.eq(s:sample_wan(), nil); T.eq(calls, 2, "flat stats ambiguous on multiple switches")
+  end)
+  sys.sh, sys.ubus = orig_sh, orig_ubus
+  if not ok then error(err, 0) end
+end)
+
+T.test("switch: empty and malformed first replies retry immediately, independent reads stay fresh", function()
+  local orig_sh, orig_ubus = sys.sh, sys.ubus
+  local ok, err = pcall(function()
+    for _, first in ipairs({ {}, { port1 = { rx_bytes = -1, tx_bytes = 3 } }, { port1 = {} } }) do
+      local s = SW.new({ wan_port = "1" })
+      s.probed, s.sw = true, "switch0"
+      local calls, forks = 0, 0
+      sys.sh = function() forks = forks + 1; return MIB_P2_T1 end
+      sys.ubus = function()
+        calls = calls + 1
+        if calls == 1 then return first end
+        return { port1 = { rx_bytes = calls, tx_bytes = 10 } }
+      end
+      local tick = { t = 0 }
+      T.eq(s:sample_wan(tick).tx, 2000000)
+      T.eq(s:sample_wan(tick).tx, 2000000)
+      T.eq(s:sample_wan({ t = 15 }).rx, 2)
+      T.eq(s:sample_wan().rx, 3, "an independent call cannot reuse the previous snapshot")
+      T.eq(calls, 3); T.eq(forks, 1)
+    end
   end)
   sys.sh, sys.ubus = orig_sh, orig_ubus
   if not ok then error(err, 0) end
@@ -225,21 +244,17 @@ T.test("switch: back off only for an absent service with working MIB counters", 
   local ok, err = pcall(function()
     local s = SW.new({ wan_port = "1" })
     for _, t in ipairs({0, 30, 299}) do
-      s:begin_tick(t)
-      T.eq(s:sample_wan().tx, 2000000)
+      T.eq(s:sample_wan({ t = t }).tx, 2000000)
     end
     T.eq(calls, 1)
-    s:begin_tick(300)
-    T.eq(s:sample_wan().tx, 2000000); T.eq(calls, 2)
+    T.eq(s:sample_wan({ t = 300 }).tx, 2000000); T.eq(calls, 2)
     list = "Found: switch0\nFound: switch1"
     s = SW.new({ wan_port = "switch1:1" })
     T.eq(s:sample_wan().tx, 2000000); T.eq(calls, 2)
     list = ""
     s = SW.new({ wan_port = "1" })
-    s:begin_tick(0)
     T.eq(s:sample_wan(), nil)
     sys.ubus = function() return { port1 = { rx_bytes = 1, tx_bytes = 2 } } end
-    s:begin_tick(15)
     T.eq(s:sample_wan().tx, 2, "ubus-only service can recover immediately")
   end)
   sys.sh, sys.ubus = orig_sh, orig_ubus

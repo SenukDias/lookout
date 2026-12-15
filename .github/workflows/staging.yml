@@ -95,18 +95,39 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - run: git switch --orphan staging-output
       - uses: actions/download-artifact@v4
         with:
           name: staging
-      - name: Publish only the staging files
+          path: ${{ runner.temp }}/incoming
+      - name: Verify the expected files in a clean directory
         run: |
-          sha256sum -c SHA256SUMS
+          src="$RUNNER_TEMP/incoming"
+          mkdir publish
+          cd publish
+          [[ -f "$src/VERSION" && ! -L "$src/VERSION" ]]
+          v=$(cat "$src/VERSION")
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          files=(VERSION SHA256SUMS install.sh
+                 "lookout-$v-r1.apk" "luci-app-lookout-$v-r1.apk"
+                 "lookout_${v}-r1_all.ipk" "luci-app-lookout_${v}-r1_all.ipk"
+                 "lookout-$v-generic.tgz" "lookout-$v-airtel-aot5222zy.tgz")
+          for f in "${files[@]}"; do
+            [[ -f "$src/$f" && ! -L "$src/$f" ]]
+            install -m 0644 "$src/$f" "$f"
+          done
+          # Recompute from the allowlist so the artifact cannot choose paths to read.
+          sha256sum -- *.apk *.ipk *.tgz install.sh | cmp - SHA256SUMS
+          git init -q -b staging-output
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- *.apk *.ipk *.tgz SHA256SUMS VERSION install.sh
-          git commit -m "Staging $(cat VERSION) from $GITHUB_SHA"
-          git push --force origin HEAD:refs/heads/staging-dist
+          git add -- "${files[@]}"
+          git commit -m "Staging $v from $GITHUB_SHA"
+      - name: Publish only the staging files
+        working-directory: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -c credential.helper='!gh auth git-credential' push --force \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" HEAD:refs/heads/staging-dist
           echo "Test build $(cat VERSION) from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
           echo '`wget -qO- https://raw.githubusercontent.com/TheRohit/lookout/staging-dist/install.sh | sh`' >> "$GITHUB_STEP_SUMMARY"

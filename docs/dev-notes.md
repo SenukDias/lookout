@@ -3223,10 +3223,12 @@ purpose (public resolver addresses, the word "OpenWrt"). The raw capture never e
 
 ## Switch counters and test builds
 
-`lookoutd.lua` calls `switch:begin_tick(t)` before reading WAN counters. The first
-port read requests `switch.stats` through `sys.ubus`. LAN reads in the same cycle reuse
-the result. A service that has never answered backs off for five minutes when MIB
-reads work. Once the service has answered, Lookout retries on the next tick. Each missing port needs at most one MIB command per tick. The flat
+`lookoutd.lua` passes a local snapshot to both WAN and LAN readers in each router
+cycle. Access points skip both readers. The first port read requests `switch.stats`
+through `sys.ubus`. Independent calls start fresh. A service that has never answered
+backs off for five minutes when MIB reads work. Even an empty reply counts as an
+answer, so Lookout retries on the next tick. Each missing port needs at most one
+MIB command per tick. The flat
 `portN` keys cannot identify a second switch, so multiple switches use named MIB reads.
 A change of source starts a new baseline for both WAN and LAN.
 
@@ -3237,6 +3239,8 @@ The fourth version component is the workflow run number times 100 plus the attem
 `dev/staging.sh` pins a copy of the installer to that version. It fetches only from
 `staging-dist` and verifies downloads with the same checks as the regular installer.
 The workflow tests both OpenWrt series, including an upgrade from `dist` and a return
-to stable. Only the publish job has write access. It replaces `staging-dist` and
+to stable. The publish job copies only expected regular files into a clean directory
+and recomputes their checksums before creating a new Git repository. Only the push
+step receives the write token in its environment. It replaces `staging-dist` and
 prints the install command in the run summary. Stable releases, tags and R2 are
 untouched. Use the [test build instructions](../README.md#test-builds) after publication.

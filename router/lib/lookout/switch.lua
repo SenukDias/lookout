@@ -157,7 +157,9 @@ local function switch_stats()
       if rx and tx and rx >= 0 and tx >= 0 then out[n] = { rx = rx, tx = tx, src = "ubus" } end
     end
   end
-  if next(out) then return out end
+  -- Even an empty table means the service answered. Fall back for this
+  -- sample and ask again on the next tick.
+  return out
 end
 
 function M.new(cfg)
@@ -188,14 +190,9 @@ function M.new(cfg)
     return self.sw ~= nil
   end
 
-  -- Only the collector starts a new sample. Neither reader polls in the
-  -- background, and the LAN throttle can skip a tick without fetching stats.
-  function o:begin_tick(t)
-    self.tick = { t = t }
-  end
-
-  function o:read_port(sw, n)
-    local tick = self.tick or { t = sys.now() }
+  -- The caller owns this cycle's snapshot. Keep only service availability
+  -- and rate baselines on the long-lived switch object.
+  local function read_port(self, tick, sw, n)
     if not self.multiple and (not self.sw or self.sw == sw) then
       if tick.stats == nil then
         tick.stats = false
@@ -252,7 +249,7 @@ function M.new(cfg)
   -- Merge dedicated switch ports into the bridge port map and compute per-port rates for
   -- single-MAC LAN switch ports (plus any manually bound `device_ports`).
   -- `skip_macs` excludes known paired AP MACs so an AP's port traffic isn't attributed to the AP box itself.
-  function o:step_lan(dt, base_ports, stations, prates, skip_macs)
+  function o:step_lan(dt, base_ports, stations, prates, skip_macs, tick)
     if sys.replay then return base_ports end
     if not self.probed then self:init() end
     if not self.sw and not next(self.manual or {}) then return base_ports end
@@ -301,9 +298,10 @@ function M.new(cfg)
       if need_seed or self.lan_dt >= 3.5 or dt >= 3.5 then
         local span = self.lan_dt
         self.lan_dt = 0
+        tick = tick or { t = sys.now() }
         local next_prev, next_rates = {}, {}
         for pnum, pname in pairs(sample_ports) do
-          local m = self:read_port(self.sw, pnum)
+          local m = read_port(self, tick, self.sw, pnum)
           if m then
             if m.rx >= WRAP32 or m.tx >= WRAP32 then self.is64 = true end
             next_prev[pnum] = m
@@ -328,13 +326,13 @@ function M.new(cfg)
   end
 
   -- Sample configured `wan_port` counters (rx = download from ISP, tx = upload to ISP).
-  function o:sample_wan()
+  function o:sample_wan(tick)
     if sys.replay or not self.cfg.wan_port or self.cfg.wan_port == "" then return nil end
     if not self.probed then self:init() end
     local sw, pnum = M.parse_port_spec(self.cfg.wan_port)
     sw = sw or self.sw
     if not pnum then return nil end
-    local m = self:read_port(sw, pnum)
+    local m = read_port(self, tick or { t = sys.now() }, sw, pnum)
     if not m then
       if not self.warned_wan then
         io.stderr:write("lookout: switch: no counters for WAN port " .. self.cfg.wan_port .. ", using interface counters\n")
