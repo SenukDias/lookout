@@ -19,4 +19,5 @@ sed "s/^STAGING=$/STAGING=$V/" install.sh > "$out/install.sh"
 grep -Fxq "STAGING=$V" "$out/install.sh"
 sh -n "$out/install.sh"
 cp packaging/VERSION "$out/"
-(cd "$out" && sha256sum -- *.apk *.ipk *.tgz install.sh > SHA256SUMS)
+# Match the publish job's file order regardless of the runner's locale.
+(cd "$out" && export LC_ALL=C && sha256sum -- VERSION install.sh *.apk *.ipk *.tgz > SHA256SUMS)

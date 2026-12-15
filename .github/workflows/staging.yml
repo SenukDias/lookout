@@ -109,20 +109,20 @@ jobs:
           [[ -f "$src/VERSION" && ! -L "$src/VERSION" ]]
           v=$(cat "$src/VERSION")
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          files=(VERSION SHA256SUMS install.sh
+          files=(VERSION install.sh
                  "lookout-$v-r1.apk" "luci-app-lookout-$v-r1.apk"
                  "lookout_${v}-r1_all.ipk" "luci-app-lookout_${v}-r1_all.ipk"
-                 "lookout-$v-generic.tgz" "lookout-$v-airtel-aot5222zy.tgz")
-          for f in "${files[@]}"; do
+                 "lookout-$v-airtel-aot5222zy.tgz" "lookout-$v-generic.tgz")
+          for f in "${files[@]}" SHA256SUMS; do
             [[ -f "$src/$f" && ! -L "$src/$f" ]]
             install -m 0644 "$src/$f" "$f"
           done
           # Recompute from the allowlist so the artifact cannot choose paths to read.
-          sha256sum -- *.apk *.ipk *.tgz install.sh | cmp - SHA256SUMS
+          sha256sum -- "${files[@]}" | cmp - SHA256SUMS
           git init -q -b staging-output
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- "${files[@]}"
+          git add -- "${files[@]}" SHA256SUMS
           git commit -m "Staging $v from $GITHUB_SHA"
       - name: Publish only the staging files
         working-directory: publish
