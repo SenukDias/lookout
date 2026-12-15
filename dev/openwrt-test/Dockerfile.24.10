@@ -5,9 +5,13 @@
 #   docker build --platform linux/aarch64_generic -t lookout-test:24.10.4 -f dev/openwrt-test/Dockerfile.24.10 dev/openwrt-test
 # If your Docker cannot build for that platform name, the equivalent by hand is:
 #   docker run --platform linux/aarch64_generic --name lk24 openwrt/rootfs:armsr-armv8-24.10.4 \
-#     sh -c 'mkdir -p /var/lock /var/run; opkg update; opkg install lua luac luci-lib-jsonc luci-lib-nixio iw uhttpd ucode ip-full curl'
+#     sh -c 'mkdir -p /var/lock /var/run && opkg update && opkg install lua luac luci-lib-jsonc luci-lib-nixio iw uhttpd uhttpd-mod-ubus ucode ucode-mod-uloop ip-full curl'
 #   docker commit lk24 lookout-test:24.10.4 && docker rm lk24
 FROM openwrt/rootfs:armsr-armv8-24.10.4
-RUN mkdir -p /var/lock /var/run && opkg update >/dev/null 2>&1; \
-    opkg install lua luac luci-lib-jsonc luci-lib-nixio iw uhttpd ucode ip-full curl 2>&1 | tail -1
+# Upgrade the server and its ubus plugin together. The base image can ship an older
+# plugin than the server in the package feed. The fake AP uses uloop to emit events.
+RUN mkdir -p /var/lock /var/run && opkg update && \
+    opkg install lua luac luci-lib-jsonc luci-lib-nixio iw uhttpd uhttpd-mod-ubus \
+        ucode ucode-mod-uloop ip-full curl && \
+    ucode -e "require('uloop')"
 CMD ["/bin/sh"]
