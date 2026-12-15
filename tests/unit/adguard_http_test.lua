@@ -3,6 +3,12 @@ local sys = require "lookout.sys"
 local http = require "lookout.adguard_http"
 local ctx, status = {run="/tmp/test"}, "/control/status"
 
+T.test("adguard_http: the same address cases as the connection form", function()
+  local cases = sys.json.parse(T.readf(T.ROOT .. "/tests/fixtures/adguard-origins.json"))
+  for _, url in ipairs(cases.valid) do T.ok(http.normalize(url), url) end
+  for _, url in ipairs(cases.invalid) do T.eq(http.normalize(url), nil, url) end
+end)
+
 T.test("adguard_http: strict origins and private IPv4 only", function()
   assert(http.normalize("HTTP://localhost:03000/") == "http://127.0.0.1:3000")
   assert(http.normalize("https://My-DNS.home:443/") == "https://my-dns.home")

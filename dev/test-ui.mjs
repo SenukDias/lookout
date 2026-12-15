@@ -950,6 +950,9 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
     put: (id, html) => { $(id).html = html; }, esc: v => String(v).replaceAll('<', '&lt;'), plural: (n, w) => `${n} ${w}s`,
     call: async (...args) => { calls.push(args); return answer(); }, drawAdSettings: () => ctx.drawAgLink(null) };
   vm.runInNewContext(app.slice(app.indexOf('const AG = '), app.indexOf('const AG_WHY =')) + '\nthis.install = agCanInstall;', ctx);
+  const origins = json('tests/fixtures/adguard-origins.json');
+  for (const [group, urls] of Object.entries(origins)) for (const url of urls)
+    check('connection: address validation ' + url, ctx.agAddress(url), group === 'valid');
   const tick = () => new Promise(resolve => setImmediate(resolve));
   ctx.drawAdSettings(); ctx.S.view = 'settings'; ctx.D.ap = true; ctx.drawAdSettings(); ctx.D.ap = false;
   ctx.drawAgLink({ managed: true, engine: 'adguard' });

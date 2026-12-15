@@ -121,7 +121,9 @@ local function run(ctx, a)
   if a.action == "connect" then
     local view, err = inspect(ctx, a)
     if not view then return nil, err end
-    if not sys.lstat(dir) then sys.mkdir(dir) end
+    -- Match the package's 0750 directory even under a permissive inherited umask.
+    -- Do not change permissions or ownership on an existing path.
+    if not sys.lstat(dir) then sys.exec("umask 027 && mkdir " .. dir) end
     if not safe_dir() or not sys.writef_private(file, sys.json.stringify(a)) then return nil, "adguard_storage" end
     return view
   end

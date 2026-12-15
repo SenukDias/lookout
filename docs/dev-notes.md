@@ -2019,7 +2019,8 @@ service evidence, not LAN scans. A bare auth challenge is not proof of identity.
 `adguard_http.lua` uses bounded loopback HTTP or certificate-verified HTTPS via
 curl with a private IPv4 address pinned for each request. The authorization header
 goes through a bounded anonymous stdin pipe, never a temporary file or argument.
-No redirects or proxies.
+No redirects or proxies. The form and transport share address test cases in
+`tests/fixtures/adguard-origins.json`; only the router resolves and pins names.
 This is deliberately separate from the original plain HTTP probe transport above.
 
 Config (`config.lua`, UCI section in brackets): `[dns] source` (`dnsmasq`/`adguard`/`none`),

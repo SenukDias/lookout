@@ -32,13 +32,21 @@ local function rig(fn)
   local old = {get=http.get}
   local function stub(k,v) old[k]=sys[k]; sys[k]=v end
   stub("lstat",function(p)
-    if p=="/etc/lookout" then return {type="dir",uid=0,modestr="rwxr-x---"} end
+    if p=="/etc/lookout" then
+      if x.missing then return nil end
+      return {type="dir",uid=0,modestr=x.dir_mode or "rwxr-x---"}
+    end
     T.eq(p,file)
     if x.file then return {type="reg",uid=0,size=#x.file,modestr=x.mode or "rw-------"} end
   end)
   stub("loadjson",function(p) T.eq(p,file); return sys.json.parse(x.file) end)
   stub("exists",function(p) return p==file and x.file~=nil or p=="/etc/init.d/adguardhome" and x.installed or false end)
   stub("run",function() return "" end)
+  stub("exec",function(cmd)
+    T.eq(cmd,"umask 027 && mkdir /etc/lookout")
+    x.created=true; x.missing=false
+    return 0
+  end)
   stub("writef_private",function(p,s)
     T.eq(p,file); x.writes=x.writes+1
     if x.full then return false end
@@ -71,6 +79,14 @@ T.test("adguard_connection: discovery is not permission to manage an installatio
     cfg.adguard_managed=true; T.eq(run().state,"managed"); T.eq(select(2,run(link)),"adguard_unsupported")
     cfg.adguard_managed=nil; cfg.topology="ap"; T.eq(run().state,"unsupported"); T.eq(select(2,run(link)),"adguard_unsupported")
     T.eq(x.writes,0); T.eq(x.requests,1)
+  end)
+end)
+T.test("adguard_connection: create a restricted directory but never take over an unsafe one",function()
+  rig(function(x,run)
+    x.dir_mode="rwxrwxrwx"
+    T.eq(select(2,run(link)),"adguard_storage"); T.eq(x.created,nil); T.eq(x.writes,0)
+    x.missing=true; x.dir_mode=nil
+    T.eq(run(link).state,"connected"); T.eq(x.created,true); T.eq(x.writes,1)
   end)
 end)
 T.test("adguard_connection: verify both resources before replacing a saved connection, forget only the link",function()

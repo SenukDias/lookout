@@ -424,6 +424,20 @@ function agReason(code) {
     adguard_busy: 'Another change is in progress. Try again shortly.'
   })[code] || 'Could not check the connection. Try again.';
 }
+// Match adguard_http.normalize before submitting. Only the router can check DNS.
+function agAddress(url) {
+  const m = /^(https?):\/\/([a-z0-9.-]+)(?::(\d{1,5}))?\/?$/i.exec(url);
+  if (!m || url.length > 270) return false;
+  const host = m[2].toLowerCase(), port = m[3];
+  if (port && (+port < 1 || +port > 65535)) return false;
+  if (m[1].toLowerCase() === 'http') return !!port && (host === 'localhost' || host === '127.0.0.1');
+  const parts = host.split('.');
+  if (host.length > 253 || parts.some(s => !s || s.length > 63 || s.startsWith('-') || s.endsWith('-'))) return false;
+  if (!parts.every(s => /^(?:\d+|0x[0-9a-f]*)$/.test(s))) return true;
+  if (parts.length !== 4 || !parts.every(s => /^(?:0|[1-9]\d{0,2})$/.test(s) && +s <= 255)) return false;
+  const [a, b] = parts.map(Number);
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
 function agCredentials(user, password, url = '') {
   if (/^https:/i.test(url) && (!user || !password)) return 'Enter both a username and a password for HTTPS.';
   const bytes = s => new TextEncoder().encode(s).length;
@@ -513,7 +527,7 @@ $('agCancel').onclick = () => { closeAgForm(); drawAdSettings(); $('agEdit').foc
 $('agForm').onsubmit = e => {
   e.preventDefault();
   const url = $('agUrl').value.trim(), user = $('agUser').value, password = $('agPassword').value;
-  const error = agCredentials(user, password, url) || (!/^(?:http:\/\/(?:127\.0\.0\.1|localhost):\d+|https:\/\/[a-z0-9.-]+(?::\d+)?)\/?$/i.test(url) && agReason('adguard_invalid'));
+  const error = agCredentials(user, password, url) || (!agAddress(url) && agReason('adguard_invalid'));
   if (error) { linkAG.error = error; $('agError').textContent = error; return; }
   $('agPassword').value = '';
   requestAgLink('connect', { url, user, password });
