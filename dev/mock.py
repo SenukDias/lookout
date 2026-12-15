@@ -13,10 +13,10 @@ plus synthetic history, DNS stats, events and flows.
     --no-flows       no conntrack: no live connections, no per-device connections
     --no-flow-bytes  conntrack bytes unusable (hardware offload); airtel already reports this. Devices that are
                      neither on this router's Wi-Fi nor on an access point that shares its devices get no speed
-    --no-adblock     ad blocker not installed      --adguard   ad blocker read-only (AdGuard Home)
+    --no-adblock     ad blocker not installed
     --no-block       device blocking unavailable   --no-capture  packet capture unavailable
     --no-geo         geo database missing (Map)
-    --adguard        also detects an existing installation. Connection accepts paired credentials
+    --adguard        read-only ad blocker; detects an existing AdGuard Home. Accepts paired credentials
                      or both blank; "wrong" password fails. HTTPS names: single label, .lan, .local,
                      .home.arpa; offline.lan goes offline after connecting, untrusted.lan fails TLS.
     --adguard-mine   the ad blocker is an AdGuard Home lookout installed (writable)

@@ -59,33 +59,32 @@ T.test("adguard_http: bounded loopback GET, paths, credentials and framing", fun
   end)
 end)
 
-T.test("adguard_http: HTTPS pins every request, never passes auth in argv, cleans up on failure", function()
+T.test("adguard_http: HTTPS pins every request and passes auth only through stdin", function()
   local link = {url="https://dns.lan:444", user="u", password="p"}
   local addr, reply, curl = "192.168.1.2", '{}\n200:0\n', '/bin/curl'
-  local file, command, config
-  stub({sh=function() return curl end, getpid=function() return 123 end,
-    writef_private=function(f,data) file, config = f, data; return true end,
-    remove=function(f) assert(f == file); file = nil end,
-    run_for=function(cmd, seconds)
+  local command, config
+  stub({sh=function() return curl end,
+    writef_private=function() error("must not write credentials") end,
+    run_for=function(cmd, seconds, input)
       assert(seconds <= 5)
       if cmd:find("getaddrinfo") then return addr .. "\n" end
-      command = cmd
+      command, config = cmd, input
       if not reply then error("transport failure") end
       return reply
     end}, function()
     assert(http.get(ctx,link,status))
-    assert(not file and config:find("Basic dTpw") and not command:find("dTpw"))
+    assert(config:find("Basic dTpw") and command:find(" -K - ", 1, true) and not command:find("dTpw"))
     for _, s in ipairs({"curl -q", "--proxy ''", "--max-redirs 0", "--resolve 'dns.lan:444:192.168.1.2'", "head -c"}) do
       assert(command:find(s,1,true),s)
     end
     command, addr = nil, "8.8.8.8"
     assert(select(2,http.get(ctx,link,status)) == "adguard_invalid" and not command)
     addr, reply = "10.1.2.3", "\n000:60\n"
-    assert(select(2,http.get(ctx,link,status)) == "adguard_tls" and not file)
+    assert(select(2,http.get(ctx,link,status)) == "adguard_tls")
     reply = "{}\n401:0\n"
-    assert(select(2,http.get(ctx,link,status)) == "adguard_auth" and not file)
+    assert(select(2,http.get(ctx,link,status)) == "adguard_auth")
     reply = nil
-    assert(select(2,http.get(ctx,link,status)) == "adguard_unreachable" and not file)
+    assert(select(2,http.get(ctx,link,status)) == "adguard_unreachable")
     curl = ""
     assert(select(2,http.get(ctx,link,status)) == "adguard_no_curl")
   end)

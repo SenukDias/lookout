@@ -168,8 +168,13 @@ function M.claim(run, id)
   if type(r) ~= "table" then return nil end
   if type(r.lock) == "string" and r.lock:match("^[%w_]+$") then
     local p = lockpath(run, r.lock)
-    if sys.readf(p) ~= "start " .. id or not sys.writef(p, "pid " .. sys.getpid()) then
-      M.record(run, id, { ok = false, error = r.lock == "adguard" and "adguard_storage" or "spool" }, r.action)
+    local owner = sys.readf(p)
+    if owner ~= "start " .. id or not sys.writef(p, "pid " .. sys.getpid()) then
+      -- A delayed job can lose its startup reservation after START_S.
+      local err = r.lock == "adguard" and "adguard_storage" or "spool"
+      if r.action == "adguard_connection" and owner and owner ~= "start " .. id
+          and (owner:match("^start [%w%-]+$") or owner:match("^pid %d+$")) then err = "adguard_busy" end
+      M.record(run, id, { ok = false, error = err }, r.action)
       return nil
     end
   else r.lock = nil end

@@ -77,24 +77,20 @@ local function resolve(host)
   return ip
 end
 
-local function https(ctx, base, host, port, path, auth)
+local function https(base, host, port, path, auth)
   if sys.sh("command -v curl") == "" then return nil, "adguard_no_curl" end
   local ip, why = resolve(host)
   if not ip then return nil, why end
-  local file = auth and (ctx.run .. "/.adguard-http-" .. sys.getpid())
   local function request()
-    local config = ""
-    if file then
-      if not sys.writef_private(file, 'header = "' .. auth .. '"\n') then return nil, "adguard_storage" end
-      config = " -K - < '" .. file:gsub("'", "'\\''") .. "'"
-    end
+    local input = auth and ('header = "' .. auth .. '"\n')
+    local config = input and " -K -" or ""
     -- Older curl versions don't enforce --max-filesize on streaming bodies.
     -- Bound the pipe too. Keep both the HTTP status and curl's exit status.
     local cmd = "{ curl -q -s -4 --proto '=https' --proxy '' --noproxy '*' --max-redirs 0"
       .. " --connect-timeout 2 --max-time 4 --max-filesize " .. LIMIT
       .. " --resolve '" .. host .. ":" .. port .. ":" .. ip .. "' -w '\\n%{http_code}'"
       .. config .. " '" .. base .. path .. "'; echo :$?; } 2>/dev/null | head -c " .. (LIMIT+16)
-    local out, err = sys.run_for(cmd, 5)
+    local out, err = sys.run_for(cmd, 5, input)
     if err or #out >= LIMIT+16 then return nil, DOWN end
     local at, _, status, exit = out:find("\n(%d%d%d):(%d+)\n$", math.max(1, #out-15))
     if exit == "35" or exit == "51" or exit == "60" or exit == "77" then return nil, "adguard_tls" end
@@ -102,7 +98,6 @@ local function https(ctx, base, host, port, path, auth)
     return tonumber(status), out:sub(1, at-1)
   end
   local ok, code, body = pcall(request)
-  if file then sys.remove(file) end
   if not ok then return nil, DOWN end
   return code, body
 end
@@ -116,7 +111,7 @@ function M.get(ctx, connection, path)
   local auth = user ~= "" and ("Authorization: Basic " .. b64(user .. ":" .. pass))
   local code, body
   if base:sub(1,5) == "http:" then code, body = local_get(host, port, path, auth)
-  else code, body = https(ctx, base, host, port, path, auth) end
+  else code, body = https(base, host, port, path, auth) end
   if not code then return nil, body end
   if code == 401 or code == 403 then return nil, "adguard_auth" end
   if code ~= 200 or not body:match("^%s*{") then return nil, DOWN end

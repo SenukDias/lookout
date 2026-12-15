@@ -122,5 +122,14 @@ T.test("adguard_connection: private spool, lock contention and failed handoff ne
   sys.remove(lock); id=submit(); local write=sys.writef_private; sys.writef_private=function() return false end
   local ok,err=pcall(take); sys.writef_private=write; assert(ok,err)
   T.eq(spool.result(run,id).error,"adguard_storage"); T.eq(n,0)
+  local store=require("lookout.jobs").store({sys=sys,dir=run.."/cmd-done"})
+  for _,owner in ipairs({"start other", "pid 42", ""}) do
+    id=spool.newid()
+    assert(store:put_secret(id,{action=action,lock="adguard"}))
+    T.writef(lock,owner)
+    T.eq(spool.claim(run,id),nil)
+    T.eq(spool.result(run,id).error,owner=="" and "adguard_storage" or "adguard_busy")
+    T.eq(sys.readf(lock),owner)
+  end
   os.execute("rm -rf "..run)
 end)

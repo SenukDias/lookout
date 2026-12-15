@@ -2017,7 +2017,9 @@ Only a summary goes to the web process, not the raw responses or rules. The
 connection does not import query logs. Discovery reads local configuration and
 service evidence, not LAN scans. A bare auth challenge is not proof of identity.
 `adguard_http.lua` uses bounded loopback HTTP or certificate-verified HTTPS via
-curl with a private IPv4 address pinned for each request. No redirects or proxies.
+curl with a private IPv4 address pinned for each request. The authorization header
+goes through a bounded anonymous stdin pipe, never a temporary file or argument.
+No redirects or proxies.
 This is deliberately separate from the original plain HTTP probe transport above.
 
 Config (`config.lua`, UCI section in brackets): `[dns] source` (`dnsmasq`/`adguard`/`none`),

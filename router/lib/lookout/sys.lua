@@ -243,17 +243,37 @@ end
 -- command output like run(c), but the command (and whatever it started) is killed after
 -- `secs` seconds; returns the output so far and "timeout". No `timeout` binary: vendor busybox
 -- builds lack it. Used for network commands that could otherwise hang the caller.
-function M.run_for(c, secs)
+function M.run_for(c, secs, input)
   if R then return R.sh(c) end
+  -- Pre-fill a small anonymous pipe before forking. Stay below Linux PIPE_BUF
+  -- so this never waits for a reader. Never fall back to a command without its input.
+  local stdin
+  if input then
+    if #input > 1024 then return "", "input" end
+    local writer
+    stdin, writer = nixio.pipe()
+    if not stdin then return "", "pipe" end
+    local n = writer:write(input)
+    writer:close()
+    if n ~= #input then stdin:close(); return "", "input" end
+  end
   local r, w = nixio.pipe()
-  if not r then return M.run(c) end
+  if not r then
+    if stdin then stdin:close(); return "", "pipe" end
+    return M.run(c)
+  end
   local pid = nixio.fork()
   if pid == 0 then
     nixio.setsid()   -- its own process group: the kill below reaches the command's children
+    if stdin then
+      if not nixio.dup(stdin, nixio.stdin) then os.exit(127) end
+      stdin:close()
+    end
     r:close(); nixio.dup(w, nixio.stdout); w:close()
     nixio.exec("/bin/sh", "-c", c)
     os.exit(127)
   end
+  if stdin then stdin:close() end
   w:close()
   if not pid then r:close(); return "", "fork" end
   local parts, why, deadline = {}, nil, M.now() + secs

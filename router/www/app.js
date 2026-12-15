@@ -446,7 +446,7 @@ function agSummary(r) {
 function closeAgForm() {
   $('agPassword').value = ''; $('agForm').reset(); $('agForm').hidden = true; $('agEdit').setAttribute('aria-expanded', 'false');
   $('agActions').hidden = false;
-  if (linkAG.data) linkAG.error = '';
+  linkAG.error = '';
   $('agError').textContent = '';
 }
 function resetAgLink() {
@@ -469,9 +469,10 @@ function drawAgLink(a) {
   $('agTitle').textContent = state === 'connected' || state === 'unavailable' ? 'AdGuard Home connection' : 'Existing AdGuard Home';
   if ($('agLink').hidden) return;
   const saved = state === 'connected' || state === 'unavailable';
-  put('agSummary', busy === 'status' ? 'Checking connection…' : data ? agSummary(data) : '');
+  put('agSummary', busy === 'status' ? 'Checking connection…' : data ? agSummary(data)
+    : 'Status unknown. A verified connection will replace any saved connection.');
   $('agError').textContent = error;
-  $('agEdit').hidden = !data; $('agEdit').textContent = saved ? 'Reconnect' : 'Connect';
+  $('agEdit').hidden = !data && busy === 'status'; $('agEdit').textContent = saved ? 'Reconnect' : 'Connect';
   $('agForget').hidden = !saved;
   $('agForget').textContent = busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect';
   $('agSave').textContent = busy === 'connect' ? 'Verifying…' : 'Verify and connect';
@@ -498,13 +499,13 @@ async function requestAgLink(action, fields = {}) {
   linkAG.at = linkAG.error || linkAG.data?.state === 'unavailable' ? 0 : Date.now(); linkAG.busy = '';
   if (agActive()) {
     drawAdSettings();
-    if (action === 'connect' && linkAG.error) $(linkAG.error === agReason('adguard_auth') ? 'agPassword' : 'agUrl').focus();
+    if (action === 'connect' && linkAG.error && !$('agForm').hidden) $(linkAG.error === agReason('adguard_auth') ? 'agPassword' : 'agUrl').focus();
     else if (action !== 'status') $('agEdit').focus({ preventScroll: true });
   }
 }
 $('agRefresh').onclick = () => { requestAgLink('status'); drawAdSettings(); };
 $('agEdit').onclick = () => {
-  $('agUrl').value = linkAG.data.url || ''; $('agHttp').hidden = location.protocol !== 'http:';
+  $('agUrl').value = linkAG.data?.url || ''; $('agHttp').hidden = location.protocol !== 'http:';
   $('agForm').hidden = false; $('agActions').hidden = true; $('agEdit').setAttribute('aria-expanded', 'true');
   linkAG.error = ''; drawAdSettings(); $('agUrl').focus();
 };

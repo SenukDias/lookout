@@ -958,6 +958,16 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   ctx.drawAdSettings(); ctx.drawAdSettings(); await tick(); ctx.drawAdSettings();
   check('connection: failed status is not polled and blocks installation', [calls, ctx.install(), $('agError').textContent.includes('secret')],
     [[['x', 'adguard_connection', { action: 'status' }]], false, false]);
+  check('connection: unknown status allows manual verification, not removal', [$('agEdit').hidden, $('agForget').hidden], [false, true]);
+  $('agEdit').onclick();
+  check('connection: manual entry starts blank and warns about replacement',
+    [$('agForm').hidden, $('agUrl').value, $('agSummary').html.includes('replace'), ctx.install()], [false, '', true, false]);
+  answer = () => { throw { code: 'adguard_auth' }; };
+  $('agUrl').value = 'http://localhost:3000';
+  $('agForm').onsubmit({ preventDefault() {} }); await tick();
+  ok('connection: failed manual verification leaves the form available', !$('agForm').hidden && $('agError').textContent);
+  $('agCancel').onclick();
+  check('connection: cancelling manual entry keeps Connect available', [$('agEdit').hidden, ctx.install(), $('agError').textContent], [false, false, '']);
   for (const state of ['absent', 'detected', 'connected', 'unavailable']) {
     answer = () => ({ ok: true, state, url: 'http://localhost:3000', version: '<unsafe>', protection: false, rules: 0 });
     $('agRefresh').onclick(); check('connection: checking hides installation', ctx.install(), false); await tick();
