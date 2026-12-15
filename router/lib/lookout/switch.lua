@@ -144,29 +144,21 @@ function M.resolve_port(tok, meta)
   return nil, nil
 end
 
--- Read one switch port's byte counters via swconfig MIB, falling back to `ubus call switch stats`.
-local function read_port_mib(sw, port_num, ubus_cache, skip_swconfig)
-  if not skip_swconfig and sw and tostring(sw):match("^[%w_%-]+$") and type(port_num) == "number" then
-    local m = M.parse_mib(sys.sh("swconfig dev " .. sw .. " port " .. math.floor(port_num) .. " get mib 2>/dev/null"))
-    if m then return m end
-  end
-  if type(port_num) == "number" then
-    local st = ubus_cache and ubus_cache.v
-    if ubus_cache and not ubus_cache.done then
-      ubus_cache.done = true
-      st = sys.ubus("switch", "stats")
-      ubus_cache.v = st
-    elseif not ubus_cache then
-      st = sys.ubus("switch", "stats")
-    end
-    local p = type(st) == "table" and st["port" .. math.floor(port_num)]
-    if type(p) == "table" and tonumber(p.rx_bytes) and tonumber(p.tx_bytes) then
-      return { rx = tonumber(p.rx_bytes), tx = tonumber(p.tx_bytes) }
+-- The switch stats service returns all ports in one reply. Keep only valid
+-- byte pairs so a missing or malformed port can still use its own MIB.
+local function switch_stats()
+  local stats = sys.ubus("switch", "stats")
+  if type(stats) ~= "table" then return nil end
+  local out = {}
+  for key, p in pairs(stats) do
+    local n = type(key) == "string" and tonumber(key:match("^port(%d+)$") or "")
+    if n and type(p) == "table" then
+      local rx, tx = tonumber(p.rx_bytes), tonumber(p.tx_bytes)
+      if rx and tx and rx >= 0 and tx >= 0 then out[n] = { rx = rx, tx = tx, src = "ubus" } end
     end
   end
-  return nil
+  if next(out) then return out end
 end
-M.read_port_mib = read_port_mib
 
 function M.new(cfg)
   local o = { cfg = cfg or {}, probed = false, sw = nil, meta = nil, arl = {}, arl_empty = 0, arl_skip = 0,
@@ -179,6 +171,8 @@ function M.new(cfg)
     local sw = list:match("Found:%s*([%w_%-]+)")
     if sw then
       self.sw = sw
+      -- The flat ubus portN keys cannot distinguish two physical switches.
+      self.multiple = list:find("Found:.-Found:") ~= nil
       local help = sys.sh("swconfig dev " .. sw .. " help 2>/dev/null") or ""
       local cpu = tonumber(help:match("cpu @ (%d+)") or "")
       self.meta = M.parse_board_ports(sys.readf("/etc/board.json"), sw, cpu)
@@ -192,6 +186,46 @@ function M.new(cfg)
     end
     self.manual = M.parse_device_ports(self.cfg.device_ports)
     return self.sw ~= nil
+  end
+
+  -- Only the collector starts a new sample. Neither reader polls in the
+  -- background, and the LAN throttle can skip a tick without fetching stats.
+  function o:begin_tick(t)
+    self.tick = { t = t }
+  end
+
+  function o:read_port(sw, n)
+    local tick = self.tick or { t = sys.now() }
+    if not self.multiple and (not self.sw or self.sw == sw) then
+      if tick.stats == nil then
+        tick.stats = false
+        if not self.retry_at or tick.t >= self.retry_at then
+          tick.stats = switch_stats() or false
+          -- Most swconfig routers have no switch.stats service. Avoid a failed
+          -- RPC (or ubus subprocess) on every tick. Retry after a service restart.
+          if tick.stats then
+            self.ubus_ok, self.retry_at = true, nil
+          elseif not self.ubus_ok and self.sw and not self.mib_poll_off then
+            self.retry_at = tick.t + 300
+          end
+        end
+      end
+      if tick.stats and tick.stats[n] then return tick.stats[n] end
+    end
+    if not sw or not sw:match("^[%w_%-]+$") or (sw == self.sw and self.mib_poll_off) then return nil end
+    local key = sw .. ":" .. n
+    if tick[key] == nil then
+      local m = M.parse_mib(sys.sh("swconfig dev " .. sw .. " port " .. n .. " get mib 2>/dev/null"))
+      if m then
+        m.src = "mib"
+      elseif sw == self.sw then
+        -- No working fallback for this port. A temporary ubus outage must
+        -- not leave it on the shared CPU counters for five minutes.
+        self.retry_at = nil
+      end
+      tick[key] = m or false
+    end
+    return tick[key] or nil
   end
 
   function o:active()
@@ -267,15 +301,14 @@ function M.new(cfg)
       if need_seed or self.lan_dt >= 3.5 or dt >= 3.5 then
         local span = self.lan_dt
         self.lan_dt = 0
-        local uc = {}
         local next_prev, next_rates = {}, {}
         for pnum, pname in pairs(sample_ports) do
-          local m = read_port_mib(self.sw, pnum, uc, self.mib_poll_off)
+          local m = self:read_port(self.sw, pnum)
           if m then
             if m.rx >= WRAP32 or m.tx >= WRAP32 then self.is64 = true end
             next_prev[pnum] = m
             local p = self.prev[pnum]
-            if p and span > 0 then
+            if p and p.src == m.src and span > 0 then
               local dtx = M.delta(m.tx, p.tx, span, self.is64)
               local drx = M.delta(m.rx, p.rx, span, self.is64)
               local r = { down = dtx * 8 / span, up = drx * 8 / span }
@@ -301,10 +334,16 @@ function M.new(cfg)
     local sw, pnum = M.parse_port_spec(self.cfg.wan_port)
     sw = sw or self.sw
     if not pnum then return nil end
-    local m = read_port_mib(sw, pnum, nil, self.mib_poll_off)
-    if not m then return nil end
+    local m = self:read_port(sw, pnum)
+    if not m then
+      if not self.warned_wan then
+        io.stderr:write("lookout: switch: no counters for WAN port " .. self.cfg.wan_port .. ", using interface counters\n")
+        self.warned_wan = true
+      end
+      return nil
+    end
     if m.rx >= WRAP32 or m.tx >= WRAP32 then self.is64 = true end
-    return { rx = m.rx, tx = m.tx, src = "switch:" .. tostring(sw or "ubus") .. ":" .. pnum, wrap32 = true }
+    return { rx = m.rx, tx = m.tx, src = "switch:" .. m.src .. ":" .. tostring(sw or "default") .. ":" .. pnum, wrap32 = true }
   end
 
   return o

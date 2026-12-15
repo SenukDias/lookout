@@ -123,3 +123,13 @@ Run `lookout doctor` over SSH to check which capabilities your router supports a
 | Block a device | `nftables` (`fw4`) or `iptables` | Button hidden |
 | Kernel crash causes | `pstore`/`ramoops` in kernel | Restarts listed without cause |
 | Packet capture (`.pcap`) | `tcpdump-mini` | Button hidden |
+
+### WAN and LAN on the same switch
+
+If downloads and uploads look identical because both use the same CPU interface,
+set `option wan_port 'switch0:1'` under `config network 'network'` in `/etc/config/lookout`.
+Replace `switch0:1` with your actual WAN switch and port, then restart Lookout.
+
+On a single switch, Lookout asks `ubus call switch stats` for all port counters once
+per sampling cycle when needed. It uses `swconfig` for missing ports. If the source
+changes, Lookout takes a fresh baseline to avoid counting a jump between counters.

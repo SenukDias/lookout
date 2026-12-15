@@ -3220,3 +3220,23 @@ purpose (public resolver addresses, the word "OpenWrt"). The raw capture never e
   original constructors instead of copying parsed tables.
 - Lookout writes nothing in replay that the pre-refactor collector did not: `doctor.json` is
   skipped in one-shot and replay runs, like `config.json`.
+
+## Switch counters and test builds
+
+`lookoutd.lua` calls `switch:begin_tick(t)` before reading WAN counters. The first
+port read requests `switch.stats` through `sys.ubus`. LAN reads in the same cycle reuse
+the result. A service that has never answered backs off for five minutes when MIB
+reads work. Once the service has answered, Lookout retries on the next tick. Each missing port needs at most one MIB command per tick. The flat
+`portN` keys cannot identify a second switch, so multiple switches use named MIB reads.
+A change of source starts a new baseline for both WAN and LAN.
+
+The **Staging** workflow builds a trusted branch using the release SDKs. Run it
+manually in Actions or push a branch under `staging/`. Each push to that prefix
+starts a build and replaces the public test download if all checks pass.
+The fourth version component is the workflow run number times 100 plus the attempt.
+`dev/staging.sh` pins a copy of the installer to that version. It fetches only from
+`staging-dist` and verifies downloads with the same checks as the regular installer.
+The workflow tests both OpenWrt series, including an upgrade from `dist` and a return
+to stable. Only the publish job has write access. It replaces `staging-dist` and
+prints the install command in the run summary. Stable releases, tags and R2 are
+untouched. Use the [test build instructions](../README.md#test-builds) after publication.

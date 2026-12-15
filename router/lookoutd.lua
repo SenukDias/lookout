@@ -690,6 +690,7 @@ local function step()
   -- hardware flow offloading: the WAN port's own counters (the kernel's miss offloaded traffic;
   -- they include the Ethernet and PPPoE headers, a percent or two). A change of source skips one
   -- sample (prev.wan.src)
+  if not AP and L.sw then L.sw:begin_tick(t) end
   if not AP and cfg.wan_port and L.sw then
     local ok, sw_wan = pcall(L.sw.sample_wan, L.sw)
     if ok and sw_wan then wan = sw_wan end

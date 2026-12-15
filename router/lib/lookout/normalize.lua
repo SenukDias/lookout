@@ -482,7 +482,9 @@ function M.build(L, x)
   end
 
   if not sys.replay and L._ver == nil then
-    L._ver = (sys.readf((cfg.base or "") .. "/VERSION") or ""):match("^%s*(%d+%.%d+%.%d+)") or false
+    -- Match the HTML stamp, including a test build number but excluding -rN.
+    local v = sys.readf((cfg.base or "") .. "/VERSION") or ""
+    L._ver = v:match("^%s*(%d+%.%d+%.%d+%.%d+)") or v:match("^%s*(%d+%.%d+%.%d+)") or false
   end
   local health = require("lookout.health").items({ data_free = sd.free, t = math.floor(t), dns_status = ds })
   local doc = {

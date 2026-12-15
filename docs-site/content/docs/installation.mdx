@@ -48,6 +48,28 @@ Pass flags after `sh -s --`:
 | `--no-luci` | Skip installing `luci-app-lookout`. |
 | `--uninstall` | Stop Lookout and remove it from the router. |
 
+## Test builds
+
+Use a test build when a maintainer asks you to try a change before release. It replaces
+your current installation and keeps your settings and history. Make a backup first.
+
+Run this on the router as root after the maintainer confirms the build is ready.
+
+```bash
+wget -qO- https://raw.githubusercontent.com/TheRohit/lookout/staging-dist/install.sh | sh
+lookout version
+```
+
+The fourth number identifies the test build. Each successful staging run replaces the
+download. Check the version before reporting your results.
+
+To return to stable, replace `X.Y.Z` with the [stable release number](https://github.com/TheRohit/lookout/releases/latest)
+without the leading `v`. Specifying the version lets `opkg` install an older package.
+
+```bash
+wget -qO- https://lookout.rohitm.dev/install.sh | sh -s -- --version X.Y.Z
+```
+
 ## Manual package install
 
 Download the package and `SHA256SUMS` from the [GitHub releases page](https://github.com/TheRohit/lookout/releases/latest), copy them to the router, and install:

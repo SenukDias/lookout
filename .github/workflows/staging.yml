@@ -1,0 +1,112 @@
+name: Staging
+
+# Only trusted test branches should use this prefix. Publishing to staging-dist
+# does not match it, so a successful run never starts another build.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['staging/**']
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build test packages and bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --pattern 'geo.bin*' --dir "$RUNNER_TEMP/geo"
+          (cd "$RUNNER_TEMP/geo" && sha256sum -c geo.bin.sha256)
+          cp "$RUNNER_TEMP/geo/geo.bin" router/
+          version=$(cat packaging/VERSION)
+          echo "$version.$((GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" > packaging/VERSION
+          sh dev/build-packages.sh
+          sh dev/staging.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging
+          path: dist/staging/
+          if-no-files-found: error
+
+  test:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        image: ['lookout-test:25.12.6', 'lookout-test:24.10.4']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sh dev/test.sh
+        env:
+          LOOKOUT_IMAGES: ${{ matrix.image }}
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        version: ['25.12', '24.10']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: dist
+          path: dist/stable
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging
+          path: dist/staging
+      - name: Install the staging build on OpenWrt
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          platform=()
+          if [ "$VERSION" = 24.10 ]; then
+            platform=(--platform linux/aarch64_generic)
+            docker pull "${platform[@]}" openwrt/rootfs:armsr-armv8-24.10.4
+          fi
+          docker build "${platform[@]}" -t staging-test -f "dev/openwrt-test/Dockerfile.$VERSION" dev/openwrt-test
+          docker run --rm --init "${platform[@]}" -v "$PWD:/src:ro" staging-test sh /src/dev/openwrt-test/smoke-staging.sh
+
+  publish:
+    needs: [test, smoke]
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: git switch --orphan staging-output
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging
+      - name: Publish only the staging files
+        run: |
+          sha256sum -c SHA256SUMS
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- *.apk *.ipk *.tgz SHA256SUMS VERSION install.sh
+          git commit -m "Staging $(cat VERSION) from $GITHUB_SHA"
+          git push --force origin HEAD:refs/heads/staging-dist
+          echo "Test build $(cat VERSION) from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo '`wget -qO- https://raw.githubusercontent.com/TheRohit/lookout/staging-dist/install.sh | sh`' >> "$GITHUB_STEP_SUMMARY"
