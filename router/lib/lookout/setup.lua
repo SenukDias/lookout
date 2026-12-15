@@ -634,6 +634,32 @@ function STEP.write_config(ctx)
   if not ok then return "failed", why end
   return "ok", "Saved."
 end
+-- a data dir that still exists under a missing removable mount is not a readable source:
+-- its absent allowlist is unknown, not empty (store.lua's USB guard makes the same check)
+local ROOTISH = { ["/"] = true, ["/overlay"] = true, ["/rom"] = true, ["/tmp"] = true }
+local function src_present(dir)
+  if not (dir:match("^/mnt/") or dir:match("^/media/")) then return true end
+  local m = ST.mount_of(dir, sys.readf("/proc/mounts") or "")
+  return m ~= nil and not ROOTISH[m.point] and m.fstype ~= "tmpfs" and m.fstype ~= "ramfs" and not m.ro
+end
+-- Custom rules also work with the downloaded list switched off.
+local function move_domain_lists(ctx)
+  local old, d = ctx.old_data_dir, ctx.draft.storage.data_dir
+  if ctx.lists_moved or not old or old == d or not sys.stat(old .. "/.") or not src_present(old) then return true end
+  for _, file in ipairs({ "/adblock.allow", "/adblock.deny" }) do
+    local data, why = sys.read_checked(old .. file)
+    local to = d .. file
+    if data then
+      if not sys.writef(to, data) then return nil, "Cannot save the domain rules." end
+    elseif why ~= "missing" or sys.lstat(old .. file) then
+      return nil, "Cannot read the previous domain rules."
+    elseif sys.lstat(to) and not sys.remove(to) then
+      return nil, "Cannot clear the previous domain rules."
+    end
+  end
+  ctx.lists_moved = true
+  return true
+end
 function STEP.data_dir(ctx)
   local d = ctx.draft.storage.data_dir
   sys.exec("mkdir -p '" .. d .. "' 2>/dev/null")   -- (clean_draft allows no quote in it)
@@ -648,6 +674,8 @@ function STEP.data_dir(ctx)
     local cmd = bad == d and ("chmod a+rx " .. bad) or ("chmod a+x " .. bad)
     return "failed", "The dashboard (" .. wu .. " user) cannot read " .. d .. " because " .. bad .. " blocks access. Run " .. cmd .. " on the router, then retry."
   end
+  local ok, reason = move_domain_lists(ctx)
+  if not ok then return "failed", reason end
   return "ok", "Created; write test passed."
 end
 function STEP.password(ctx)
@@ -691,26 +719,10 @@ function STEP.download_geo(ctx)
   if why:match("^no checksum") then return "failed", "The map data has no published checksum yet, so it was not downloaded. Try again later from the Map page." end
   return "failed", "The download did not finish: " .. why
 end
--- a data dir that still exists under a missing removable mount is not a readable source:
--- its absent allowlist is unknown, not empty (store.lua's USB guard makes the same check)
-local ROOTISH = { ["/"] = true, ["/overlay"] = true, ["/rom"] = true, ["/tmp"] = true }
-local function src_present(dir)
-  if not (dir:match("^/mnt/") or dir:match("^/media/")) then return true end
-  local m = ST.mount_of(dir, sys.readf("/proc/mounts") or "")
-  return m ~= nil and not ROOTISH[m.point] and m.fstype ~= "tmpfs" and m.fstype ~= "ramfs" and not m.ro
-end
 function STEP.download_adblock(ctx)
   local d = ctx.draft.storage.data_dir
-  local old = ctx.old_data_dir
-  if old and old ~= d then
-    local from, to = old .. "/adblock.allow", d .. "/adblock.allow"
-    local allow = sys.readf(from)
-    if allow then
-      if not sys.writef(to, allow) then return "failed", "Cannot save the ad blocker allowlist." end
-    elseif sys.stat(old .. "/.") and src_present(old) and not sys.lstat(from) and sys.lstat(to) and not sys.remove(to) then
-      return "failed", "Cannot clear the destination ad blocker allowlist."
-    end
-  end
+  local ok, reason = move_domain_lists(ctx)
+  if not ok then return "failed", reason end
   sys.writef(d .. "/adblock.on", "1")
   local ab = ctx.cfg and ctx.cfg.adblock_hosts
   sys.exec((ab and ("LOOKOUT_ABHOSTS='" .. ab .. "' ") or "") .. "LOOKOUT_DATA='" .. d .. "' LOOKOUT_RUN='" .. ctx.run .. "' '" .. ctx.base .. "/adblock.sh' update </dev/null >/dev/null 2>&1 &")

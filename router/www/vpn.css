@@ -6,7 +6,7 @@
 /* ---------- page ---------- */
 #v-vpn .fw{gap:var(--s4)}
 #v-vpn .vhd{display:flex; align-items:center; flex-wrap:wrap; gap:var(--s1) var(--s3); min-height:32px}
-#v-vpn .vhd h1,#v-vpn .vhd h2{margin:0; font-size:var(--fs-title, 15px); line-height:20px; font-weight:600}
+#v-vpn .vhd h1{margin:0; font-size:var(--fs-title, 15px); line-height:20px; font-weight:600}
 #v-vpn .vhd .r{margin-left:auto}
 #v-vpn .itx,#vpnDlg .itx{display:flex; align-items:flex-start; min-width:0}
 #v-vpn .itx > .gl,#vpnDlg .itx > .gl{display:inline-flex; flex:none; margin:2px 6px 0 0}
@@ -41,7 +41,6 @@
 #v-vpn .vmk.wg,#vpnDlg .vmk.wg{background:#88171A} :is(#v-vpn,#vpnDlg) .vmk.wg svg{fill:#fff}
 #v-vpn .vmk.ts,#vpnDlg .vmk.ts{background:#242424} :is(#v-vpn,#vpnDlg) .vmk.ts svg{fill:#fff}
 #v-vpn .vbadge{flex:none; display:inline-flex; align-items:center; gap:6px; height:20px; padding:0 8px; border-radius:6px; font-size:var(--fs-cap, 12px); line-height:16px; font-weight:500; white-space:nowrap}
-#v-vpn .vbadge.ok{background:rgba(22,163,74,.14); color:var(--green-t)}
 #v-vpn .vbadge.slow{background:rgba(242,179,61,.18); color:var(--yellow-t)}
 #v-vpn .vbadge.drop{background:rgba(239,90,90,.14); color:var(--red-t)}
 #v-vpn .vbadge.off,#v-vpn .vbadge.busy{background:var(--inset); color:var(--t2)}
@@ -51,16 +50,7 @@
 @media (prefers-reduced-motion:reduce){ #v-vpn .spin,#vpnDlg .spin{animation-duration:3s} }
 
 #v-vpn .vgrid{display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s5); border-top:1px solid var(--hair); padding-top:var(--s4)}
-@media (min-width:1000px){ #v-vpn .vgrid.has-stats{grid-template-columns:minmax(0,1.25fr) minmax(300px,.9fr); gap:var(--s6, 24px); align-items:start} }
-#v-vpn .vleft{display:grid; gap:var(--s4); align-content:start; min-width:0}
-#v-vpn .vstats{background:var(--inset); border-radius:12px; padding:14px 16px; display:grid; gap:10px; border:1px solid var(--hair)}
-#v-vpn .vsh{display:flex; align-items:center; justify-content:space-between; gap:8px}
-#v-vpn .vsh h3{margin:0; font-size:13px; font-weight:600; color:var(--t1)}
-#v-vpn .vskv{display:grid; gap:0}
-#v-vpn .vskv > div{display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; border-top:1px solid var(--hair); font-size:12.5px}
-#v-vpn .vskv > div:first-child{border-top:0; padding-top:2px}
-#v-vpn .vskv span{color:var(--t2); flex-shrink:0}
-#v-vpn .vskv b{font-weight:600; color:var(--t1); text-align:right; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums}
+@media (min-width:1000px){ #v-vpn .vgrid{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:var(--s6, 24px); align-items:start} }
 #v-vpn .vmain{display:grid; gap:var(--s4); align-content:start; min-width:0}
 #v-vpn .vhl{display:grid; gap:4px; min-width:0}
 #v-vpn .vline{margin:0; line-height:20px; color:var(--t1)}
@@ -209,25 +199,12 @@
 #detail .vpnc .vk label{cursor:default}
 #detail .vpnq{margin:0; padding:12px 20px; border-top:1px solid var(--line); color:var(--t2); font-size:13px; line-height:20px}
 #detail .vpnq .linkbtn{font-size:inherit; padding:0; min-height:0; height:auto; color:var(--blue)}
-#detail .vsel{height:32px; max-width:320px; padding:0 30px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); text-overflow:ellipsis;
-  appearance:none; -webkit-appearance:none; cursor:pointer; background:var(--card) no-repeat right 10px center / 10px 6px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2371717A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+#detail .vsel{height:32px; max-width:320px; padding:0 32px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); background-color:var(--card)}
 #detail .vpnc .vsel{min-width:200px}   /* the choices line up on one edge */
 :root[data-theme="dark"] #detail .vsel{background-color:rgba(255,255,255,.035)}
 #detail .vsel:focus-visible{outline:2px solid var(--blue); outline-offset:1px}
 #detail .vsel:hover{background-color:var(--soft)}
 #detail .hop .hi svg.li{fill:none; stroke:currentColor; stroke-width:1.7; stroke-linejoin:round}
-
-/* Device Controls -> VPN box: top-right toggle + compact 2-column inline options when On */
-#detail .lk-ctl-box .vpnc{padding:0; border-top:0; gap:0; display:flex; flex-direction:column}
-#detail .lk-vpn-hdr{display:flex; align-items:center; justify-content:space-between; gap:8px}
-#detail .lk-vpn-topsel{max-width:140px; min-width:86px; width:auto; height:28px; font-size:12px; padding:0 24px 0 8px}
-#detail .lk-vpn-2col{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-top:10px; padding-top:10px; border-top:1px solid var(--hair,var(--line))}
-@media (max-width:440px){ #detail .lk-vpn-2col{grid-template-columns:1fr} }
-#detail .lk-vpn-opt{display:grid; gap:4px; min-width:0}
-#detail .lk-vpn-opt label{font-size:11.5px; font-weight:500; color:var(--t2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
-#detail .lk-ctl-box .vpnc .vsel{width:100%; max-width:100%; min-width:0; height:30px; font-size:12px; box-sizing:border-box}
-#detail .lk-ctl-box .vpnc .lk-vpn-topsel{width:auto}
-#detail .lk-ctl-box .vpnq{padding:8px 0 0; border-top:0; font-size:12px; line-height:17px}
 
 /* ---------- phones ---------- */
 @media (max-width:760px){

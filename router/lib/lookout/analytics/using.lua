@@ -33,6 +33,7 @@ local M = {}
 local L, cfg, LAN4, F, MEASURE
 local prev_out, prev_in, prev_at, prev_dev, lastscan = nil, nil, {}, {}, nil   -- flow key -> out/in bytes, last seen ts, dev
 local seen_at, fresh_at = {}, {}                                               -- flow key -> last seen ts; dev -> { [rk] = ts }
+local resume, baseline, erased = {}, {}, {}
 local PREV_TTL, SEEN_TTL = 120, 60                                             -- survive transient /proc/net/nf_conntrack seq_file skips
 function M.init(L_)
   L, cfg = L_, L_.cfg; LAN4 = cfg.lan4 or "^192%.168%."; F = L.probes.flows
@@ -40,12 +41,15 @@ function M.init(L_)
   MEASURE = not (cfg.quirks and cfg.quirks.flow_bytes == false)
   prev_out, prev_in, prev_at, prev_dev, lastscan = nil, nil, {}, {}, nil
   seen_at, fresh_at = {}, {}
+  resume, baseline, erased = {}, {}, {}
 end
 
 local ct = { seen = {}, feed = {}, byip = {}, count = 0, max = 0, using = {}, dbytes = {}, appbytes = {}, urates = {} }
 M.ct = ct
-local resume, baseline = {}, {}
-function M.resume(mac) resume[mac] = true end
+function M.resume(mac, erase)
+  resume[mac] = true
+  if erase then erased[mac] = true end
+end
 
 function M.erase(keys)
   for _, k in ipairs({ "byip", "using", "dbytes", "appbytes", "urates", "dl" }) do
@@ -69,6 +73,7 @@ local function ctscan(v6map)
   local offsets, aggregate, dcache = {}, {}, {}
   local lanip, privacy, lan_ip = L.lanip, L.privacy, cfg.lan_ip
   local had_seen = next(seen_at) ~= nil
+  local save_sites = L.perdom and COV.good()
   local tstamp = math.floor(sys.now())
   local n = F:scan(function(e)
     local proto, src, dst = e.proto, e.src, e.dst
@@ -102,7 +107,7 @@ local function ctscan(v6map)
         acct = true
         local bo, bi = e.bytes_out or 0, e.bytes_in or 0
         now_out[key], now_in[key] = bo, bi
-        if prev_out then
+        if prev_out and not erased[mac] then
           local po, pi = prev_out[key], prev_in[key]
           local du, dd = bo - (po or 0), bi - (pi or 0)
           if du < 0 or dd < 0 then du, dd = bo, bi end   -- a reused tuple: a new flow
@@ -176,20 +181,15 @@ local function ctscan(v6map)
         ring(ct.feed, { tstamp, dev, name, proto, dp, bytes }, 80)
         Q.uprow("flows", tstamp, mac, mac == dev and src or dev, name, proto, dp, bytes)
       end
-      if mac and not private and dp ~= 53 and dp ~= 123 then
-        local rip = (mac == dev) and tostring(src or "") or tostring(dev or "")
-        local sc = "inet"
-        if rip:match("^10%.") or rip:match("^192%.168%.") or rip:match("^172%.1[6-9]%.") or rip:match("^172%.2%d%.") or rip:match("^172%.3[0-1]%.") or tostring(name or ""):match("%.local$") then
-          sc = "lan"
-        elseif tostring(app or ""):match("VPN") or tostring(app or ""):match("WireGuard") then
-          sc = "tun"
-        end
-        Days.rec_flow(mac, name, site, rip, app, proto, dp, fdd, fdu, had_seen and is_new, tstamp, sc)
+      -- The scan already excludes LAN destinations and private/resuming devices.
+      -- Source addresses identify the client. Only dst identifies the remote peer.
+      if save_sites and mac and dp ~= 53 and dp ~= 123 and fdd + fdu > 0 then
+        Days.rec_flow(mac, name, dst, app, proto, dp, fdd, fdu, tstamp)
       end
     end
   end)
   if not n then return end
-  baseline, resume = offsets, {}
+  baseline, resume, erased = offsets, {}, {}
   local tnow = sys.now()
   local had_prev = prev_out ~= nil
   if had_prev then COV.flows(total, acct) end

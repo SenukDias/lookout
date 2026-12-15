@@ -113,6 +113,8 @@ const login = body => once(EP.x('login'), body, { signIn: false }).then(r => r.j
    that mean something special where they are. */
 const SAY = {
   storage_read: "Could not read saved data. Check the storage drive and folder permissions.",
+  device_icon: "Choose a different PNG, JPEG or WebP image.",
+  icons_full: "Icon storage is full. Remove another device’s custom icon and try again.",
   storage_write: "Could not save changes. Check free space and folder permissions.",
   network: "The router isn't answering. Check that this device is on its network and try again.",
   timeout: "lookout didn't get to it. Check that lookout is running on the router (lookout status).",

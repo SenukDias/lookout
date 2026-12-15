@@ -39,7 +39,7 @@
             blocked offline me link('wifi'|'wired'|'unknown') band ssid channel radio sig noise
             tx_bps rx_bps retry inactive_ms connected_s standard port speed_mbps down_bps up_bps
             rate_src spark act sig_hist apps domains(null = site lists off) blocked_today flows
-            using mdns{name model maker services} node age_s held roams[]}: node is the id of the access point a
+            using mdns{name model maker category services} device_type node age_s held roams[]}: node is the id of the access point a
             Wi-Fi device is on, or a wired one is behind (one that runs lookout lists its ports' devices; null: this box); age_s how old that access point's reading is; held: the last
             link of a device on an access point that stopped answering ("link unknown"); roams
             [[ts, from, to, band, dBm, dBm before]] its moves between access points in the last 24 h (from/to: 'self'
@@ -763,7 +763,9 @@ function vpnState(c, now, devs) {
   if (exit && S === 'down') return { k: 'drop', badge: { t: 'Off', k: 'drop' }, line: [c.why === 'other_exit' ? 'Tailscale uses another exit node now.' : 'Tailscale isn’t using this exit node now.', who].filter(Boolean).join(' '), acts: ['restart'] };
   if (outside && S === 'down') return { k: 'drop', badge: { t: 'Down', k: 'drop' }, line: [since ? `Stopped ${agoW(now - since)}.` : 'Stopped.', who, 'Start it again where it was set up.'].filter(Boolean).join(' '), acts: [] };
   if (S === 'up') {
-    const tr = num(c.rx_bytes) != null && num(c.tx_bytes) != null ? `${vbytes(c.rx_bytes)} down, ${vbytes(c.tx_bytes)} up` : '';
+    const rate = n => (n / 1e6).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' Mbps';
+    const tr = num(c.down_bps) != null && num(c.up_bps) != null ? `${rate(c.down_bps)} down, ${rate(c.up_bps)} up`
+      : num(c.rx_bytes) != null && num(c.tx_bytes) != null ? `${vbytes(c.rx_bytes)} down, ${vbytes(c.tx_bytes)} up` : '';
     return { k: 'ok', badge: null, line: `Connected.${hs ? ` Last contact ${agoW(now - hs)}` : ''}${tr ? `${hs ? ' · ' : ' '}${tr}` : ''}`, acts: [] };
   }
   if (S === 'connecting') return { k: 'slow', badge: { t: 'Not connecting', k: 'slow' }, line: exit ? "The exit node hasn't answered yet. Check that it is online in your Tailscale network."
@@ -796,9 +798,9 @@ function vpnOf(x) {
   const ip4s = l => arr(l).filter(a => typeof a === 'string' && V4.test(a)).slice(0, 2);
   const conns = arr(x.conns).map(obj).filter(c => /^c[1-4]$/.test(str(c.id) || '')).slice(0, 4).map(c => ({
     id: c.id, name: str(c.name) || c.id, kind: ['tunnel', 'exit'].includes(c.kind) ? c.kind : 'wireguard', owned: c.owned !== false,
-    enabled: c.enabled !== false && c.state !== 'off', dev: str(c.dev),
+    enabled: c.enabled !== false && c.state !== 'off', dev: str(c.dev), ip4: str(c.ip4), endpoint: str(c.endpoint),
     why: ['ts_off', 'other_exit', 'not_set'].includes(c.why) ? c.why : '',
-    state: VPN_STATES.includes(c.state) ? c.state : 'down', since: num(c.since), handshake: num(c.handshake), rx_bytes: num(c.rx_bytes), tx_bytes: num(c.tx_bytes),
+    state: VPN_STATES.includes(c.state) ? c.state : 'down', since: num(c.since), handshake: num(c.handshake), down_bps: num(c.down_bps), up_bps: num(c.up_bps), rx_bytes: num(c.rx_bytes), tx_bytes: num(c.tx_bytes),
     server: str(c.server), down: c.down === 'direct' ? 'direct' : 'block', dns: c.dns === true, dns4: ip4s(c.dns4), devices: Number.isInteger(c.devices) && c.devices >= 0 ? c.devices : 0 }));
   return { max: Number.isInteger(x.max) && x.max > 0 ? x.max : 4, other: x.other === true, conns: vpnOrder(conns) };
 }
@@ -915,7 +917,7 @@ const roamRuns = (moves, gap = 60, max = 600) => {
 function device(x, online, you) {
   const k = obj(x.link), type = k.type === 'wifi' || k.type === 'wired' ? k.type : 'unknown', wifi = type === 'wifi', dns = obj(x.dns), md = x.mdns && typeof x.mdns === 'object' ? x.mdns : null;
   const d = {
-    mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), segment: str(x.segment),
+    mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), device_type: x.private === true ? null : str(x.device_type), segment: str(x.segment),
     first_seen: num(x.first_seen), last_seen: num(x.last_seen), blocked: !!x.blocked, offline: !online, private: x.private === true,
     link: online ? type : 'unknown', band: wifi ? band(k.band) : null, ssid: wifi ? str(k.ssid) : null, channel: wifi ? num(k.channel) : null, width_mhz: wifi ? num(k.width_mhz) : null, radio: wifi ? str(k.radio) : null,
     node: online && type !== 'unknown' && AP_ID.test(str(k.node) || '') ? k.node : null, age_s: wifi ? num(k.age_s) : null, held: wifi && k.held === true,
@@ -933,12 +935,12 @@ function device(x, online, you) {
     spark: nums(x.spark_down_mbps), act: nums(x.act), sig_hist: arr(x.sig_hist),
     apps: arr(dns.apps), domains: 'domains' in dns ? arr(dns.domains) : null, blocked_today: num(dns.blocked_today),
     flows: arr(x.flows), using: x.using && typeof x.using === 'object' ? x.using : null,
-    mdns: md ? { name: str(md.name), model: str(md.model), maker: str(md.maker), services: arr(md.services) } : null,
+    mdns: md ? { name: str(md.name), model: str(md.model), maker: str(md.maker), category: num(md.category), services: arr(md.services) } : null,
     vpn: devVpn(x.vpn), fwd: devFwd(x.fwd)
   };
   if (online && d.rate_src == null && x.rate_src === undefined && (d.down_bps != null || d.up_bps != null)) d.rate_src = 'unknown';
   if (d.rate_src == null) d.down_bps = d.up_bps = null;   // no source: no rate, whatever the numbers say
-  d.me = !!you && ((you.mac && you.mac === d.mac) || (you.ip && you.ip === d.ip));
+  d.me = !!you && (you.mac ? you.mac === d.mac : !!you.ip && you.ip === d.ip);
   return d;
 }
 function syncOf(s) {
@@ -957,12 +959,13 @@ function evText(t, who, ap, bridge) { return ap && who === 'router' ? t.replace(
 function series(x) { x = obj(x); return { d: nums(x.d), u: nums(x.u), w: nums(x.w), c: nums(x.c) }; }
 function filterDevices(devices, query, sort, byTraffic) {
   const q = query.trim().toLowerCase();
-  const name = (a, b) => a._c.label.localeCompare(b._c.label) || a.mac.localeCompare(b.mac);
+  const label = d => d._c?.label || d.name || d.host || d.mac;
+  const name = (a, b) => label(a).localeCompare(label(b)) || a.mac.localeCompare(b.mac);
   const order = sort === 'name' ? name : sort === 'seen'
     ? (a, b) => a.offline ? ((b.last_seen ?? 0) - (a.last_seen ?? 0)) || name(a, b) : byTraffic(a, b)
     : byTraffic;
   return devices.filter(d => !q ||
-    [d._c.label, d.ip, ...d.ip6, d.mac, d._c.kind, d.host, d.port, ...d.apps.map(x => x[0]), ...(d.domains || []).map(x => x[0])]
+    [label(d), d.ip, ...d.ip6, d.mac, d._c?.kind, d._c?.maker, d._c?.model, d._c?.family, d.host, d.port, ...d.apps.map(x => x[0]), ...(d.domains || []).map(x => x[0])]
       .some(v => String(v ?? '').toLowerCase().includes(q)))
     .sort((a, b) => (a.offline - b.offline) || order(a, b));
 }
@@ -995,7 +998,7 @@ function load(raw) {
       self: obj(r.self), lan_ip: str(lanSeg.ip4) },
     wan: { ifname: str(w.ifname), phys_ifname: str(w.phys_ifname), proto: str(w.proto), up: w.up == null ? null : !!w.up, since: num(w.since), ip4: str(w.ip4), ip6: str(w.ip6),
       prefix6: str(w.prefix6), peer: str(w.peer), isp: str(w.isp), home_cc: str(w.home_cc), down_bps: num(w.down_bps), up_bps: num(w.up_bps), today_rx_bytes: num(w.today_rx_bytes),
-      today_tx_bytes: num(w.today_tx_bytes), spark_down_mbps: nums(w.spark_down_mbps), latency_ms: { cloudflare: num(lat.cloudflare), google: num(lat.google), isp: num(lat.isp), lan: num(lat.lan) } },
+      today_tx_bytes: num(w.today_tx_bytes), spark_down_mbps: nums(w.spark_down_mbps), latency_ms: { cloudflare: num(lat.cloudflare), google: num(lat.google), isp: num(lat.isp) } },
     segments,
     radios: arr(raw.radios).map(obj).map(x => { const bss = arr(x.bss).map(obj);
       const ws = Array.isArray(x.widths_mhz) ? x.widths_mhz.map(Number).filter(n => n > 0) : null;
@@ -1108,8 +1111,8 @@ ins.merge = (X, h) => {
      "Update now": { done, ok, from, to, steps, error, reason, rolledBack, tail } or null) } }
    ui: { updSkip, updSeen } from lookout_ui. Release notes are remote text: only strings pass, capped here
    again (the router caps them too), and the page escapes every one. */
-const VER = /^\d+\.\d+\.\d+(\.\d+)?$/;
-const vcmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 4; i++) { const xi = x[i] || 0, yi = y[i] || 0; if (xi !== yi) return xi < yi ? -1 : 1; } return 0; };
+const VER = /^\d+\.\d+\.\d+$/;
+const vcmp = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; };
 const txt = (s, n = 400) => typeof s === 'string' && s.trim() ? s.trim().slice(0, n) : null;
 const rel = r => { r = obj(r); if (!VER.test(r.version || '')) return null;
   const sections = arr(r.sections).slice(0, 12).map(s => { s = obj(s); return { h: txt(s.h, 80), p: txt(s.p), items: arr(s.items).map(i => txt(i)).filter(Boolean).slice(0, 12) }; })
@@ -1133,7 +1136,7 @@ function update(raw, ui) {
   const seenOk = VER.test(u.updSeen || ''), moved = current !== 'dev' && seenOk && vcmp(current, u.updSeen) > 0;
   const was = obj(d.was);
   return { status, current, latest, newer, auto: d.auto !== false, notes, more: newer && num(d.more) && d.more > 0 ? Math.floor(d.more) : 0,
-    command: typeof d.command === 'string' && d.command.length < 300 ? d.command : 'wget -qO- https://lookout.rohitm.dev/install.sh | sh', link,
+    command: typeof d.command === 'string' && d.command.length < 200 ? d.command : 'wget -qO- https://lookout.rohitm.dev/install.sh | sh', link,
     checked: num(d.checked) ? d.checked : null, tried: num(d.tried) ? d.tried : null, missing: newer && !notes.length,
     badge: newer && u.updSkip !== latest,
     updated: moved ? { from: u.updSeen, notes: rels(was.notes).filter(r => vcmp(r.version, current) <= 0 && vcmp(r.version, u.updSeen) > 0) } : null,
@@ -1222,5 +1225,77 @@ function usingLead(d, opts = {}) {
   return null;
 }
 
-(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
+// Keep one minute of real, paired readings in the open dashboard only.
+function sampleRates(previous, d, ts) {
+  if (d.private || d.offline || !Number.isFinite(ts)) return [];
+  const points = previous.filter(p => p.ts < ts && p.ts >= ts - 60);
+  const valid = n => Number.isFinite(n) && n >= 0 ? n : null;
+  const down = valid(d.down_bps), up = valid(d.up_bps);
+  points.push({ ts, down, up });
+  return points;
+}
+
+// The port belongs to the parent. Stop if a partial snapshot loses a node.
+function upstreamAps(node, byId) {
+  const seen = new Set([node]), hops = [];
+  while (node?.parent) {
+    const { node: id, port } = node.parent;
+    node = byId[id];
+    if (!node || node.self || seen.has(node)) break;
+    seen.add(node);
+    hops.push({ node, port });
+  }
+  return hops;
+}
+
+function filterRecords(records, query, sort) {
+  const term = query.trim().toLowerCase();
+  const rows = term ? records.filter(r => [r.name, r.app, r.ip, r.proto, r.port, r.text]
+    .some(v => v != null && String(v).toLowerCase().includes(term))) : records.slice();
+  const name = r => r.name || r.text || '';
+  const alpha = (a, b) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' });
+  if (sort === 'name') return rows.sort(alpha);
+  if (sort === 'newest' || sort === 'oldest') return rows.sort((a, b) => (a.ts - b.ts) * (sort === 'newest' ? -1 : 1));
+  if (['bytes', 'queries', 'connections'].includes(sort)) {
+    return rows.sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1) || alpha(a, b));
+  }
+  return rows;
+}
+
+// Merge the router event ring with longer-lived moves without inventing a new join.
+function deviceLog(d, events, nodeName) {
+  const rows = events.filter(e => e.who === d.mac);
+  for (const [ts, from, to] of d.roams) {
+    if (!rows.some(e => e.kind === 'roam' && Math.abs(ts - e.ts) <= 45 && !e.move))
+      rows.push({ ts, kind: 'roam', move: true, text: `Moved from ${nodeName(from)} to ${nodeName(to)}.` });
+  }
+  return rows.sort((a, b) => b.ts - a.ts);
+}
+
+// A day may predate site lists or measured app bytes. Missing counts stay unknown.
+function deviceActivity(days, kind) {
+  const groups = new Map(), samples = [];
+  function add(name, field, n) {
+    if (!name || !Number.isFinite(n)) return;
+    if (!groups.has(name)) groups.set(name, { name });
+    const row = groups.get(name);
+    row[field] = (row[field] || 0) + n;
+  }
+  for (const d of days) {
+    if (kind === 'apps' || kind === 'domains') {
+      for (const [name, n] of Object.entries((kind === 'apps' ? d.app : d.dom) || {})) add(name, 'queries', n);
+      if (kind === 'apps') for (const [name, n] of Object.entries(d.ab || {})) add(name, 'bytes', n);
+    } else for (const f of arr(d.flw)) {
+      if (!Array.isArray(f) || f.length < 8) continue;
+      const [ts, app, host, address, proto, port, rx, tx] = f;
+      const ip = d.dst2 && !d.remote_flows ? '' : address;
+      if (kind === 'destinations') add(ip || host, 'bytes', rx + tx);
+      else samples.push({ ts, name: host || ip, ip, app, proto, port, bytes: rx + tx });
+    }
+  }
+  return kind === 'flows' ? samples.sort((a, b) => b.ts - a.ts)
+    : [...groups.values()].sort((a, b) => (b.bytes || 0) - (a.bytes || 0) || (b.queries || 0) - (a.queries || 0));
+}
+
+(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { agoW, sampleRates, upstreamAps, filterRecords, deviceLog, deviceActivity, load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
 })();

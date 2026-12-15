@@ -99,7 +99,16 @@ function M.day(level, d)
     for app, s in pairs(type(v) == "table" and type(v.s) == "table" and v.s or {}) do apps[app] = (apps[app] or 0) + (tonumber(s) or 0) end
   end
   if next(apps) then o.apps = apps end
-  if level == "devices" and d.dev then o.dev = d.dev end
+  if level == "devices" and type(d.dev) == "table" then
+    o.dev = {}
+    for mac, v in pairs(d.dev) do
+      local rec = {}
+      for k, value in pairs(v) do
+        if k ~= "flw" and k ~= "dom" and k ~= "dom2" and k ~= "dst2" and k ~= "ab2" then rec[k] = value end
+      end
+      o.dev[mac] = rec
+    end
+  end
   return o
 end
 

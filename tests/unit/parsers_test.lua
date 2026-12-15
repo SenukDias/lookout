@@ -321,17 +321,94 @@ T.test("mdns: AirPlay PTR + TXT answer", function()
   local function rr(nm, ty, rdata) return nm .. u16(ty) .. u16(1) .. "\0\0\0\120" .. u16(#rdata) .. rdata end
   local inst = name("Living Room._airplay._tcp.local")
   local txt = string.char(#"model=AppleTV14,1") .. "model=AppleTV14,1" .. string.char(#"srcvers=1") .. "srcvers=1"
-  local pkt = "\0\0\132\0" .. u16(0) .. u16(2) .. u16(0) .. u16(0) .. rr(name("_airplay._tcp.local"), 12, inst) .. rr(inst, 16, txt)
+  local function packet(...)
+    return "\0\0\132\0" .. u16(0) .. u16(select("#", ...)) .. u16(0) .. u16(0) .. table.concat({ ... })
+  end
+  local service = rr(name("_airplay._tcp.local"), 12, inst)
+  local model = rr(inst, 16, txt)
   local ip = "192.0.2.77"
-  MD.parse(pkt, ip)
   local ok, err = pcall(function()
+    MD.parse(packet(service, model:sub(1, -2)), ip)
+    T.same(MD.info(ip), { n = "Living Room", s = { "airplay" } }, "truncated record keeps earlier service")
+    MD.state.byip[ip] = nil
+    MD.parse(packet(service, rr(inst, 16, "\20fn=bad"), model), ip)
+    T.same(MD.info(ip), { n = "Living Room", m = "AppleTV14,1", s = { "airplay" } }, "skip malformed TXT field and continue")
+    MD.state.byip[ip] = nil
+    MD.parse(packet(service, model), ip)
     T.same(MD.info(ip), { n = "Living Room", m = "AppleTV14,1", s = { "airplay" } })
+    local hap = name("Desk._hap._tcp.local")
+    MD.parse(packet(rr(name("_hap._tcp.local"), 12, hap), rr(hap, 16, "\4ci=5"), rr(inst, 16, "\5ci=17")), ip)
+    T.eq(MD.info(ip).category, 5, "only an accessory's own service supplies its category")
     T.eq(MD.info("192.0.2.78"), nil)
     MD.parse("\0\0\132\0\0\0\0\1\0\0\0\0\192\12\0\12", "192.0.2.79")   -- pointer loop: ignored, no crash
     T.eq(MD.info("192.0.2.79"), nil)
   end)
   MD.state.byip[ip] = nil
   if not ok then error(err, 0) end
+end)
+
+
+T.test("mDNS: only matching local address records supply a name, never another host's records", function()
+  local MD = require "lookout.analytics.mdns"
+  local ID = require "lookout.analytics.identity"
+  local mac, ip = "02:00:5e:00:00:77", "192.0.2.77"
+  local L = { cfg = { data_dir = T.tmpdir(), lan = "br-lan" }, P = {}, ip2mac = { [ip] = mac } }
+  local function name(n) return (n:gsub("([^.]+)%.?", function(p) return string.char(#p) .. p end)) .. "\0" end
+  local function packet(n, ty, rdata)
+    return "\0\0\132\0\0\0\0\1\0\0\0\0" .. name(n) .. string.char(0, ty) .. "\0\1\0\0\0\120" .. string.char(0, #rdata) .. rdata
+  end
+  MD.init(L)
+  local function read()
+    local d = { mac = mac }; ID.fill(L, d, 100); return d
+  end
+  MD.parse(packet("Other.local", 1, string.char(192, 0, 2, 78)), ip, mac, 100)
+  MD.parse(packet("78.2.0.192.in-addr.arpa", 12, name("Other.local")), ip, mac, 100)
+  MD.parse(packet("aabbee11bbcc.local", 1, string.char(192, 0, 2, 77)), ip, mac, 100)
+  T.eq(read().host, nil)
+  MD.parse(packet("Kitchen-iPad.local", 1, string.char(192, 0, 2, 77)), ip, mac, 100)
+  T.eq(read().host, "Kitchen-iPad")
+  MD.parse(packet("77.2.0.192.in-addr.arpa", 12, name("Kitchen-Tablet.local")), ip, mac, 100)
+  T.eq(read().host, "Kitchen-Tablet")
+  MD.parse(packet("_airplay._tcp.local", 12, name("Living Room._airplay._tcp.local")), ip, mac, 100)
+  MD.parse(packet("Living Room._airplay._tcp.local", 16, "\14model=iPad14,3"), ip, mac, 100)
+  T.eq(read().mdns.name, "Living Room")
+  T.eq(read().mdns.model, "iPad14,3")
+  MD.parse(packet("_hap._tcp.local", 12, name("Living Room._hap._tcp.local")), ip, mac, 100)
+  MD.parse(packet("Living Room._hap._tcp.local", 16, "\4ci=5"), ip, mac, 100)
+  T.eq(MD.info(ip).category, 5, "separate accessory PTR and TXT answers combine")
+  T.eq(read().mdns.category, 5, "the MAC cache retains a separately announced category")
+  local other = "02:00:5e:00:00:78"
+  L.ip2mac[ip] = other
+  local sock, last = MD.state.sock, MD.state.last
+  MD.state.sock, MD.state.last = { recvfrom = function() end }, 101
+  MD.tick(101)
+  MD.state.sock, MD.state.last = sock, last
+  T.eq(MD.info(ip), nil)
+  local d = { mac = other, ip4 = ip }; ID.fill(L, d, 101)
+  T.eq(d.mdns, nil); T.eq(d.host, nil)
+  T.eq(read().mdns.name, "Living Room")
+  MD.parse(packet("_ipp._tcp.local", 12, name("Office._ipp._tcp.local")), ip, mac, 102)
+  T.same(MD.info(ip).s, { "printer" })
+  MD.parse(packet("New._airplay._tcp.local", 16, "\16model=iPhone15,2"), ip, mac, 103)
+  T.eq(MD.info(ip).m, "iPhone15,2")
+  T.same(MD.info(ip).s, {}, "a model change cannot import services from the previous live record")
+  ID.forget(L, mac)
+end)
+
+T.test("mDNS: bounded reverse questions rotate only through unnamed neighbours on the main LAN", function()
+  local MD = require "lookout.analytics.mdns"
+  local L = { cfg = { lan = "br-lan" }, ip2mac = {}, mac2ip = {}, mac2dev = {}, names = {}, privacy = {}, lease_names = {} }
+  for i = 1, 14 do
+    local ip = "192.0.2." .. i
+    L.ip2mac[ip], L.mac2ip[i], L.mac2dev[i] = i, ip, "br-lan"
+  end
+  L.names[1], L.privacy[2], L.lease_names[3], L.mac2dev[4], L.ip2mac["192.0.2.5"] = "Manual", true, "Known", "guest", 20
+  local first, cursor = MD.reverse_questions(L)
+  local second = MD.reverse_questions(L, cursor)
+  T.eq(#first, 8)
+  local found = {}
+  for _, list in ipairs({ first, second }) do for _, v in ipairs(list) do found[v] = true end end
+  for i = 1, 14 do T.eq(not not found[i .. ".2.0.192.in-addr.arpa"], i > 5) end
 end)
 
 ------------------------------------------------------------------ vendor/airtel parsers

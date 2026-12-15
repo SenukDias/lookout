@@ -14,7 +14,7 @@ const L = window.LK; if (!L || !L.vpn) return;
 const K = L.vpn, PM = window.LOOKOUT_MODEL, { $, esc, plural, toast, copyText } = window.LOOKOUT_KIT, { call, follow, say, Failure } = window.LOOKOUT_CALL;
 const D = () => L.D();
 // the page's own state: op=vpn's answer, the job followed, the ⋯ menu's connection, what was drawn
-const V = { st: null, at: 0, busy: false, job: null, last: null, menu: null, drawn: '', msg: '', seen: {} };
+const V = { expanded: new Set(), st: null, at: 0, busy: false, job: null, last: null, menu: null, drawn: '', msg: '', seen: {} };
 const DIS = (() => { try { return JSON.parse(localStorage.getItem('lookout_vdis') || '[]'); } catch (e) { return []; } })();   // dismissed job outcomes
 
 /* ---------- words and small parts ---------- */
@@ -145,6 +145,23 @@ function devRow(d, c) {
 }
 // said: the two settings' explanations are written once per page, on the first card that has the setting (the same
 // paragraphs on every card would be noise); "this connection has no DNS server" is about one card, so it stays on it
+function connectionDetails(c) {
+  const expanded = V.expanded.has(c.id);
+  const speed = n => n == null ? null : K.mbps(n) + ' Mbps';
+  const total = n => n == null ? null : K.bytes(n);
+  const rows = [['Interface', c.dev], ['VPN address', c.ip4], ['Endpoint', c.endpoint],
+    ['Last handshake', c.handshake > 0 ? PM.agoW(nowS() - c.handshake) : null],
+    ['Download', speed(c.down_bps)], ['Upload', speed(c.up_bps)],
+    ['Received', total(c.rx_bytes)], ['Sent', total(c.tx_bytes)]];
+  const fields = rows.filter(([, value]) => value);
+  if (!fields.length || c.kind === 'exit') return '';
+  return `<div class="vdetails">
+    <button type="button" class="linkbtn" data-id="${c.id}" data-vact="details" aria-controls="vstats-${c.id}" aria-expanded="${expanded}">
+      Connection details<svg class="li" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <dl id="vstats-${c.id}"${expanded ? '' : ' hidden'}>${fields.map(([label, value]) => `<div><dt>${label}</dt><dd${['VPN address', 'Endpoint'].includes(label) ? ' class="sen"' : ''}>${esc(value)}</dd></div>`).join('')}</dl>
+  </div>`;
+}
 function card(c, said = {}) {
   const ds = devsOn(c.id), st = PM.vpnState(c, nowS(), ds.filter(d => !d.offline && !d.blocked).map(d => d.vpn.state)), j = onConn(c) ? V.job : null;
   const badge = j ? `<span class="vbadge busy"><span class="spin" aria-hidden="true"></span>${j.verb === 'remove' && outside(c) ? 'Stopping use' : VERB[j.verb] || 'Working'}</span>` : st.badge ? `<span class="vbadge ${st.badge.k}">${esc(st.badge.t)}</span>` : '';
@@ -156,42 +173,27 @@ function card(c, said = {}) {
   const acts = j ? '' : st.acts.filter(a => a !== 'edit' || c.owned).map(a => `<button class="btn2 ghost${a === 'remove' ? ' dng' : ''}" type="button" data-vact="${A[a][1]}" data-id="${c.id}">${A[a][0]}</button>`).join('');
   const dnsOk = c.dns4.length > 0;
   // the line under the health: what it is and where it goes; set up outside lookout, it says so
-  const src = c.kind === 'exit' ? `${KIND(c)}${c.server ? ` · <span class="nw">${esc(c.server)}</span>` : ''}`
+  const src = c.kind === 'exit' ? `${KIND(c)}${c.server ? ` · <span class="nw sen">${esc(c.server)}</span>` : ''}`
     : outside(c) ? `${KIND(c)}${c.dev ? ` <span class="nw">${esc(c.dev)}</span>` : ''} · set up outside lookout`
-    : c.server ? `${KIND(c)} · <span class="nw">${esc(c.server)}</span>` : '';
+    : c.server ? `${KIND(c)} · <span class="nw sen">${esc(c.server)}</span>` : '';
   const seg = (v, t) => `<button type="button" data-vact="down" data-id="${c.id}" data-v="${v}" aria-pressed="${c.down === v}">${t}</button>`;
   const more = Math.max(0, c.devices - ds.length);
-  const stLabel = c.state === 'up' ? 'Up' : c.state === 'connecting' ? 'Connecting' : c.state === 'stalled' ? 'Stalled' : c.state === 'down' ? 'Down' : (st.badge ? st.badge.t : 'Off');
-  const stCls = c.state === 'up' ? 'ok' : c.state === 'stalled' || c.state === 'connecting' ? 'slow' : 'drop';
-  const liveStats = on ? `<aside class="vstats" aria-label="Live VPN Statistics">
-      <div class="vsh"><h3>Live VPN Statistics</h3><span class="vbadge ${stCls}">${esc(stLabel)}</span></div>
-      <div class="vskv">
-        <div><span>Interface</span><b>${esc(c.dev || '—')}</b></div>
-        <div><span>Interface IP</span><b class="sen">${esc(c.ip4 || '—')}</b></div>
-        <div><span>Endpoint</span><b class="sen">${esc(c.endpoint || c.server || '—')}</b></div>
-        <div><span>Last handshake</span><b>${c.handshake ? esc(K.ago ? K.ago(c.handshake) : `${Math.max(0, Math.round(nowS() - c.handshake))}s ago`) : '—'}</b></div>
-        <div><span>Live throughput</span><b>↓ ${K.mbps ? K.mbps(c.down_bps || 0) : '0.0'} / ↑ ${K.mbpsOr ? K.mbpsOr(c.up_bps || 0) : '0.0'} Mbps</b></div>
-        <div><span>Total RX / TX</span><b>↓ ${K.bytes(c.rx_bytes || 0)} · ↑ ${K.bytes(c.tx_bytes || 0)}</b></div>
-      </div>
-    </aside>` : '';
   const out = `<section class="card2 vcard${on ? '' : ' voff'}" id="vc-${c.id}" aria-labelledby="vh-${c.id}">${head}
-    <div class="vgrid${on ? ' has-stats' : ''}">
-      <div class="vleft">
-        <div class="vmain">
-          <div class="vhl"><p class="vline">${itx(st.k, esc(st.line))}</p>${src ? `<p class="vsrv">${src}</p>` : ''}${acts ? `<div class="vacts">${acts}</div>` : ''}</div>
-          <div class="vset">
-            <div class="vrow vrow2"><div class="vk"><b id="vd-${c.id}">If this VPN stops</b>${said.down ? '' : `<small>${DOWN_T}</small>`}</div>
-              <div class="vv"><span class="seg2" role="group" aria-labelledby="vd-${c.id}">${seg('block', 'No internet')}${seg('direct', 'Normal connection')}</span></div></div>
-            <div class="vrow"><div class="vk"><b id="vn-${c.id}">DNS lookups through the VPN</b>${dnsOk ? (said.dns ? '' : `<small>${DNS_T}</small>`) : `<small>${outside(c) ? DNS_NONE_OUT : DNS_NONE}</small>`}</div>
-              <div class="vv"><label class="sw"><input type="checkbox" role="switch" data-vact="dns" data-id="${c.id}" aria-labelledby="vn-${c.id}"${c.dns && dnsOk ? ' checked' : ''}${dnsOk ? '' : ' disabled'}><i aria-hidden="true"></i></label></div></div>
-          </div>
-        </div>
-        <div class="vdevs">
-          <div class="vdh"><h3>Devices</h3><span class="note">${c.devices || ds.length}</span><button class="btn2 ghost" type="button" data-vact="pick" data-id="${c.id}">Add devices</button></div>
-          ${ds.length ? `<ul class="vdl">${ds.map(d => devRow(d, c)).join('')}</ul>${more ? `<p class="note">${plural(more, 'more device')} not seen lately.</p>` : ''}` : `<p class="vnone">${more ? `${plural(more, 'device')} not seen lately.` : 'No device uses this connection yet.'}</p>`}
+    <div class="vgrid">
+      <div class="vmain">
+        <div class="vhl"><p class="vline">${itx(st.k, V.expanded.has(c.id) && st.k === 'ok' ? 'Connected.' : esc(st.line))}</p>${src ? `<p class="vsrv">${src}</p>` : ''}${acts ? `<div class="vacts">${acts}</div>` : ''}</div>
+        ${connectionDetails(c)}
+        <div class="vset">
+          <div class="vrow vrow2"><div class="vk"><b id="vd-${c.id}">If this VPN stops</b>${said.down ? '' : `<small>${DOWN_T}</small>`}</div>
+            <div class="vv"><span class="seg2" role="group" aria-labelledby="vd-${c.id}">${seg('block', 'No internet')}${seg('direct', 'Normal connection')}</span></div></div>
+          <div class="vrow"><div class="vk"><b id="vn-${c.id}">DNS lookups through the VPN</b>${dnsOk ? (said.dns ? '' : `<small>${DNS_T}</small>`) : `<small>${outside(c) ? DNS_NONE_OUT : DNS_NONE}</small>`}</div>
+            <div class="vv"><label class="sw"><input type="checkbox" role="switch" data-vact="dns" data-id="${c.id}" aria-labelledby="vn-${c.id}"${c.dns && dnsOk ? ' checked' : ''}${dnsOk ? '' : ' disabled'}><i aria-hidden="true"></i></label></div></div>
         </div>
       </div>
-      ${liveStats}
+      <div class="vdevs">
+        <div class="vdh"><h3>Devices</h3><span class="note">${c.devices || ds.length}</span><button class="btn2 ghost" type="button" data-vact="pick" data-id="${c.id}">Add devices</button></div>
+        ${ds.length ? `<ul class="vdl">${ds.map(d => devRow(d, c)).join('')}</ul>${more ? `<p class="note">${plural(more, 'more device')} not seen lately.</p>` : ''}` : `<p class="vnone">${more ? `${plural(more, 'device')} not seen lately.` : 'No device uses this connection yet.'}</p>`}
+      </div>
     </div></section>`;
   said.down = true; if (dnsOk) said.dns = true;
   return out;
@@ -207,7 +209,7 @@ function pageHTML() {
   const v = d.vpn, cs = v.conns, j = shown(), jNew = j && isNew(j) && !cs.some(onConn) ? newCard(j) : '';
   if (!cs.length && !jNew) return notices(v) + empty();
   const full = cs.length >= v.max;
-  return `<div class="vhd"><h2>VPN Connections</h2><span class="note">${cs.length} of ${v.max} connections</span><div class="r"><button class="btn2" type="button" data-vact="add"${full ? ` aria-disabled="true" data-tip="${esc(OWN.vpn_full)}"` : ''}>Add connection</button></div></div>
+  return `<div class="vhd"><h1>VPN</h1><span class="note">${cs.length} of ${v.max} connections</span><div class="r"><button class="btn2" type="button" data-vact="add"${full ? ` aria-disabled="true" data-tip="${esc(OWN.vpn_full)}"` : ''}>Add connection</button></div></div>
     ${notices(v)}${(said => cs.map(c => card(c, said)).join(''))({})}${jNew}`;
 }
 /* The page is drawn on every refresh (2 s). The new HTML is laid over the old (as the Access points page does), so the ⋯
@@ -306,6 +308,10 @@ document.addEventListener('click', e => {
   const t = e.target; if (!t.closest) return;
   const b = t.closest('#vpnPage [data-vact]'); if (!b || b.disabled || b.type === 'checkbox') return;
   const a = b.dataset.vact, id = b.dataset.id, c = id ? connOf(id) : null;
+  if (a === 'details' && c) {
+    if (V.expanded.has(id)) V.expanded.delete(id); else V.expanded.add(id);
+    return paint(true);
+  }
   if (a === 'add') {
     if (b.getAttribute('aria-disabled') === 'true') return toast(OWN.vpn_full, 'bad');
     if (busyNow()) return;

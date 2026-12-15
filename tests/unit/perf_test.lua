@@ -159,3 +159,13 @@ T.test("perf: a real scan of this machine", function()
   T.ok(d.cpu_pct ~= nil and d.cpu_pct >= 0 and d.cpu_pct <= 100, "processor now")
   os.execute("rm -rf " .. tmp)
 end)
+
+T.test("perf: per-core activity and interrupts use the elapsed interval", function()
+  local a = { cpu = PF.parse_cpu("cpu  20 0 10 70 0 0 0 0\ncpu0 20 0 10 70 0 0 0 0\nintr 100\n"), t = 5, procs = {} }
+  local b = { cpu = PF.parse_cpu("cpu  40 0 20 135 0 2 3 0\ncpu0 40 0 20 135 0 2 3 0\nintr 150\n"), t = 10, procs = {} }
+  local w = PF.split(b, a)
+  T.eq(w.intr_s, 10)
+  T.eq(w.core_pct[1], 35)
+  T.same(w.split_pct, { user = 20, sys = 10, irq = 5, idle = 65 })
+  T.eq(PF.parse_statm("10 5 5"), 0)
+end)

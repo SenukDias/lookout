@@ -48,7 +48,7 @@ M.LIST = {
   device_privacy = A, erase_history = A, reset_all = A,
   ap_setup = A, ap_check = A, ap_probe = A, ap_unlink = A, ap_pair = A, feed_pair = A, feed_unpair = A,
   -- Settings → Cloud sync (sync/admin.lua)
-  sync_apply = SY, sync_remove = SY, sync_test = SY, sync_history = SY,
+  sync_apply = SY, sync_client = SY, sync_remove = SY, sync_test = SY, sync_history = SY,
   -- the setup wizard (setupd.lua)
   setup_detect = SU, setup_apply = SU, setup_retry = SU, setup_skip = SU,
   -- remote access (remote/handlers.lua)

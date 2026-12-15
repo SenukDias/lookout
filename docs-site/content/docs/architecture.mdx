@@ -16,6 +16,12 @@ lookoutd.lua (one long-running process, root) ───────────�
 
 The Wi-Fi probe can use local `iwinfo` on ubus if `hostapd` is unavailable, before falling back to `iw`. While the Wi-Fi coverage view is active, `lookoutd.lua` writes a 1-second local station snapshot (`wifi-live.json`) so the unprivileged web server can show live signal strength without extra `ubus` permissions. Packaged builds stamp each HTML page with its build version (`lookout-version`) and content hashes on every script and stylesheet; if a browser or reverse proxy serves a stale page after an upgrade, the dashboard reloads once to fetch the current assets.
 
+## Device recognition
+
+The dashboard matches device details against a bundled rule set in the browser. It uses the hostname, MAC prefix and information already announced over mDNS. It does not send addresses to a manufacturer lookup service or add network requests to devices. Manual choices take precedence and are saved with device names on the router.
+
+Standard builds include a compact manufacturer list. For a larger build, set `LOOKOUT_OUI_FILE` to the absolute path of a local IEEE MA-L `oui.txt` when staging the package or tarball. This requires Python 3 on the build machine only. Extra entries supply manufacturer names, not device types. Rebuild with an updated file to refresh them.
+
 ## Resource footprint
 
 - **Memory**: About 4 MB RSS for `lookoutd.lua`.

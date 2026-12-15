@@ -34,7 +34,7 @@ local function sys_step(st, ctot, cidle, mt, ma, up_s)
   local ncl = 0; for _ in pairs(st) do ncl = ncl + 1 end; H.minute.clients = math.max(H.minute.clients, ncl)
   ring(rsys.cpuh, r1(cpu_pct), 60); ring(rsys.memh, mt > 0 and r1((mt - ma) / mt * 100) or 0, 60)
   local dp = data_path()
-  if L.live_now or L.tickn % 5 == 1 then
+  if L.tickn % 5 == 1 then
     rsys.self_kb = SP.rss("self")
     local hpid = (readf(RUN .. "/httpd.pid") or ""):match("%d+") or rsys.httpd_pid
     if not hpid or SP.rss(hpid) == 0 then

@@ -37,7 +37,7 @@ local function keys(L, mac)
 end
 
 local function events(list, mac)
-  for i = #list, 1, -1 do if list[i][2] == mac then table.remove(list, i) end end
+  for i = #list, 1, -1 do if tostring(list[i][2]):lower() == mac then table.remove(list, i) end end
 end
 
 local function clear_live(mac, set)
@@ -47,10 +47,16 @@ end
 
 local function state(L, mac, private, erase, set)
   local p = L.cfg.run_dir .. "/state.json"
+  -- Do not serve a pre-toggle snapshot to clients reusing the previous event list.
+  sys.remove(L.cfg.run_dir .. "/state.ev")
+  sys.remove(L.cfg.run_dir .. "/state-slim.json")
   local doc = sys.loadjson(p, nil)
   if not doc then return true end
+  -- Match the next normalized document immediately, without deleting the user's setting.
+  local choice = not private and L.names and L.names["type:" .. mac] or nil
   for _, d in ipairs(doc.devices or {}) do
     if d.mac == mac then
+      d.device_type = choice
       d.private = private or nil
       if private or erase then
         d.first_seen, d.last_seen, d.roams, d.roams_today, d.roam_sig = nil, nil, nil, nil, nil
@@ -62,6 +68,7 @@ local function state(L, mac, private, erase, set)
   for i = #(doc.offline or {}), 1, -1 do
     local d = doc.offline[i]
     if d.mac == mac then
+      d.device_type = choice
       if erase then table.remove(doc.offline, i)
       elseif private then
         d.private, d.last_seen, d.left_at, d.left_why = true, nil, nil, nil
@@ -91,7 +98,10 @@ function M.set(L, mac, enabled)
     L.privacy[mac] = old
     return nil, "Could not save privacy mode."
   end
-  if enabled then clear_live(mac, set) end
+  if enabled then
+    clear_live(mac, set)
+    require("lookout.analytics.identity").forget(L, mac)
+  end
   if old and not enabled then US.resume(mac) end
   if S.state.snapshot_dir and not S.snapshot(sys.now(), true) then return nil, "Could not save privacy mode to history storage." end
   if not state(L, mac, enabled, false, set) then return nil, "Could not refresh device state." end
@@ -105,9 +115,11 @@ function M.erase(L, mac)
   if not ok then return nil, err end
   local P = L.P
   P.dev[mac], P.seen[mac] = nil, nil
+  require("lookout.analytics.identity").forget(L, mac)
   events(P.events, mac)
   Roam.erase(mac)
   clear_live(mac, set)
+  US.resume(mac, true)
   local hist = sys.writef(L.cfg.data_dir .. "/hist.json", sys.json.stringify(P))
   local days = Days.erase(mac)
   local ins = I.erase(mac, M.day)
@@ -119,95 +131,46 @@ function M.erase(L, mac)
 end
 
 function M.erase_all(L)
-  local DATA, RUN = L.cfg.data_dir, L.cfg.run_dir
-  local active = {}
-  for mac in pairs(L.here or {}) do
-    if type(mac) == "string" and mac ~= "" then active[mac:lower()] = true end
+  if S.state.fallback or S.check(sys.now()) == "lost" then
+    return nil, "Reconnect history storage before erasing history."
   end
-  local statep = RUN .. "/state.json"
-  local doc = sys.loadjson(statep, nil)
-  if type(doc) == "table" then
-    for _, d in ipairs(doc.devices or {}) do
-      if type(d.mac) == "string" and d.mac ~= "" then active[d.mac:lower()] = true end
-    end
+  local data, run = L.cfg.data_dir, L.cfg.run_dir
+  local names, why = sys.loadjson_checked(data .. "/names.json")
+  if not names then return nil, why end
+  local doc = sys.loadjson(run .. "/state.json", nil)
+  if not doc or type(doc.devices) ~= "table" then return nil, "Wait for a fresh device list and try again." end
+  local active, kept = {}, {}
+  for _, d in ipairs(doc.devices) do active[d.mac:lower()] = true end
+  for key, value in pairs(names) do
+    local mac = key:gsub("^type:", ""):gsub("^icon:", ""):lower()
+    if active[mac] then kept[key] = value end
   end
-
-  local names_path = DATA .. "/names.json"
-  local nf = io.open(names_path, "r")
-  if nf then
-    local raw = nf:read("*a")
-    nf:close()
-    if raw and raw:match("%S") then
-      local names = sys.json.parse(raw)
-      if type(names) ~= "table" then
-        return nil, "Could not read saved device names."
-      end
-      local kept_names = {}
-      for mac, nm in pairs(names) do
-        if active[tostring(mac):lower()] then kept_names[mac] = nm end
-      end
-      if not sys.writef(names_path, sys.json.stringify(kept_names)) then
-        return nil, "Could not update saved device names."
-      end
-      L.names = kept_names
-    end
-  end
-
-  local uci_out = sys.run("uci -q show lookout 2>/dev/null") or ""
-  local del_secs = {}
-  for line in uci_out:gmatch("[^\r\n]+") do
-    local sec = line:match("^lookout%.([^%.=]+)=device$")
-    if sec then
-      local mac = (sys.run("uci -q get lookout." .. sec .. ".mac 2>/dev/null") or ""):match("^%s*(.-)%s*$"):lower()
-      if mac == "" or not active[mac] then del_secs[#del_secs + 1] = sec end
-    end
-  end
-  if #del_secs > 0 then
-    for i = #del_secs, 1, -1 do sys.exec("uci -q delete lookout." .. del_secs[i] .. " 2>/dev/null") end
-    sys.exec("uci -q commit lookout 2>/dev/null")
-  end
-
-  if type(doc) == "table" then
-    for _, d in ipairs(doc.devices or {}) do
-      d.first_seen, d.last_seen, d.roams, d.roams_today, d.roam_sig = nil, nil, nil, nil, nil
-      d.act, d.sig_hist, d.spark_down_mbps, d.app_bytes = nil, nil, nil, nil
-      d.dns, d.flows, d.using = nil, nil, nil
-    end
-    doc.offline = {}
-    doc.events = {}
-    doc.feed = {}
-    doc.apps = {}
-    doc.days = {}
-    doc.history = nil
-    if not sys.writef(statep, sys.json.stringify(doc)) then
-      return nil, "Could not update runtime state."
-    end
-  end
-
-  for _, f in ipairs(sys.ls(DATA .. "/days") or {}) do sys.remove(DATA .. "/days/" .. f) end
-  for _, rel in ipairs({ "/hist.json", "/ins.json", "/blackbox.json", "/blackbox-prev.json", "/geoprobe.txt", "/hb" }) do
-    sys.remove(DATA .. rel)
-  end
-  for _, f in ipairs(sys.ls(DATA .. "/crashes") or {}) do sys.remove(DATA .. "/crashes/" .. f) end
-  for _, rel in ipairs({ "/ins.json", "/perf-hist.json", "/perf.json", "/ipdom.json", "/geoprobe.txt", "/state-slim.json", "/state.ev", "/writes.json" }) do
-    sys.remove(RUN .. rel)
-  end
-  local df = io.open(RUN .. "/dns.log", "w")
-  if df then df:close() end
-  if S.state.snapshot_dir then os.remove(S.state.snapshot_dir .. "/snapshot.tar.gz") end
-
-  L.P = {
-    h1 = { d = {}, u = {}, w = {}, c = {} },
-    d1 = { d = {}, u = {}, w = {}, c = {} },
-    w1 = { d = {}, u = {}, w = {}, c = {} },
-    m1 = { d = {}, u = {}, w = {}, c = {} },
-    dev = {}, events = {}, seen = {},
-    today = { day = sys.date("%Y-%m-%d"), rx = 0, tx = 0, dns = 0, cached = 0, fwd = 0, fail = 0 },
-    hb = {}
-  }
-  Roam.reset()
-  L.skip_save_on_restart = true
+  local ok, err = Q.erase_all()
+  if not ok then return nil, err end
+  -- Do not let the normal stop path write the pre-reset history back to disk.
   L.reset_restart = true
+  local function remove(path)
+    local exists, reason = sys.exists_checked(path)
+    if exists then return sys.remove(path) end
+    return reason == "missing"
+  end
+  for _, dir in ipairs({ data .. "/days", data .. "/crashes" }) do
+    local files, failure = sys.ls(dir)
+    if failure then ok = false end
+    for _, f in ipairs(files) do ok = remove(dir .. "/" .. f) and ok end
+  end
+  for _, file in ipairs({ "ins.json", "blackbox.json", "blackbox-prev.json", "geoprobe.txt", "hb" }) do
+    ok = remove(data .. "/" .. file) and ok
+  end
+  for _, file in ipairs({ "ins.json", "perf-hist.json", "perf.json", "ipdom.json", "geoprobe.txt", "state-slim.json",
+                           "state.ev", "state.json", "sync.json", "devlat.txt" }) do
+    ok = remove(run .. "/" .. file) and ok
+  end
+  local t = sys.time()
+  ok = sys.writef(data .. "/hist.json", sys.json.stringify({ reboot_ts = t, reset_at = t, crash_sig = L.P.crash_sig })) and ok
+  ok = sys.writef(data .. "/names.json", sys.json.stringify(kept)) and ok
+  if S.state.snapshot_dir then ok = S.snapshot(sys.now(), true) and ok end
+  if not ok then return nil, "Some history could not be erased. Check storage and try again." end
   return { ok = true }
 end
 

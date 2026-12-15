@@ -174,6 +174,53 @@ file is at most 10 min older than the reboot.
 - `caps.<feature>.ok/why` decide what the UI shows; `devices[].link.type` can be `unknown`.
 - Lazy-loaded view scripts: `router/www/index.html` keeps core scripts eager and declares view-only scripts (`aps.js`, `vpn.js`, `world.js`, `map.js`, `wifi.js`, `channels.js`, `perf.js`, `sync.js`, `remote.js`) inside `<template id="lkLazy">` with space-separated `data-for` view names (so `packaging/stage.sh` still version-stamps every `src="..."`). `needScripts(view)` in `router/www/app.js` loads a view's scripts in order on first navigation, re-renders once loaded, and toasts once while allowing retry on error. `poll()` skips model rebuild and DOM repaint when `stateSig(raw)` (`ts`, `router.uptime_s`, device/event counts, `you.mac`) has not changed since the last completed render.
 
+### Device recognition
+
+`router/www/identity.js` classifies the view model in the browser. `device-rules.js` holds
+the versioned local data, shipped by the `router/www` tree and stamped separately by
+`packaging/stage.sh`. The router also asks unnamed neighbours for their local hostname over mDNS. `analytics/mdns.lua` reads `ci` only from
+accessory TXT records. `normalize.lua` exposes it as optional `mdns.category`.
+
+Manual type wins for classification. Automatic evidence ranks explicit model and accessory category first,
+then model words, type-specific services, specialist maker hints, hostname and advertised
+name, custom name, and generic words. Independent sources break ties within a rank.
+An unresolved tie stays unknown. A tab remembers only identified types, up to 256 entries
+for 24 hours. Only an offline row without a type clue can use the remembered type.
+A new live row missing evidence or contradicting that type evicts it. Offline rows cannot
+extend the time. A changed DHCP hostname, local hostname, model or maker clears the router's
+old observations for that MAC and its in-memory mDNS records. IP changes alone do not.
+Privacy mode and sign-out clear tab entries. Privacy mode hides the manual type in the
+live and offline state while retaining the choice in `names.json`. Private edits omit
+`device_type` so a rename cannot reset the hidden choice.
+
+Brand and type are independent. `device-rules.js` maps product families and brand names
+to bundled `LOOKOUT_BRAND` keys in `icons.js`. An automatic device uses the brand mark
+when available; otherwise `devIcon` uses the type or question mark. Manual type selection
+suppresses the mark without changing maker or model. Topology uses the same renderer
+with `inSvg` for embedded PNGs. Uploaded icons take precedence in both views.
+The signed-in dashboard loads them once from `device_icons`, separately from live state.
+After a failure the next poll at least 30 seconds later retries. Opening the editor can
+retry sooner. A late response cannot replace an icon edited during the request.
+
+To contribute a rule:
+
+1. Add an anonymized `[input, expectedType, optionalConfidence]` case in
+   `tests/fixtures/device-types.json`. Include a near miss for ambiguous words. Use a
+   synthetic suffix, never someone's full MAC, hostname or traffic history.
+2. Edit `router/www/device-rules.js`. Use six lowercase hex digits per IEEE MA-L prefix.
+   Set the type hint to `null` for makers of several kinds of devices. Names match lowercase
+   words separated by spaces; model patterns see the original model string.
+3. Bump `version` when recognition changes so tabs discard stale matches. For a new type,
+   add its label in `identity.js`, SVG in `app.js`, and choices in `actions.lua`,
+   `dev/mock_spool.py` and `docs/schema/state.v2.schema.json`.
+4. Run `node dev/test-ui.mjs`, `python3 dev/check-schema.py` and `dev/test.sh spool parsers golden packaging`.
+   Submit the rule, fixtures and source of the mapping together in a pull request.
+
+For an expanded maker list, set `LOOKOUT_OUI_FILE=/absolute/path/to/oui.txt` when
+running `packaging/stage.sh`. `packaging/makers.py` reads a local IEEE MA-L text registry
+and appends labels to the staged rules before hashing. The source tree stays unchanged.
+No download at build or runtime. Curated prefixes take priority over the optional list.
+
 ### Phase 5: generic probes
 
 Done and integrated; see "Phase 5 probes" and "Integration notes" below. Still to write:
@@ -2004,7 +2051,8 @@ parses `cmd/df_-k_<path>`. `M.own` now defaults to `{}`, so `sys` works before `
 | `analytics/coverage.lua` | Every 300 s: conntrack byte growth on internet-bound flows (from `using.lua`'s scan) against WAN counter growth over the same scans. `doctor.coverage` turns it into the `flows.offload` check (`measured_ok` / `partial_coverage` / `low_coverage` / `acct_off`); `caps.flow_bytes.ok` needs 90 %. Then `using.lua` keeps per-flow byte deltas, lookoutd fills `Days.DAY.ab` (per app) and per-device `ab`, and `normalize.lua` emits `app_bytes` and `rate_src: "flows"`. Profiles with `quirks.flow_bytes = false` (Airtel) never measure. |
 | `store.lua` | Storage mode (`storage.storage_mode`: `auto` \| `flash` \| `usb` \| `ram`), the USB guard, the write budget, retention. See below. |
 | `analytics/geo.lua` | `geo.bin` is no longer read into memory: `geoinit` reads the header and keeps the file open, lookups binary-search with seek + read through a 64 × 4 KB page cache (plus a 4096-entry answer cache). `sethome(wan)` sets `wan.home_cc`. `lookout geo update` writes `<run>/geo.reload` and the collector reopens the file; `lookout geo status` shows which file is used. |
-| `sync/libsql.lua` | Hrana over HTTP (`POST /v2/pipeline`): `https://` through `openssl s_client` like `turso-send.sh` (request in a mode-600 file, never the token on a command line; `-verify_hostname` so the certificate must name the host; the URL's port goes to `-connect` and `Host:`; `sys.run_for` kills it after `TIMEOUT_S`, 30 s, without a `timeout` binary), `http://` through `sys.http`. Layout inspection, the upgrade plan, the transactional batch, queue conversion. |
+| `sync/libsql.lua` | Hrana over HTTP (`POST /v2/pipeline`). Uses `sync/https.lua` for HTTPS and `sys.http` for local HTTP. Handles layout inspection, the upgrade plan, the transactional batch and queue conversion. |
+| `sync/https.lua` | Selects curl or `openssl s_client` for databases and webhooks. Both verify the certificate and host name, respect the URL's port and read secrets from private files. `sys.run_for` limits each POST to 30 seconds. |
 | `ident.lua` | `router_id`: config, else `/etc/lookout/router-id` (package) or `<data>/router-id`, else 8 random hex digits written there. The Airtel profile pins `airtel`. `node_id(cfg)`: 16 random hex digits in `node-id` next to it, made once; what a node calls itself toward other lookouts (see "Other lookouts"). |
 
 Config (`config.lua`, UCI section in brackets): `[dns] source` (`dnsmasq`/`adguard`/`none`),
@@ -2096,7 +2144,7 @@ The v1 goldens are untouched. The v2 goldens changed by `wan.home_cc: "IN"` (Air
   whether 300 s windows are stable, and whether `nf_conntrack_acct` is on by default.
 - A USB stick pulled while the collector writes (ext4 and FAT), and the move back.
 - RAM mode snapshot size and time on the router; `tar -z` is busybox there.
-- `openssl s_client` against Turso for `lookout sync test` (same path as `turso-send.sh`).
+- curl or `openssl s_client` against Turso for `lookout sync test` (same path as `turso-send.sh`).
 - The seek-based geo lookup's speed on the router's flash (about 40 small reads per uncached
   address).
 
@@ -2379,7 +2427,7 @@ Still open from that run (not fixed):
 
 ## Phase 11: sync sinks
 
-User docs: `docs/cloud-sync.md`. Code: `lib/lookout/sync/{queue,levels,sinks,sink_libsql,sink_webhook,metrics,admin,sha256}.lua`,
+User docs: `docs/cloud-sync.md`. Code: `lib/lookout/sync/{queue,levels,sinks,https,sink_libsql,sink_webhook,metrics,admin,sha256}.lua`,
 `router/sink-send.lua`, `www/sync.js`. Tests: `tests/unit/sinks_test.lua`.
 
 - **Queue.** One ring of batches in memory; each sink has a cursor (batch `seq`, ms since epoch).
@@ -2387,6 +2435,14 @@ User docs: `docs/cloud-sync.md`. Code: `lib/lookout/sync/{queue,levels,sinks,sin
   serialises every batch past a sink's cursor at that sink's level into its outbox. A sink whose
   outbox holds 16 MB is `held` and takes nothing; others go on. `trim` drops batches every sink took
   and, above `queue_mb`, the oldest (counted as `dropped` per sink → health `sync_backlog`).
+- **HTTPS.** `sync/https.lua` handles database queries and webhooks. The shell uploader
+  The destination switch posts `sync_apply` immediately. Enabling uses the complete draft,
+  including the usual migration consent check. Disabling sends only the id and `enabled=false`
+  to keep the saved fields even if the draft is incomplete or the token is missing.
+  `turso-send.sh` reads `LOOKOUT_HTTPS_CLIENT` for an explicit choice and defaults to auto.
+  Both probe for a runnable curl with HTTPS support, then OpenSSL, before posting. A failed
+  transfer goes through normal retries without attempting a second POST with another client.
+  curl gets private headers via a file (Lua) or stdin (shell). Keep its header files LF-delimited.
 - **Byte identity for Airtel.** The old queue walked `pairs(UP)` over the constructor
   `{ dns, flows, traffic, events, router, devices }`; the new one keeps that constructor, so Lua
   5.1's hash order (and the INSERT order in every batch) is the same. The sink with id `turso`
@@ -2421,7 +2477,7 @@ Deviations from the plan:
   the dashboard cookie is refused there.
 - The plan's level `aggregate` is called `totals` (`aggregate` still parses).
 - Saving, removing and testing a destination and the history read-back are spool actions
-  (`sync_apply`, `sync_remove`, `sync_test`, `sync_history`) when the API runs unprivileged; see
+  (`sync_apply`, `sync_client`, `sync_remove`, `sync_test`, `sync_history`) when the API runs unprivileged; see
   "Write actions on a package install". Preview and estimate only read and stay in the API.
 - `state.json` keeps the v1 `sync` shape (`on, queued, last_ok, err`) so the goldens stay put; per-sink
   status comes from `op=sync` / `<run>/sync.json`.
@@ -2519,12 +2575,13 @@ refuses a handler for a name its feature is not listed for):
 | Action | Arguments (kinds) | Handler |
 |---|---|---|
 | `block`, `unblock`, `kick` | `mac` | chosen `fw` probe `:block/:unblock`, `wifi` probe `:kick`; `blocked.json` |
-| `rename` | `mac`, `name?` (no control chars, `<>"`, 40) | `names.json` |
+| `rename` | `mac`, `name?` (no control chars, `<>"`, 40), `device_type?` (auto clears), `icon?` (48 × 48 PNG as URL-safe base64, empty clears, omitted preserves) | `names.json` stores `type:<mac>` and `icon:<mac>` alongside names. Signed-in `GET op=device_icons` returns just the icons outside the state feed. Limit 13 KiB encoded per icon and 256 KiB total. |
 | `capture` | `mac`, `ip` (dotted quad, inside `lan4`; checked as root) | tcpdump 30 s into `<run>/cap-<mac>.pcap` |
 | `adblock`, `adblock_update`, `adblock_allow` | `on` bool; -; `domain` (`[a-z0-9.-_]`), `allow?` | chosen `adblock` probe (AdGuard Home: refused) |
 | `wifi_save`, `wifi_del` | `room`, `band?` 2.4/5/6, `sig? link? rt?` numbers, `dev?` mac, `only?` | `wifi.json` |
 | `features` | `set`: only `config.FEATURES` keys, each its Lua type | `config.set_feature` (UCI or `lookout.conf`) |
-| `sync_apply`, `sync_test` | `sink` (id `[%w_]` 24, type from `sinks.TYPES`, url via `sinks.parse_url`, label/header no control chars, level, interval, enabled), `token?` (no space/control, 4096), `consents?` | `sync/admin.lua` (`sinks.check` again before saving). A saved token, secret or extra header is used only at the scheme/host/port it was saved for (`origin`; libsql = https); a draft at another one without a token is refused `400 { error: "secret_again" }` before anything is sent, and the page puts the cursor in the token box |
+| `sync_apply`, `sync_test` | `sink` (id `[%w_]` 24, type from `sinks.TYPES`, url via `sinks.parse_url`, label/header no control chars, level, interval, enabled), `token?` (no space/control, 4096), `consents?` | `sync/admin.lua` (`sinks.check` again before saving). A saved token, secret or extra header is used only at the scheme/host/port it was saved for (`origin`; libsql and turso use https); a draft at another one without a token is refused `400 { error: "secret_again" }` before anything is sent, and the page puts the cursor in the token box |
+| `sync_client` | `client` (auto, curl or openssl), optional `install` boolean | With explicit consent the platform installs the fixed package (curl or openssl-util). The handler probes it before saving the choice under the `sync_apply` lock and signalling a queue reload |
 | `sync_remove` | `id`, `forget_queue?` | `sync/admin.lua` |
 | `sync_history` | `from?` YYYY-MM-DD | `admin.history` / `admin.hello` (reads the token) |
 | `reload` | - | touches `<run>/reload` |
@@ -2549,7 +2606,11 @@ access point sentence on an access point. Details:
 - The history read-back is served from the collector's cache file (`admin.peek`, under an hour
   old) without a round trip; only a miss goes through the spool.
 - `op=sync` reports `has_token` from the token file's existence when the web user cannot read
-  it (`sinks.has_token`).
+  it (`sinks.has_token`). Status polls send `known_client` for up to five minutes after
+  a capability check. If the configured mode still matches, the reply omits `clients`
+  and `can_install` and the dashboard keeps its previous values. A mode change, page
+  reload or expired check triggers fresh probes. Tests and installs check availability
+  independently. A post-write refresh supersedes older status reads.
 - `/metrics` is answered by the web server, so the metrics sink's token file is `root:lookout
   0640` on a package install (`sinks.save`); database and webhook secrets stay `0600 root`.
 - A generated metrics token comes back once in the action's result file (`cmd-done/`, root,
@@ -2956,6 +3017,20 @@ typed habit, an old copy of `start.sh` restored by a rollback, notes in the READ
 against the golden oneshot output, so it cannot rot. Delete it (and drop it from `build.sh` and
 `install.sh`'s chmod line) one release after the Airtel rename has been deployed.
 
+## Remembering device metadata
+
+`analytics/identity.lua` keeps up to 256 MACs in `P.device_meta` in the normal local
+`hist.json` save cycle. Each field expires 24 hours after observation. IPv4 and IPv6
+leases with a MAC can supply a hostname. The mDNS parser records each fresh answer before
+combining live service records, and drops IP associations when the neighbour changes.
+The regular mDNS query rotates through up to eight unnamed main-LAN neighbours for reverse
+PTR records. Private devices are excluded from these questions and from the saved cache.
+Only address records matching the reply source can supply a local hostname.
+
+`normalize.build` fills missing fields on online and offline dashboard rows. The original
+samples used by cloud sync stay unchanged. Manual names take priority on the dashboard.
+Erasing history clears both the MAC entry and any live mDNS entry for it.
+
 ## Per-device privacy
 
 Device privacy uses a MAC-keyed `<data>/privacy.json` map (`true` entries only). The
@@ -3145,3 +3220,42 @@ purpose (public resolver addresses, the word "OpenWrt"). The raw capture never e
   original constructors instead of copying parsed tables.
 - Lookout writes nothing in replay that the pre-refactor collector did not: `doctor.json` is
   skipped in one-shot and replay runs, like `config.json`.
+
+## Switch counters and test builds
+
+`lookoutd.lua` passes a local snapshot to both WAN and LAN readers in each router
+cycle. Access points skip both readers. The first port read requests `switch.stats`
+through `sys.ubus`. Independent calls start fresh. A service that has never answered
+backs off for five minutes if at least one port on the switch returns MIB counters
+on the probe tick. A failed port cannot cancel that delay. If all reads fail on
+that tick, Lookout retries on the next tick. Even an empty reply counts as an
+answer. Each missing port needs at most one MIB command per tick. The flat
+`portN` keys cannot identify a second switch, so multiple switches use named MIB reads.
+A change of source starts a new baseline for both WAN and LAN.
+
+The **Staging** workflow builds a trusted branch using the release SDKs. Run it
+manually in Actions or push a branch under `staging/`. Each push to that prefix
+starts a build. The publish job checks that all tests passed and that the
+repository owner triggered both the original run and any rerun. This prevents
+accidental publication. A push uses the workflow from that commit, so anyone
+who can edit it or write to `staging-dist` must be trusted to publish. Before
+granting other contributors write access, restrict updates to `staging-dist`
+with repository rules if they should not be able to publish test builds.
+
+The fourth version component is the workflow run number times 100 plus the attempt.
+`dev/staging.sh` pins a copy of the installer to that version. It fetches only from
+`staging-dist` and verifies downloads with the same checks as the regular installer.
+The workflow tests both OpenWrt series, including an upgrade from `dist` and a return
+to stable. The publish job copies only expected regular files into a clean directory
+and recomputes their checksums before creating a new Git repository. Only the push
+step receives the write token in its environment. It replaces `staging-dist` and
+prints the install command in the run summary. Stable releases, tags and R2 are
+untouched. Use the [test build instructions](../README.md#test-builds) after publication.
+
+### Device activity and erasure
+
+The live device view uses state. Historical activity loads one daily file at a time, only while the Activity section is open. The collector samples remote traffic only with per-device site lists and reliable flow accounting. The per-device sync level drops site and connection details. After a device erase, the first flow scan establishes a new baseline for existing connections.
+
+The dashboard keeps a rolling minute of device rates in memory, keyed by MAC and router timestamp. Missing readings break the line. Pausing a list holds its source rows locally so search and sorting still work. The device path follows parent IDs until the router, a missing node or a cycle. Each uplink port belongs to the parent. VPN rate deltas require matching interface indices and counter sources.
+
+A full local reset checks storage and active senders before clearing the queue and saved history. It keeps settings and active device overrides. The reset time prevents importing old restart and Wi-Fi events. Remaining commands in the same spool batch get a retry response and the collector restarts without the normal history flush. Check both RAM and persistent queues when testing a reset.

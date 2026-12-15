@@ -122,8 +122,8 @@ local function dnsread()
     end
   end
   -- two generations, so a long stream whose address was learned an hour ago keeps its name
-  if dns.ndom > 4000 then dns.old = dns.ip2dom; dns.ip2dom = {}; dns.ndom = 0 end
-  if dns.nlq > 2000 then dns.lastq = {}; dns.nlq = 0 end
+  if dns.ndom > 8000 then dns.old = dns.ip2dom; dns.ip2dom = {}; dns.ndom = 0 end
+  if dns.nlq > 4000 then dns.lastq = {}; dns.nlq = 0 end
 end
 
 function M.health(ctx)

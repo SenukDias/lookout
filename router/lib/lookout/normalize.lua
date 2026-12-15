@@ -39,8 +39,13 @@ local M = { SCHEMA = 2 }
 -- plugs and cameras send that) or localhost. Hidden on every router, so the device shows as its type;
 -- a profile adds its firmware's own (quirks.hostname_ignore).
 M.JUNK_NAMES = { "^wlan%d+$", "^eth%d+$", "^br%-lan$", "^localhost$", "^localhost%.localdomain$" }
-M.clean_name = U.clean_name
-M.junk_name = U.junk_name
+function M.junk_name(hn, extra)
+  if not U.clean_name(hn) then return true end
+  for _, l in ipairs({ M.JUNK_NAMES, extra or {} }) do
+    for _, pat in ipairs(l) do if hn:match(pat) then return true end end
+  end
+  return false
+end
 
 local function bandstr(b) return b == 5 and "5" or b == 2.4 and "2.4" or b and tostring(b) or nil end
 local function bps(mbit) return mbit and floor(mbit * 1e6 + 0.5) or nil end
@@ -67,7 +72,9 @@ end
 
 local function mdns(md)
   if not md then return nil end
-  return { name = md.n, model = md.m, maker = md.mf, services = md.s }
+  local info = { name = U.clean_name(md.n), model = md.m, maker = md.mf, services = md.s }
+  if md.category then info.category = md.category end
+  return info
 end
 
 -- IPv6 addresses of a device (its key: the IPv4 address, or the MAC of a device with IPv6 only)
@@ -129,46 +136,18 @@ local function roam_of(e)
   return e
 end
 
-local function rad_for_ifname(L, ifn)
-  if not ifn then return nil end
-  for _, r in ipairs(L.rad or {}) do
-    for _, b in ipairs(r.bss or {}) do
-      if b.ifname == ifn then
-        return { id = r.id, band = r.band, channel = r.channel, width_mhz = r.width_mhz, ssid = b.ssid }
-      end
-    end
-  end
-  return nil
-end
-
-local function hop_latencies(L, d_lat, via_label)
-  local lat = L.lat
-  if not (d_lat or (lat and (lat.isp or lat.lan))) then return nil end
-  return {
-    { hop = "wan_gateway", target = L.isp_peer, latency_ms = lat and lat.isp or nil },
-    { hop = "router", target = L.cfg and L.cfg.lan_ip or nil, latency_ms = lat and lat.lan or nil },
-    { hop = "link", target = via_label, latency_ms = d_lat },
-  }
-end
-
 local function wifi_device(L, d, perdom)
-  local lk = { type = "wifi", radio = d.radio, ifname = d.ifname, ssid = nz(d.ssid), band = bandstr(d.band), channel = d.channel,
-               signal_dbm = d.sig, tx_rate_bps = d.ltx_bps or bps(d.link_tx), rx_rate_bps = d.lrx_bps or bps(d.link_rx),
-               retry_pct = d.retry, inactive_ms = d.inactive, connected_s = d.conn, standard = d.standard }
-  if d.width_mhz then lk.width_mhz = d.width_mhz end
-  if d.latency_ms ~= nil then lk.latency_ms = d.latency_ms end
   local e = {
     mac = d.mac, ip4 = d.ip, ip6 = ip6_of(L, d.key or d.ip), host = d.host, name = d.name, segment = bss_segment(L, not d.node and d.ifname or nil, d.mac),
     first_seen = d.first, blocked = d.blocked,
-    link = lk,
+    link = { type = "wifi", radio = d.radio, ifname = d.ifname, ssid = nz(d.ssid), band = bandstr(d.band), channel = d.channel,
+             signal_dbm = d.sig, tx_rate_bps = d.ltx_bps or bps(d.link_tx), rx_rate_bps = d.lrx_bps or bps(d.link_rx),
+             retry_pct = d.retry, inactive_ms = d.inactive, connected_s = d.conn, standard = d.standard },
     down_bps = d.down, up_bps = d.up, rate_src = "station",
     spark_down_mbps = d.spark, act = d.act, sig_hist = d.sigh,
     dns = { domains = perdom and d.doms or nil, apps = d.apps, blocked_today = d.blk },
     flows = d.flows, using = using_of(L, d.using, d.key or d.ip), mdns = mdns(d.md), app_bytes = dev_app_bytes(L, d.mac),
   }
-  if d.latency_ms ~= nil then e.latency_ms = d.latency_ms end
-  local hl = hop_latencies(L, d.latency_ms, (d.band and (bandstr(d.band) .. " GHz radio")) or d.ifname)
-  if hl then e.hops = hl end
   -- (set after: this router's own stations keep their key order, byte for byte)
   if d.node then
     -- a station of another access point (apfeed.lua): which one, how old its answer is; rates from
@@ -194,6 +173,7 @@ local function wired_port(L, x, mac)
   if require("lookout.probes.hosts_fdb").is_wifi(port) then return nil end
   return port
 end
+M.wired_port = wired_port
 
 -- LAN hosts that are not Wi-Fi stations of this router: from the neighbour table. With a bridge
 -- forwarding table (hosts_fdb) a host behind a wired port is "wired", with that port's rate when
@@ -273,10 +253,8 @@ local function other_devices(L, x, perdom, MD)
   for _, mac in ipairs(macs) do
     local ip = L.mac2ip[mac]
     local key = ip or (L.v6only and L.v6only[mac] and mac)   -- what the tables below are keyed by
-    local ign = L.cfg.quirks.hostname_ignore
-    local dhcp_hn = (L.dhcp_mac2name and L.dhcp_mac2name[mac]) or (ip and L.dhcp_ip2name and L.dhcp_ip2name[ip])
-    local arp_hn = ip and ((L.arp_ip2name and L.arp_ip2name[ip]) or (L.ip2name and L.ip2name[ip]))
-    local hn = U.clean_name(dhcp_hn, ign) or U.clean_name(arp_hn, ign)
+    local hn = ip and L.ip2name[ip]
+    if hn and M.junk_name(hn, L.cfg.quirks.hostname_ignore) then hn = nil end
     local cu = key and ct.using[key] or {}
     local ua = {}
     for _, a in ipairs(cu.apps or {}) do ua[#ua + 1] = { a[1], a[2], floor(x.t), 0 } end
@@ -290,7 +268,6 @@ local function other_devices(L, x, perdom, MD)
       table.sort(apps, function(a, b) return a[2] > b[2] end)
     end
     local dd = Days.DAY.dev and Days.DAY.dev[mac]
-    local dl = L.devlat and L.devlat[mac] or nil
     local d = {
       mac = mac, ip4 = ip, ip6 = ip6_of(L, key), host = hn, name = L.names[mac], segment = seg_of(mac), blocked = (L.cfg.topology ~= "ap" and L.blocked[mac]) or false,
       link = { type = "unknown" }, rate_src = nil,
@@ -298,44 +275,18 @@ local function other_devices(L, x, perdom, MD)
       flows = key and ct.byip[key] or {}, using = using_of(L, { apps = ua, sites = cu.sites or {}, ips = cu.ips or 0, p2p = cu.p2p, media = cu.media, fresh = cu.fresh }, key),
       mdns = mdns(MD.info(ip)),
     }
-    local raw_port = x.ports and x.ports[mac]
     local port = ports[mac]
-    local ri = raw_port and rad_for_ifname(L, raw_port)
-    if ri then
-      d.link = { type = "wifi", radio = ri.id, ifname = raw_port, ssid = nz(ri.ssid), band = bandstr(ri.band), channel = ri.channel, width_mhz = ri.width_mhz }
-      L.link_cache = L.link_cache or {}
-      L.link_cache[mac] = { type = "wifi", radio = ri.id, ifname = raw_port, ssid = ri.ssid, band = ri.band, channel = ri.channel, width_mhz = ri.width_mhz, ts = x.t }
     -- access point whose way to the main router is a Wi-Fi link (a wireless bridge): hosts
     -- behind that interface are on the main router's side, neither wired here nor its stations
-    elseif not port and up.port and raw_port == up.port then
-      d.link = { type = "unknown", via = "uplink" }
-    elseif port then
-      local spd = L.port_speeds and L.port_speeds[port] or nil
-      d.link = { type = "wired", port = port, speed_mbps = spd }
+    if not port and up.port and x.ports and x.ports[mac] == up.port then d.link = { type = "unknown", via = "uplink" } end
+    if port then
+      d.link = { type = "wired", port = port }
       -- access point: behind the uplink port means connected to the main router (or to something
       -- else on its side), not to this box
       if upbase and base(port) == upbase then d.link.via = "uplink" end
-      L.link_cache = L.link_cache or {}
-      L.link_cache[mac] = { type = "wired", port = port, speed_mbps = spd, via = d.link.via, ts = x.t }
       local r = x.port_rates and x.port_rates[port]
       if r then d.down_bps, d.up_bps, d.rate_src = floor(r.down), floor(r.up), "port" end
-    elseif L.link_cache and L.link_cache[mac] and (x.t - L.link_cache[mac].ts) <= 120 then
-      local c = L.link_cache[mac]
-      if c.type == "wifi" then
-        d.link = { type = "wifi", radio = c.radio, ifname = c.ifname, ssid = nz(c.ssid), band = bandstr(c.band), channel = c.channel, width_mhz = c.width_mhz, node = c.node }
-      elseif c.type == "wired" then
-        d.link = { type = "wired", port = c.port, speed_mbps = c.speed_mbps or (L.port_speeds and c.port and L.port_speeds[c.port]) or nil, via = c.via }
-      end
-    elseif not ap and not bare[mac] and type(L.ports) == "table" and next(L.ports) ~= nil and not (L.prev and L.prev.st and L.prev.st[mac]) then
-      -- Active LAN neighbour when FDB shows no wireless BSS and host isn't on an AP uplink
-      local lan_if = L.cfg and L.cfg.lan or "br-lan"
-      d.link = { type = "wired", port = lan_if }
     end
-    if dl ~= nil then d.link.latency_ms, d.latency_ms = dl, dl end
-    local via_lbl = d.link.type == "wifi" and (d.link.band and (d.link.band .. " GHz radio") or d.link.ifname)
-      or d.link.type == "wired" and ("Wired · " .. (d.link.port or "LAN")) or nil
-    local hl = via_lbl and hop_latencies(L, dl, via_lbl)
-    if hl then d.hops = hl end
     -- no port of its own: conntrack byte deltas when they are usable, else nlbwmon (plan 8.1)
     if not d.rate_src then
       local r = key and flow_bytes_ok(L) and L.flowrate and L.flowrate[key]
@@ -377,6 +328,7 @@ end
 
 function M.build(L, x)
   local MD = require "lookout.analytics.mdns"
+  local identity = require "lookout.analytics.identity"
   local cfg, P, rsys, live, ct = L.cfg, L.P, L.rsys, L.live, US.ct
   local t = x.t
   local b = L.board or {}
@@ -398,7 +350,6 @@ function M.build(L, x)
     model = b.model, vendor = b.vendor, soc = b.soc, firmware = L.vcall("firmware") or b.firmware, openwrt = b.openwrt,
     target = b.target, kernel = b.kernel, hostname = b.hostname,
     uptime_s = floor(x.up_s), cpu_pct = U.r1(x.cpu_pct), load1 = sample.load1, temp_c = sample.temp_c,
-    latency_ms = L.lat and L.lat.lan or nil,
     mem_total_bytes = sample.mem_total, mem_avail_bytes = sample.mem_avail,
     conntrack = { count = ct.count, max = (ct.max or 0) > 0 and ct.max or nil },
     cpu_hist = rsys.cpuh, mem_hist = rsys.memh,
@@ -422,7 +373,7 @@ function M.build(L, x)
     ifname = cfg.wan, l3_ifname = tw.l3_ifname, phys_ifname = tw.phys_ifname, proto = tw.proto or cfg.wan_proto, up = tw.up, since = tw.since,
     ip4 = tw.ip4, ip6 = tw.ip6, prefix6 = tw.prefix6, peer = L.isp_peer, isp = nz(cfg.isp_name) or L.isp_auto,
     down_bps = floor(x.down_bps), up_bps = floor(x.up_bps), today_rx_bytes = P.today.rx, today_tx_bytes = P.today.tx,
-    spark_down_mbps = live.spark, latency_ms = { cloudflare = lat.cf, google = lat.g, isp = lat.isp, lan = lat.lan },
+    spark_down_mbps = live.spark, latency_ms = { cloudflare = lat.cf, google = lat.g, isp = lat.isp },
   }
   -- the home country for the data map: config, else the WAN address's geo lookup (geoprobe.lua)
   wan.home_cc = L.home_cc
@@ -449,6 +400,9 @@ function M.build(L, x)
     for _, d in ipairs(other_devices(L, x, perdom, MD)) do devices[#devices + 1] = roam_of(d) end
   end
   for _, d in ipairs(devices) do
+    identity.fill(L, d, floor(x.t))
+    local sample = L.devlat and L.devlat[d.mac]
+    if sample and not (L.privacy and L.privacy[d.mac]) and sample.ip == d.ip4 and x.t >= sample.at and x.t - sample.at < 60 then d.link.latency_ms = sample.ms end
     if L.privacy and L.privacy[d.mac] then
       d.private = true
       d.first_seen, d.act, d.sig_hist, d.spark_down_mbps = nil, nil, nil, nil
@@ -473,6 +427,7 @@ function M.build(L, x)
       -- segment: on a router that reads every network it serves (lans.lua), the network it was
       -- last on (analytics/devices.lua keeps it with the device's history, every tick)
       local e = { mac = o.mac, last_seen = o.last, name = o.name, ip4 = o.ip, blocked = o.blocked, mdns = mdns(o.md) }
+      identity.fill(L, e, floor(x.t))
       if L.lans then e.segment = o.seg end   -- (set after: the vendor documents keep their key order)
       if vpn then e.vpn = vpn:device(o.mac) end
       if fwd then e.fwd = fwd[o.mac] end
@@ -484,6 +439,15 @@ function M.build(L, x)
         roam_of(e)
       end
       offline[#offline + 1] = e
+    end
+  end
+
+  if L.names then
+    for _, list in ipairs({ devices, offline }) do
+      for _, d in ipairs(list) do
+        local choice = L.names["type:" .. d.mac]
+        if choice and not d.private then d.device_type = choice end
+      end
     end
   end
 
@@ -522,7 +486,9 @@ function M.build(L, x)
   end
 
   if not sys.replay and L._ver == nil then
-    L._ver = (sys.readf((cfg.base or "") .. "/VERSION") or ""):match("^%s*(%d+%.%d+%.%d+)") or false
+    -- Match the HTML stamp, including a test build number but excluding -rN.
+    local v = sys.readf((cfg.base or "") .. "/VERSION") or ""
+    L._ver = v:match("^%s*(%d+%.%d+%.%d+%.%d+)") or v:match("^%s*(%d+%.%d+%.%d+)") or false
   end
   local health = require("lookout.health").items({ data_free = sd.free, t = math.floor(t), dns_status = ds })
   local doc = {
@@ -534,7 +500,7 @@ function M.build(L, x)
     dns = { source = ds.source, logging = ds.logging, all_clients = ds.covers_all_clients,
             today = { queries = P.today.dns, cached = P.today.cached, forwarded = P.today.fwd, failed = P.today.fail, blocked = P.today.blocked },
             apps = x.apps },
-    adblock = { on = st.on, managed = st.managed, count = st.count, updated = st.updated, busy = st.busy, msg = st.msg, allow = st.allow, deny = st.deny,
+    adblock = { on = st.on, managed = st.managed, count = st.count, updated = st.updated, busy = st.busy, msg = st.msg, allow = st.allow,
                 blocked_today = AB.ab.today, top = AB.ab.top, link = st.link, engine = st.engine, lists = st.lists,
                 extra_list = st.extra_list, rss_bytes = st.rss_bytes, adguard = AB.ab.adguard },
     feed = ct.feed,
@@ -544,6 +510,7 @@ function M.build(L, x)
     setup = setup, health = health, vendor = vendor,
   }
   -- (added here, not in the constructor above: a router's document keeps its key order)
+  if st.deny then doc.adblock.deny = st.deny end
   if AB.upstream then doc.dns.upstream = AB.upstream end
   if uplink then doc.uplink = uplink end
   -- the other lookouts found on this network (peers.lua); absent when finding them is off

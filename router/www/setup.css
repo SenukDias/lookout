@@ -34,10 +34,7 @@ button{-webkit-tap-highlight-color:transparent; touch-action:manipulation}
 :focus:not(:focus-visible){outline:none}
 code,.mono{font-family:var(--mono); font-size:12px}
 .top{position:sticky; top:0; z-index:20; display:flex; align-items:stretch; min-height:48px; background:var(--card); border-bottom:1px solid var(--line); padding:env(safe-area-inset-top,0px) var(--sar) 0 var(--sal)}
-.logo{margin:0; padding:0 16px; align-self:center; display:inline-flex; align-items:baseline; gap:7px; color:var(--t1); white-space:nowrap; user-select:none}
-.logo .l-nm{font-size:15px; font-weight:700; letter-spacing:-.02em}
-.logo .l-sub{font-size:11px; font-weight:500; color:var(--t3)}
-.lkfoot{padding:18px 16px 24px; text-align:center; font-size:12px; color:var(--t3); letter-spacing:.01em}
+.logo{margin:0; padding:0 16px; align-self:center; font:600 6.4px/1.02 var(--mono); color:var(--t1); white-space:pre; letter-spacing:0; user-select:none}
 .brand{flex:1; min-width:0; display:flex; align-items:center; justify-content:center; color:var(--t3); font-weight:600; letter-spacing:.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .tright{display:flex; align-items:center; gap:8px; padding:0 12px; margin-left:auto}
 .iconbtn{width:32px; height:32px; border-radius:50%; border:0; background:none; color:var(--t2); display:grid; place-items:center; cursor:pointer; flex:none}
@@ -171,8 +168,7 @@ nd-r{transition:filter .15s}
 .su input.cb:checked::after{content:""; width:9px; height:5px; border:2px solid var(--tile); border-top:0; border-right:0; transform:translateY(-1px) rotate(-45deg)}
 .su input.rb:disabled,.su input.cb:disabled{opacity:.45; cursor:not-allowed}
 .su input.rb:focus-visible,.su input.cb:focus-visible{outline:2px solid var(--pin); outline-offset:2px}
-.su .xsel{appearance:none; -webkit-appearance:none; margin-top:4px; height:32px; padding:0 30px 0 12px; border:0; border-radius:var(--r-pill); background:var(--inset) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%235B626C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center; color:var(--t1); font:inherit; font-weight:500; cursor:pointer; max-width:100%}
-:root[data-theme="dark"] .su .xsel{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23A9AFB7' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.su .xsel{margin-top:4px; height:32px; padding:0 32px 0 12px; border:0; border-radius:var(--r-pill); background-color:var(--inset); color:var(--t1); font:inherit; font-weight:500; max-width:100%}
 .su .xsel:hover{box-shadow:0 0 0 1px var(--hair-2)}
 .su .xsel:focus-visible{outline:2px solid var(--pin); outline-offset:1px}
 .su .xsel:disabled{opacity:.45; cursor:not-allowed}

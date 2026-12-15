@@ -82,15 +82,10 @@ lines | while read -r src m p; do
       mkdir -p "$d"; cp -R "$f/." "$d/"
       find "$d" -name '._*' -exec rm -f {} +
       if [ $m = www ]; then
-        if command -v python3 >/dev/null 2>&1 && [ -f "$HERE/minify.py" ]; then
-          python3 "$HERE/minify.py" "$d"
+        if [ -n "${LOOKOUT_OUI_FILE:-}" ]; then
+          python3 "$HERE/makers.py" "$LOOKOUT_OUI_FILE" >> "$d/device-rules.js"
         fi
         stamp "$d"
-        if command -v gzip >/dev/null 2>&1; then
-          for gz in app.js model.js insights.js map.js channels.js; do
-            [ -f "$d/$gz" ] && gzip -kf9 "$d/$gz"
-          done
-        fi
       fi ;;
     644|755)
       case $src in

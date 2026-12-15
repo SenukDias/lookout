@@ -26,17 +26,32 @@ hup() { [ -n "$LOOKOUT_NOHUP" ] && return; for p in $(pidof dnsmasq); do kill -H
 
 apply() {
   if { [ -f $D/adblock.on ] && [ -s $LIST ]; } || [ -s $DENY ]; then
-    { echo '#'; cat $ALLOW 2>/dev/null; } > $R/adblock.allow.tmp
-    : > $R/adblock.src.tmp
-    [ -f $D/adblock.on ] && [ -s $LIST ] && cat $LIST >> $R/adblock.src.tmp
-    [ -s $DENY ] && cat $DENY >> $R/adblock.src.tmp
-    awk -v cnt=$R/adblock.count 'NR==FNR { a[$1] = 1; next }
-         NF && !($1 in a) && !seen[$1]++ { print "0.0.0.0 " $1; print ":: " $1; n++ }
-         END { print n + 0 > cnt }' $R/adblock.allow.tmp $R/adblock.src.tmp > $R/adblock.hosts.tmp
-    rm -f $R/adblock.allow.tmp $R/adblock.src.tmp
+    # Keep only custom rules in RAM. Stream the downloaded list straight from disk.
+    allow=/dev/null; deny=/dev/null; list=/dev/null
+    [ -f "$ALLOW" ] && allow=$ALLOW
+    [ -f "$DENY" ] && deny=$DENY
+    [ -f "$D/adblock.on" ] && [ -s "$LIST" ] && list=$LIST
+    tmp="$R/adblock.hosts.$$"
+    if ! awk -v cnt="$tmp.count" '
+         !NF { next }
+         FILENAME == ARGV[1] { allowed[$1] = 1; next }
+         $1 in allowed { next }
+         FILENAME == ARGV[2] { if ($1 in custom) next; custom[$1] = 1 }
+         FILENAME == ARGV[3] && ($1 in custom) { next }
+         { print "0.0.0.0 " $1; print ":: " $1; n++ }
+         END { print n + 0 > cnt }' "$allow" "$deny" "$list" > "$tmp"; then
+      rm -f "$tmp" "$tmp.count"
+      st 0 "Could not build the block list."
+      return 1
+    fi
     # in place, not mv: where dnsmasq's jail mounts this one file (an addnhosts entry rather than
     # a file in /tmp/hosts), a new inode would stay unseen until dnsmasq restarts
-    cat $R/adblock.hosts.tmp > $ACT; rm -f $R/adblock.hosts.tmp; hup
+    if ! cat "$tmp" > "$ACT" || ! mv -f "$tmp.count" "$R/adblock.count"; then
+      rm -f "$tmp" "$tmp.count"
+      st 0 "Could not save the block list."
+      return 1
+    fi
+    rm -f "$tmp"; hup
   elif [ -s $ACT ] || [ ! -f $ACT ]; then
     : > $ACT; echo 0 > $R/adblock.count; hup
   fi

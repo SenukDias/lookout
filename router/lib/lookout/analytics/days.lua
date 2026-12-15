@@ -24,127 +24,35 @@ function M.init(L)
   sys.exec("mkdir -p " .. DAYS)
   M.DIR = DAYS
   M.DAY = loadjson(DAYS .. "/" .. sys.date("%Y-%m-%d") .. ".json", nil) or newday(sys.date("%Y-%m-%d"))
-  if P and P.seen then
-    local keep = require("lookout.store").days()
-    local cut = sys.time() - keep * 86400
-    for _, f in ipairs(sys.ls(DAYS)) do
-      local y, m, d = f:match("^(%d+)%-(%d+)%-(%d+)%.json$")
-      if y then
-        local ts = os.time({
-          year = tonumber(y), month = tonumber(m),
-          day = tonumber(d), hour = 12
-        })
-        if ts and ts >= cut then
-          local doc = loadjson(DAYS .. "/" .. f, nil)
-          if doc and type(doc.dev) == "table" then
-            for mac, dv in pairs(doc.dev) do
-              if type(dv) == "table" and
-                 ((dv.b or 0) > 0 or (dv.q or 0) > 0) then
-                if not P.seen[mac] or P.seen[mac] < ts then
-                  P.seen[mac] = ts
-                end
-              end
-            end
-          end
-        end
-      end
-    end
-  end
 end
 local function daydev(mac)
   local d = M.DAY.dev[mac]
   if not d then
-    d = { b = 0, q = 0, dom = {}, nd = 0, app = {},
-          rx = 0, tx = 0, sc = {}, hr = {},
-          ab2 = {}, dom2 = {}, dst2 = {}, flw = {} }
+    d = { b = 0, q = 0, dom = {}, nd = 0, app = {} }
     M.DAY.dev[mac] = d
   end
-  if type(d.sc) ~= "table" then d.sc = {} end
-  if type(d.hr) ~= "table" then d.hr = {} end
-  if type(d.ab2) ~= "table" then d.ab2 = {} end
-  if type(d.dom2) ~= "table" then d.dom2 = {} end
-  if type(d.dst2) ~= "table" then d.dst2 = {} end
-  if type(d.flw) ~= "table" then d.flw = {} end
   return d
 end
-local function bump4(tbl, k, rx, tx, nw, ts, cap)
-  if not k or k == "" then return end
-  local r = tbl[k]
-  if r then
-    r[1] = (r[1] or 0) + rx
-    r[2] = (r[2] or 0) + tx
-    if nw then r[3] = (r[3] or 0) + 1 end
-    if ts and ts > (r[4] or 0) then r[4] = ts end
-    return
+-- Only for site-list opt-ins. Each entry is a measured interval, not lifetime bytes.
+-- Coalesce adjacent samples from the same destination within one minute.
+local function rec_flow(mac, host, ip, app, proto, port, rx, tx, ts)
+  local d = daydev(mac)
+  local rows = d.flw or {}
+  -- Older day files with dst2 stored the client address in column four, newest first.
+  -- Keep their host labels and byte counts without calling a client a destination.
+  if d.dst2 and not d.remote_flows then
+    for _, row in ipairs(rows) do row[4] = "" end
+    table.sort(rows, function(a, b) return a[1] < b[1] end)
+    d.remote_flows = true
   end
-  local n = 0
-  for _ in pairs(tbl) do n = n + 1 end
-  if n < cap then
-    tbl[k] = { rx, tx, 1, ts or 0 }
-  elseif rx + tx > 0 then
-    local mk, mv
-    for ck, v in pairs(tbl) do
-      local tot = (v[1] or 0) + (v[2] or 0)
-      if not mv or tot < mv then mk, mv = ck, tot end
-    end
-    if mk and (rx + tx) > mv then
-      tbl[mk] = nil
-      tbl[k] = { rx, tx, 1, ts or 0 }
-    end
-  end
-end
-local function rec_flow(mac, host, site, ip, app, pr, pt,
-                        rx, tx, nw, ts, sc)
-  if not mac then return end
-  rx = (rx and rx > 0) and math.floor(rx) or 0
-  tx = (tx and tx > 0) and math.floor(tx) or 0
-  if rx == 0 and tx == 0 and not nw then return end
-  local dd = daydev(mac)
-  dd.rx = (dd.rx or 0) + rx
-  dd.tx = (dd.tx or 0) + tx
-  sc = sc or "inet"
-  local srow = dd.sc[sc] or { 0, 0 }
-  srow[1], srow[2] = (srow[1] or 0) + rx, (srow[2] or 0) + tx
-  dd.sc[sc] = srow
-  local hkey = tostring(tonumber(os.date("%H", ts)) or 0)
-  local hrow = dd.hr[hkey] or { 0, 0 }
-  hrow[1], hrow[2] = (hrow[1] or 0) + rx, (hrow[2] or 0) + tx
-  dd.hr[hkey] = hrow
-  local hstr = (host and host ~= "") and tostring(host) or ""
-  local istr = (ip and ip ~= "") and tostring(ip) or ""
-  local akey = (app and app ~= "") and app
-    or (site and site ~= "" and site)
-    or ((rx + tx >= 4096 and hstr ~= "") and hstr)
-    or "Other"
-  bump4(dd.ab2, akey, rx, tx, nw, ts, 80)
-  local dkey = (hstr ~= "" and not hstr:match("^%d+%.%d+"))
-    and hstr or (site or "")
-  if dkey ~= "" then
-    bump4(dd.dom2, dkey, rx, tx, nw, ts, 120)
-  end
-  local dst_label = (hstr ~= "" and hstr or istr)
-  if dst_label ~= "" then
-    local dk = dst_label .. "|" .. istr
-    bump4(dd.dst2, dk, rx, tx, nw, ts, 120)
-    if dd.dst2[dk] and akey ~= "" then
-      dd.dst2[dk][5] = akey
-    end
-  end
-  if nw or rx + tx >= 2048 then
-    local f = dd.flw
-    local top = f[1]
-    if top and top[2] == akey and top[3] == dst_label and
-       top[6] == (pt or 0) and (ts - (top[1] or 0)) < 30 then
-      top[1] = ts
-      top[7] = (top[7] or 0) + rx
-      top[8] = (top[8] or 0) + tx
-    else
-      table.insert(f, 1, {
-        ts or 0, akey, dst_label, istr,
-        pr or "", pt or 0, rx, tx
-      })
-      if #f > 150 then f[151] = nil end
-    end
+  d.flw = rows
+  local last = rows[#rows]
+  if last and math.floor(last[1] / 60) == math.floor(ts / 60) and last[3] == host
+      and last[4] == ip and last[5] == proto and last[6] == port then
+    last[1], last[7], last[8] = ts, last[7] + rx, last[8] + tx
+  else
+    if #rows >= 150 then table.remove(rows, 1) end
+    rows[#rows + 1] = { ts, app or "", host, ip, proto, port, rx, tx }
   end
 end
 local function savedays()
@@ -156,10 +64,13 @@ end
 function M.erase(mac)
   local ok = true
   if M.DAY.dev[mac] then M.DAY.dev[mac] = nil; ok = savedays() end
-  for _, f in ipairs(sys.ls(DAYS)) do
+  local files, failure = sys.ls(DAYS)
+  if failure then return false end
+  for _, f in ipairs(files) do
     if f:match("^%d%d%d%d%-%d%d%-%d%d%.json$") then
       local p = DAYS .. "/" .. f
-      local d = loadjson(p, nil)
+      local d = sys.loadjson_checked(p)
+      if not d then ok = false end
       if d and d.dev and d.dev[mac] then
         d.dev[mac] = nil
         ok = writef(p, json.stringify(d)) and ok

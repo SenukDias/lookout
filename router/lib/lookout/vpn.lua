@@ -370,8 +370,10 @@ function M.parse_wg(hs, tr, ep)
   end
   for line in (ep or ""):gmatch("[^\n]+") do
     local e = line:match("%s(%S+)%s*$")
-    if e and e ~= "(none)" then endpoint = e; break end
+    if endpoint then endpoint = nil; break end  -- counters span multiple peers
+    endpoint = e
   end
+  if endpoint == "(none)" then endpoint = nil end
   return { handshake = h, rx = rx, tx = tx, endpoint = endpoint }
 end
 
@@ -487,11 +489,22 @@ function M.new(o)
     end
     return idx and idx:match("%d+") or nil, up
   end
-  -- bytes through a device that is not WireGuard's (no `wg show` for it)
+  -- Interface counters can be sampled between full health checks.
   local function stats(dev)
     local base = "/sys/class/net/" .. dev .. "/statistics/"
     local rx, tx = tonumber((sys.readf(base .. "rx_bytes") or ""):match("%d+") or ""), tonumber((sys.readf(base .. "tx_bytes") or ""):match("%d+") or "")
     return rx and tx and { rx = rx, tx = tx } or nil
+  end
+  -- Recreating an interface or changing counter source starts a new interval.
+  local function reading(prev, counters, t, idx, source)
+    if not counters then return nil end
+    local r = { at = t, rx = counters.rx, tx = counters.tx, idx = idx, source = source }
+    if prev and prev.idx == idx and prev.source == source and t > prev.at and r.rx >= prev.rx and r.tx >= prev.tx then
+      local dt = t - prev.at
+      r.down_bps = math.floor((r.rx - prev.rx) * 8 / dt + 0.5)
+      r.up_bps = math.floor((r.tx - prev.tx) * 8 / dt + 0.5)
+    end
+    return r
   end
   -- Tailscale's own reading of the exit node (one `tailscale status --json` per check, only while
   -- an exit-node connection exists)
@@ -554,8 +567,8 @@ function M.new(o)
         local idx, up = present(c.dev, c.kind)
         local h = { present = idx ~= nil, up = up, wg_bin = wgbin, fw = M.fw_ready(fwsecs, c), ifindex = idx }
         if c.kind == "exit" then h.exit, h.backend = ts and ts.exit or nil, ts and ts.backend or nil end
-        if idx then h.stats = stats(c.dev) end
-        if idx and up then
+        if idx and c.kind ~= "exit" then h.stats = stats(c.dev) end
+        if idx and up and c.kind ~= "exit" then
           local ip_out = sys.run("ip -4 -o addr show dev '" .. c.dev .. "' 2>/dev/null")
           h.ip4 = ip_out and ip_out:match("inet%s+(%d+%.%d+%.%d+%.%d+)") or nil
         end
@@ -567,18 +580,8 @@ function M.new(o)
           h.wg = M.parse_wg(a or "", b or "", ep or "")
         end
         local s, stale, why = M.state_of(h, c, now, was.wg and { stale = was.stale, rx = was.wg.rx } or nil)
-        local st0 = h.stats or (h.wg and { rx = h.wg.rx, tx = h.wg.tx })
-        local prev_live = was.live
-        local dn, up_r
-        if st0 and prev_live and prev_live.at and now > prev_live.at then
-          local dt = now - prev_live.at
-          if st0.rx >= prev_live.rx and st0.tx >= prev_live.tx then
-            dn = math.floor((st0.rx - prev_live.rx) * 8 / dt + 0.5)
-            up_r = math.floor((st0.tx - prev_live.tx) * 8 / dt + 0.5)
-          end
-        end
-        local live = st0 and { rx = st0.rx, tx = st0.tx, at = now, down_bps = dn or (was.live and was.live.down_bps) or 0, up_bps = up_r or (was.live and was.live.up_bps) or 0 } or nil
-        V.health[c.id] = { state = s, since = (was.state == s and was.since) or now, ifindex = idx, up = up, wg = h.wg, stale = stale, stats = h.stats, ip4 = h.ip4 or was.ip4, live = live, why = why }
+        local live = reading(was.live, h.stats or h.wg, now, idx, h.stats and "interface" or "peer")
+        V.health[c.id] = { state = s, since = (was.state == s and was.since) or now, ifindex = idx, up = up, wg = h.wg, stale = stale, stats = h.stats, ip4 = h.ip4, live = live, why = why }
       end
     end
   end
@@ -715,22 +718,13 @@ function M.new(o)
         if (u[c.id] or viewing) and c.enabled ~= false then
           local idx, up = present(c.dev, c.kind)
           local h = V.health[c.id] or {}
-          if idx ~= h.ifindex or up ~= (h.up == true) then due = true end
-          if idx and viewing then
-            local st0 = stats(c.dev)
-            if st0 then
-              local prev = h.live
-              local dn, up_r = 0, 0
-              if prev and prev.at and t > prev.at and st0.rx >= prev.rx and st0.tx >= prev.tx then
-                local dt = t - prev.at
-                dn = math.floor((st0.rx - prev.rx) * 8 / dt + 0.5)
-                up_r = math.floor((st0.tx - prev.tx) * 8 / dt + 0.5)
-              elseif prev then
-                dn, up_r = prev.down_bps or 0, prev.up_bps or 0
-              end
-              h.live = { rx = st0.rx, tx = st0.tx, at = t, down_bps = dn, up_bps = up_r }
-              h.stats = st0
-              V.health[c.id] = h
+          if idx ~= h.ifindex or up ~= (h.up == true) then
+            due = true
+          elseif idx and viewing and c.kind ~= "exit" then
+            local counters = stats(c.dev)
+            if counters then
+              h.live = reading(h.live, counters, t, idx, "interface")
+              h.stats = counters
             end
           end
         end
@@ -748,7 +742,7 @@ function M.new(o)
       local e = { id = c.id, name = c.name, kind = c.kind, owned = c.owner == "lookout", enabled = c.enabled ~= false,
                   state = h.state or (c.enabled == false and "off" or "connecting"),
                   since = h.since and math.floor(h.since) or nil, down = c.down, dns = c.dns, dns4 = c.dns4, server = c.server,
-                  dev = c.dev, ip4 = h.ip4, devices = u[c.id] or 0 }
+                  ip4 = h.ip4, devices = u[c.id] or 0 }
       if h.wg then
         e.handshake = h.wg.handshake > 0 and h.wg.handshake or nil
         e.endpoint = h.wg.endpoint
@@ -760,8 +754,7 @@ function M.new(o)
       if h.live then
         e.down_bps, e.up_bps = h.live.down_bps, h.live.up_bps
       end
-      -- set up outside lookout: its device, shown on the card
-      if c.owner == "outside" then e.dev = c.dev end
+      e.dev = c.dev
       -- an exit node that is down: why (the card says what to do)
       if c.kind == "exit" and h.state == "down" then e.why = h.why end
       l[#l + 1] = e

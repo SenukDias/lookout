@@ -13,16 +13,10 @@ const WN = { today: 1, week: 7, month: 30, year: 365 }, WL = { now: 'Right now',
 // the WAN address (state wan.home_cc, analytics/geo.lua sethome), else the browser's region, else the
 // country most of the data goes to. Never a fixed country.
 const realCC = v => typeof v === 'string' && /^[A-Z]{2}$/.test(v) && !!W.c[v];
-let userTurned = false;
-const centerOnHome = cc => {
-  const ll = cen(cc || HOME());
-  if (ll) { M.G.lam = ll[0]; M.G.phi = Math.max(-35, Math.min(45, ll[1] * 0.7)); }
-};
+let chosenHome = '';
+try { chosenHome = localStorage.getItem('lookout_map_home') || ''; } catch (_) {}
 const HOME = () => {
-  try {
-    const saved = localStorage.getItem('lk_home_cc');
-    if (realCC(saved)) return saved;
-  } catch (e) {}
+  if (realCC(chosenHome)) return chosenHome;
   const v = (M.data && M.data.home_cc) || (L.homeCC && L.homeCC());
   if (realCC(v)) return v;
   const loc = (navigator.languages || [navigator.language || '']).map(l => (String(l).split('-')[1] || '').toUpperCase()).find(realCC);
@@ -58,9 +52,9 @@ function pick() {
     Object.entries(obj(g.ca)).forEach(([cc, a]) => { ca[cc] = add(ca[cc] || {}, a); }); };
   if (M.when === 'now') { take(X.now); label = 'right now'; }
   else { const n = WN[M.when] || 1, now = new Date();
-    const uKey = new Date(now.getTime() + now.getTimezoneOffset() * 60000);
-    const base = (!days[dkey(now)] && days[dkey(uKey)]) ? uKey : now;
-    for (let i = 0; i < n; i++) { const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() - i); const x = days[dkey(d)]; if (x) take(x.geo); }
+    const utcDay = now.toISOString().slice(0, 10);
+    if (!days[dkey(now)] && days[utcDay]) now.setTime(new Date(utcDay + 'T12:00:00').getTime());
+    for (let i = 0; i < n; i++) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); const x = days[dkey(d)]; if (x) take(x.geo); }
     label = n === 1 ? 'today' : `in the last ${n === 365 ? '12 months' : n + ' days'}`; }
   return { c, o, ca, sr, ai, label, tot: sum(c) };
 }
@@ -119,36 +113,29 @@ function devName(mac) { const D = L.D(), d = D && D.byMac[mac]; return d ? d._c.
 function devIco(mac, s) { const D = L.D(), d = D && D.byMac[mac]; return d ? L.devIcon(d, s) : L.svgI('unknown', s); }
 function paint(force) {
   const body = $('mapBody'); if (!body || !$('v-map').classList.contains('on')) return;
-  const sig = [M.data ? obj(M.data.now).t + '/' + Object.keys(obj(M.data.days)).length : 0, M.when, M.dev, M.err, M.hist ? 1 : 0, M.herr, L.D() && L.D().has('geo') ? 1 : 0, M.geoDl ? 1 : 0].join('|');
+  const cc = HOME(), country = $('mHomeCc');
+  if (country.options.length === 1) {
+    const codes = Object.keys(W.c).filter(realCC).sort((a, b) => cname(a).localeCompare(cname(b)));
+    for (const code of codes) country.add(new Option(cname(code), code));
+    country.value = realCC(chosenHome) ? chosenHome : '';
+    country.onchange = () => {
+      chosenHome = country.value;
+      try { localStorage.setItem('lookout_map_home', chosenHome); } catch (_) {}
+      M.center = null;
+      paint(true);
+    };
+  }
+  if (M.center !== cc) {
+    M.center = cc;
+    const ll = cen(cc);
+    if (ll) { M.G.lam = ll[0]; M.G.phi = Math.max(-35, Math.min(45, ll[1] * .7)); }
+  }
+  const sig = [cc, M.data ? obj(M.data.now).t + '/' + Object.keys(obj(M.data.days)).length : 0, M.when, M.dev, M.err, M.hist ? 1 : 0, M.herr, L.D() && L.D().has('geo') ? 1 : 0, M.geoDl ? 1 : 0].join('|');
   if (!force && sig === M.sig) { fit(); return; }
   M.sig = sig;
   if (M.when === 'year' && M.cloud === false) M.when = 'month';
   $('mWhen').querySelector('span').textContent = WL[M.when];
   const pill = $('mDev'); pill.querySelector('.dic').innerHTML = M.dev ? devIco(M.dev, 16) : L.svgI('pc', 16); pill.querySelector('span:not(.dic)').textContent = M.dev ? devName(M.dev) : 'All devices';
-  const curHome = HOME();
-  if (!userTurned) centerOnHome(curHome);
-  let hSel = $('mHomeCc');
-  if (!hSel && pill && pill.parentNode) {
-    hSel = document.createElement('select');
-    hSel.id = 'mHomeCc';
-    hSel.className = 'xpill';
-    hSel.setAttribute('aria-label', 'Home country');
-    hSel.title = 'Home country';
-    hSel.style.cssText = 'cursor:pointer;max-width:170px;';
-    const codes = Array.from(new Set([...Object.keys(W.c || {}), 'IN'])).filter(realCC).sort((a, b) => cname(a).localeCompare(cname(b)));
-    hSel.innerHTML = codes.map(cc => `<option value="${cc}">${flag(cc)} ${esc(cname(cc))}</option>`).join('');
-    hSel.addEventListener('change', () => {
-      const cc = hSel.value;
-      try { localStorage.setItem('lk_home_cc', cc); } catch (e) {}
-      userTurned = false;
-      centerOnHome(cc);
-      M.sig = '';
-      draw();
-      paint(true);
-    });
-    pill.insertAdjacentElement('afterend', hSel);
-  }
-  if (hSel && hSel.value !== curHome) hSel.value = curHome;
   const LD = L.D();
   if (LD && !LD.has('geo')) {
     // the location table is a download the owner agrees to: offer it here, where it is missed
@@ -232,7 +219,7 @@ let bound = null;
 function bindGlobe() {
   const cv = $('mCv'), box = $('mGlobe'); if (!cv || bound === cv) return; bound = cv;
   let drag = null;
-  cv.addEventListener('pointerdown', e => { userTurned = true; drag = [e.clientX, e.clientY, M.G.lam, M.G.phi]; cv.setPointerCapture(e.pointerId); cv.classList.add('drag'); });
+  cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY, M.G.lam, M.G.phi]; cv.setPointerCapture(e.pointerId); cv.classList.add('drag'); });
   cv.addEventListener('pointermove', e => { if (!drag) return; const k = 180 / (Math.PI * R); M.G.lam = drag[2] - (e.clientX - drag[0]) * k; M.G.phi = Math.max(-60, Math.min(70, drag[3] + (e.clientY - drag[1]) * k)); redraw(); });
   const end = () => { drag = null; cv.classList.remove('drag'); }; cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
   box.addEventListener('click', e => { const b = e.target.closest('[data-turn]'); if (b) turnTo(PINS[+b.dataset.turn].ll); });
@@ -240,7 +227,7 @@ function bindGlobe() {
 document.addEventListener('click', e => {
   if (e.target.closest && e.target.closest('#mGeoDl')) return geoDownload();
   const r = e.target.closest && e.target.closest('#mCtry > div'); if (!r) return;
-  const ll = cen(r.dataset.cc); if (ll) { userTurned = true; turnTo(ll); $('mGlobe').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }
+  const ll = cen(r.dataset.cc); if (ll) { turnTo(ll); $('mGlobe').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); }
 });
 
 async function geoDownload() {

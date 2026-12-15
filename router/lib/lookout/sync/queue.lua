@@ -238,20 +238,52 @@ function M.days(list)
   push({ kind = "days", ms = now() * 1000, days = list, nrows = #list, bytes = nb })
 end
 
-function M.erase(mac, keys, day)
+local function idle_queues()
   if last_start and now() - last_start < 2 then return nil, "Cloud sync is sending. Try again in a moment." end
   local dirs = { [RUN .. "/q"] = true }
   for _, root in ipairs({ RUN, CFG.data_dir .. "/outbox" }) do
-    for _, name in ipairs(sys.ls(root)) do
+    local names, failure = sys.ls(root)
+    if failure then return nil, failure end
+    for _, name in ipairs(names) do
       if name:match("^q%-[%w_]+$") then dirs[root .. "/" .. name] = true end
     end
   end
-  for _, f in ipairs(sys.ls(RUN)) do
+  local files, failure = sys.ls(RUN)
+  if failure then return nil, failure end
+  for _, f in ipairs(files) do
     if f == "send.lock" or f:match("^send%-[%w_]+%.lock$") then
-      local pid = tonumber(readf(RUN .. "/" .. f) or "")
+      local raw, why = sys.read_checked(RUN .. "/" .. f)
+      if why and why ~= "missing" then return nil, why end
+      local pid = tonumber(raw or "")
       if pid and pid > 0 and sys.kill(pid, 0) then return nil, "Cloud sync is sending. Try again in a moment." end
     end
   end
+  return dirs
+end
+
+-- Same sender exclusion as per-device erasure. Include quarantined and persisted batches.
+function M.erase_all()
+  local dirs, err = idle_queues()
+  if not dirs then return nil, err end
+  for dir in pairs(dirs) do
+    for _, path in ipairs({ dir, dir .. "/bad" }) do
+      local files, failure = sys.ls(path)
+      if failure then return nil, failure end
+      for _, f in ipairs(files) do
+        if f:match("%.json$") and not sys.remove(path .. "/" .. f) then
+          return nil, "Could not erase queued history."
+        end
+      end
+    end
+  end
+  for k in pairs(UP) do UP[k] = {} end
+  UPN, UPB, SAMPLE, STATS, RING, RING_BYTES = 0, 0, {}, {}, {}, 0
+  return true
+end
+
+function M.erase(mac, keys, day)
+  local dirs, err = idle_queues()
+  if not dirs then return nil, err end
   local function matches(tbl, who, ip)
     return who == mac or ((tbl == "dns" or tbl == "flows") and keys[ip] and (not who or who == ip))
   end
@@ -329,7 +361,9 @@ function M.erase(mac, keys, day)
   local ok = true
   for dir in pairs(dirs) do
     for _, root in ipairs({ dir, dir .. "/bad" }) do
-      for _, f in ipairs(sys.ls(root)) do
+      local files, failure = sys.ls(root)
+      if failure then return nil, failure end
+      for _, f in ipairs(files) do
         if f:match("^%d+d?%.json$") then ok = scrub(root .. "/" .. f) and ok end
       end
     end

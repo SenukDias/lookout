@@ -209,10 +209,8 @@ local function read_procs()
       local p = M.parse_stat(sys.readf("/proc/" .. n .. "/stat"))
       if p then
         if not (p.kthread or p.ppid == 2 or p.pid == 2) then
-          local priv = M.parse_statm(sys.readf("/proc/" .. n .. "/statm"))
-          local rss = M.parse_status_rss(sys.readf("/proc/" .. n .. "/status"))
-          p.rss = rss
-          p.mem = (priv and priv > 0) and priv or rss
+          p.mem = M.parse_statm(sys.readf("/proc/" .. n .. "/statm"))
+            or M.parse_status_rss(sys.readf("/proc/" .. n .. "/status"))
         end
         procs[p.pid] = p
       end
@@ -275,9 +273,10 @@ function M.split(cur, prev)
     for i = 1, #cur.cpu.per_core do
       local c1, c0 = cur.cpu.per_core[i], prev.cpu.per_core[i]
       if c1 and c0 and c1.total > c0.total then
-        core_pct[i] = r1(max(0, c1.busy - c0.busy) / (c1.total - c0.total) * 100)
+        core_pct[i] = r1(min(100, max(0, c1.busy - c0.busy) / (c1.total - c0.total) * 100))
       else
-        core_pct[i] = 0
+        core_pct = nil -- no valid interval after a core comes online
+        break
       end
     end
   end
@@ -368,7 +367,7 @@ function M.doc(t)
           local x = g.procs[i].p
           local name = x.comm
           if x.comm == "lua" or x.comm == "sh" or x.comm == "ash" or x.comm == "ucode" then name = M.script(sys.readf("/proc/" .. x.pid .. "/cmdline")) or x.comm end
-          pl[i] = { pid = x.pid, name = name, cpu_pct = w and r1(g.procs[i].v / w.el * 100) or nil, mem_bytes = x.mem, rss_bytes = x.rss }
+          pl[i] = { pid = x.pid, name = name, cpu_pct = w and r1(g.procs[i].v / w.el * 100) or nil, mem_bytes = x.mem }
         end
         out.groups[#out.groups + 1] = { id = id, svc = id:match("^svc:(.+)$"), cpu_pct = w and r1(g.ticks / w.el * 100) or nil,
           mem_bytes = id ~= "net" and g.mem or nil, n = id ~= "net" and g.n or nil, top = pl }
