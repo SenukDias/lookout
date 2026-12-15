@@ -971,7 +971,12 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   ok('connection: failed manual verification leaves the form available', !$('agForm').hidden && $('agError').textContent);
   $('agCancel').onclick();
   check('connection: cancelling manual entry keeps Connect available', [$('agEdit').hidden, ctx.install(), $('agError').textContent], [false, false, '']);
-  for (const state of ['absent', 'detected', 'connected', 'unavailable']) {
+  answer = () => ({ ok: true, state: 'detected' });
+  $('agRefresh').onclick(); await tick(); $('agEdit').onclick();
+  check('connection: unknown web binding prompts for manual entry without suggesting a port',
+    [$('agSummary').html.includes('enter it manually'), $('agUrl').value, ctx.install()], [true, '', false]);
+  $('agCancel').onclick();
+  for (const state of ['absent', 'detected', 'unavailable', 'connected']) {
     answer = () => ({ ok: true, state, url: 'http://localhost:3000', version: '<unsafe>', protection: false, rules: 0 });
     $('agRefresh').onclick(); check('connection: checking hides installation', ctx.install(), false); await tick();
     check(`connection: ${state} with no blocker probe`, [$('agLink').hidden, ctx.install(), $('agForget').hidden], [false, state === 'absent', ['absent','detected'].includes(state)]);
@@ -984,6 +989,8 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   $('agForm').onsubmit({ preventDefault() {} }); await tick();
   check('connection: failed reconnect clears password, retains saved link and warns on HTTP',
     [calls.at(-1)[2].action, $('agPassword').value, $('agForget').hidden, $('agHttp').hidden, $('agError').textContent.includes('secret')], ['connect','',false,false,false]);
+  ok('connection: rejected replacement identifies the saved endpoint without stale totals',
+    $('agSummary').html.includes('Previous connection still saved') && $('agSummary').html.includes('localhost:3000') && !$('agSummary').html.includes('rules'));
   $('agCancel').onclick(); await $('agForget').onclick();
   check('connection: cancelled disconnect does not send', calls.at(-1)[2].action, 'connect');
   confirm = true; answer = () => ({ ok: true, state: 'absent' }); await $('agForget').onclick(); await tick();

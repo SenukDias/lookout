@@ -419,7 +419,7 @@ function agReason(code) {
     adguard_invalid: 'Check the server address and make sure it serves the AdGuard Home API.',
     adguard_tls: 'Check that the certificate matches the address and the router trusts it.',
     adguard_no_curl: 'The router needs curl to connect over HTTPS.',
-    adguard_storage: 'The router could not access the saved connection. Check its storage.',
+    adguard_storage: 'The router could not read or save a valid connection. Check its storage.',
     adguard_unsupported: 'Connections are not available on access points.',
     adguard_busy: 'Another change is in progress. Try again shortly.'
   })[code] || 'Could not check the connection. Try again.';
@@ -449,6 +449,7 @@ function agCredentials(user, password, url = '') {
 function agSummary(r) {
   if (r.state === 'absent') return 'Connect to view status only. DNS and blocking settings stay the same.';
   const address = r.url ? ' · <span class="sen">' + esc(r.url) + '</span>' : '';
+  if (r.state === 'detected' && !r.url) return 'Detected, but the web address is unknown. Choose Connect to enter it manually.';
   if (r.state === 'detected') return 'Detected' + address + '<br>Connect to check protection and blocklists without changing DNS.';
   if (r.state === 'unavailable') return 'Unavailable' + address + '<br>' + esc(agReason(r.reason));
   const details = [];
@@ -483,7 +484,10 @@ function drawAgLink(a) {
   $('agTitle').textContent = state === 'connected' || state === 'unavailable' ? 'AdGuard Home connection' : 'Existing AdGuard Home';
   if ($('agLink').hidden) return;
   const saved = state === 'connected' || state === 'unavailable';
-  put('agSummary', busy === 'status' ? 'Checking connection…' : data ? agSummary(data)
+  const previous = saved && data.url && error && !$('agForm').hidden;
+  put('agSummary', busy === 'status' ? 'Checking connection…'
+    : previous ? 'Previous connection still saved: <span class="sen">' + esc(data.url) + '</span>'
+    : data ? agSummary(data)
     : 'Status unknown. A verified connection will replace any saved connection.');
   $('agError').textContent = error;
   $('agEdit').hidden = !data && busy === 'status'; $('agEdit').textContent = saved ? 'Reconnect' : 'Connect';

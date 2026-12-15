@@ -94,12 +94,12 @@ Configure router details, upstream DNS provider (Google, Cloudflare, or your ISP
 
 #### Connect an existing AdGuard Home
 
-Open **Settings → Ad blocker → Existing AdGuard Home** and choose **Connect**. Lookout checks the router for an existing installation, including its configured web port. It doesn't scan other devices. You can also enter the address yourself. If the status check fails, choose **Refresh** to retry or **Connect** to enter an address manually. A successful verification replaces any saved connection. Installation stays unavailable until the check confirms there’s no existing installation.
+Open **Settings → Ad blocker → Existing AdGuard Home** and choose **Connect**. Lookout checks the router for an existing installation, including its configured web port. It doesn't scan other devices. If Lookout detects the server but can’t determine its web address, choose **Connect** and enter it yourself. If the status check fails, choose **Refresh** to retry or **Connect** to enter an address manually. A successful verification replaces any saved connection. Installation stays unavailable until the check confirms there’s no existing installation.
 
 - **On the router:** Use the local web address, such as `http://127.0.0.1:3000`. Only leave both sign-in fields blank if that local service requires no sign-in.
 - **On another device:** Use an HTTPS address such as `https://dns.home.arpa:8443`. Use a private IPv4 address or a hostname that resolves to one. If you specify a port, use 1–65535. The router needs `curl` and must trust the server certificate. Enter both the username and password. Don't include a path or sign-in details in the address.
 
-Choose **Verify and connect** to see the version, protection and filtering status, enabled lists and rule count. **Refresh** checks again. **Reconnect** replaces the saved connection only after verification. **Disconnect** forgets it without stopping or uninstalling the server.
+Choose **Verify and connect** to see the version, protection and filtering status, enabled lists and rule count. **Refresh** checks again. **Reconnect** replaces the saved connection only after verification. If the new sign-in is rejected, the previous address stays saved. **Disconnect** forgets it without stopping or uninstalling the server.
 
 [Connection form on a phone](/screens/adguard-connect.png) · [Connected status](/screens/adguard-status.png)
 
