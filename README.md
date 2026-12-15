@@ -107,6 +107,20 @@ GitHub's release-download links. When the site does not answer, the installer do
 latest release from this repository's `dist` branch instead, and the same script is there:
 `https://raw.githubusercontent.com/TheRohit/lookout/dist/install.sh`.
 
+### Test builds
+
+Run **Actions → Staging → Run workflow** on a trusted branch or push a test
+branch under `staging/`. The publish job checks that the repository owner started
+the run. Anyone who can change the workflow or write to `staging-dist` can change
+the download. Install as root only after a maintainer confirms the build is ready.
+
+```sh
+wget -qO- https://raw.githubusercontent.com/TheRohit/lookout/staging-dist/install.sh | sh
+```
+
+Each published build replaces the previous test build. To return to stable, use the
+[regular installer](#install) with `sh -s -- --version X.Y.Z` and the stable release number.
+
 ### Manual install
 
 Pick the route that matches your firmware. Everything is on the
