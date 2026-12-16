@@ -3236,3 +3236,16 @@ The live device view uses state. Historical activity loads one daily file at a t
 The dashboard keeps a rolling minute of device rates in memory, keyed by MAC and router timestamp. Missing readings break the line. Pausing a list holds its source rows locally so search and sorting still work. The device path follows parent IDs until the router, a missing node or a cycle. Each uplink port belongs to the parent. VPN rate deltas require matching interface indices and counter sources.
 
 A full local reset checks storage and active senders before clearing the queue and saved history. It keeps settings and active device overrides. The reset time prevents importing old restart and Wi-Fi events. Remaining commands in the same spool batch get a retry response and the collector restarts without the normal history flush. Check both RAM and persistent queues when testing a reset.
+
+## Staging and stable releases
+
+Keep the Staging workflow on both `main` and `staging` so it appears in Actions.
+Select `staging` for manual runs. Only pushes to that exact branch trigger test
+builds. Both OpenWrt suites and both install and rollback checks must pass before
+the publish job updates `staging-dist`. The job checks that the repository owner
+started the run and any rerun. Trust anyone who can change the workflow or write
+to the download branch.
+
+Bring changes from `main` into `staging` by merging. Keep the branch history so
+the tested changes can be merged back after hardware verification. The manual
+Release workflow only publishes from `main`. Its stable downloads use `dist`.
