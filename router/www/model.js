@@ -994,7 +994,7 @@ function load(raw) {
     router: { model: str(r.model), soc: str(r.soc), firmware: str(r.firmware), kernel: str(r.kernel), hostname: str(r.hostname), uptime_s: num(r.uptime_s),
       cpu_pct: num(r.cpu_pct), load1: num(r.load1), temp_c: num(r.temp_c), mem_total_bytes: num(r.mem_total_bytes), mem_avail_bytes: num(r.mem_avail_bytes),
       conntrack: { count: num(ct.count), max: num(ct.max) }, cpu_hist: nums(r.cpu_hist), mem_hist: nums(r.mem_hist),
-      storage: arr(r.storage).map(obj).map(s => ({ role: str(s.role), path: str(s.path), tier: str(s.tier), mode: str(s.mode), fallback: !!s.fallback, total_bytes: num(s.total_bytes), free_bytes: num(s.free_bytes) })),
+      storage: arr(r.storage).map(obj).map(s => ({ role: str(s.role), path: str(s.path), tier: str(s.tier), mode: str(s.mode), history_days: num(s.history_days), fallback: !!s.fallback, total_bytes: num(s.total_bytes), free_bytes: num(s.free_bytes) })),
       self: obj(r.self), lan_ip: str(lanSeg.ip4) },
     wan: { ifname: str(w.ifname), phys_ifname: str(w.phys_ifname), proto: str(w.proto), up: w.up == null ? null : !!w.up, since: num(w.since), ip4: str(w.ip4), ip6: str(w.ip6),
       prefix6: str(w.prefix6), peer: str(w.peer), isp: str(w.isp), home_cc: str(w.home_cc), down_bps: num(w.down_bps), up_bps: num(w.up_bps), today_rx_bytes: num(w.today_rx_bytes),

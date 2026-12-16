@@ -218,6 +218,8 @@ async function start() {
   W.step = W.applied ? 'firstdata' : IDX[want] != null && IDX[want] <= Math.max(W.seen, want === 'firstdata' ? -1 : 5) ? want : (s && s.step) || 'router';
   if (W.step === 'firstdata' && !W.applied) W.step = 'review';
   W.seen = Math.max(W.seen, IDX[W.step]);
+  if (!s && rerun() && W.step === 'storage') requestedRetention = hashP().get('retention');
+  clearHashKey('retention');
   setHashStep(W.step); render(true);
   if (W.step === 'interfaces') startNd();
   loadIfaces(); loadStorage();
@@ -255,16 +257,34 @@ async function detect(refresh, reload = refresh) {
 }
 async function loadIfaces() { W.err.ifaces = null; try { W.ifaces = await call('interfaces'); redactNames(); } catch (e) { W.err.ifaces = e; } if (W.step === 'interfaces' || W.step === 'privacy') render(); }
 async function loadStorage() { W.err.storage = null; try { W.storage = await call('storage'); } catch (e) { W.err.storage = e; } if (W.step === 'storage') { render(); estimate(); } }
-let estN = 0;
+// A choice made in Settings is only a draft. Accept it once, on a fresh
+// storage visit, after checking the selected drive and its current estimate.
+let estN = 0, requestedRetention;
 async function estimate() {
   if (!W.draft) return; const n = ++estN;
-  try { const e = await call('estimate', W.draft); if (n === estN) { W.est = e; if (W.step === 'storage') patchStorage(); } } catch (e) {}
+  try {
+    const e = await call('estimate', W.draft);
+    if (n !== estN) return;
+    W.est = e;
+    if (W.step !== 'storage') return;
+    if (requestedRetention && W.storage) {
+      const key = requestedRetention, c = cand();
+      requestedRetention = null;
+      if (Object.hasOwn(PRESET, key) && c?.offered && presetEstimate(c, key)?.ok) {
+        W.draft.storage.preset = key;
+        if (key === 'year') W.draft.storage.mode = c.kind;
+        save();
+      } else W.err.v.ret = 'That history length is unavailable. Choose another length or drive.';
+    }
+    patchStorage();
+  } catch (e) {}
 }
 
 /* ---------- navigation ---------- */
 function go(id, focus = true) {
   if (IDX[id] == null) return;
   if (W.applied && id !== 'firstdata') return;
+  if (id !== 'storage') requestedRetention = null;
   W.step = id; W.seen = Math.max(W.seen, IDX[id]); setHashStep(id); save();
   if (id !== 'interfaces') stopNd(); else startNd();
   if (id === 'storage') { if (!W.storage) loadStorage(); estimate(); }
@@ -449,7 +469,7 @@ function vRouter() {
   const sk = r.running ? `<section class="card2 sect" aria-hidden="true"><div class="ckl">${'<div class="ckr sk"><i class="c"></i><i style="width:60%"></i><i style="width:80%"></i></div>'.repeat(Math.min(4, (r.total || 20) - r.checks.length))}</div></section>` : '';
   return `<section class="card2 rcard" aria-labelledby="rT"><div class="rid">${head[0]}<div class="rh"><h2 id="rT">${head[1]}</h2><p class="sub">${esc(head[2])}</p></div><button class="btn2 ghost sm" data-act="redetect" ${r.running ? 'disabled' : ''}>Run checks again</button></div>
   <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-  <div class="rstat">${status}${r.running || !r.duration_ms ? '' : `<span class="note">Checked in ${r.duration_ms < 100 ? 'under 0.1' : (r.duration_ms / 1000).toFixed(1)} s. Every check runs again later under Settings → Health.</span>`}</div>${notes}</section>
+  <div class="rstat">${status}${r.running || !r.duration_ms ? '' : `<span class="note">Checked in ${r.duration_ms < 100 ? 'under 0.1' : (r.duration_ms / 1000).toFixed(1)} s. Run setup again from Settings → System to repeat these checks.</span>`}</div>${notes}</section>
   ${secs}${sk}`;
 }
 
@@ -657,8 +677,8 @@ function vFeatures() {
   <section class="card2"><div class="th"><h2>Protection</h2><div class="r">${fcount(['adblock'])}</div></div><div>${fpick(['adblock']).map(row).join('')}</div></section>
   ${capOffer ? `<section class="card2"><div class="th"><h2>Troubleshooting</h2></div><div>${offer('Packet capture', 'Lets a signed-in user record 30 s of one device’s traffic.', instUI(capOffer))}</div></section>` : ''}
   <section class="card2"><div class="th"><h2>Later</h2></div><div>
-    <div class="ft"><div class="fh"><b>Cloud sync</b><p>Off. Nothing leaves this router. Add a destination later in Settings → Cloud sync.</p></div></div>
-    <div class="ft"><div class="fh"><b>Remote access</b><p>Reach the dashboard from outside your home. Set up later in Settings → Remote access.</p></div></div></div></section>`;
+    <div class="ft"><div class="fh"><b>Cloud sync</b><p>Off. Nothing leaves this router. Add a destination later in Settings → Recording & history → Cloud sync.</p></div></div>
+    <div class="ft"><div class="fh"><b>Remote access</b><p>Reach the dashboard from outside your home. Set up later in Settings → Access & security → Remote access.</p></div></div></div></section>`;
 }
 
 /* ---------- step 5: privacy and security ---------- */
@@ -828,6 +848,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target, d = W.draft; if (!d) return;
+  if (t.name === 'st' || t.name === 'ret') requestedRetention = null;
   if (t.name === 'wanp') { const I = W.ifaces.wan;
     d.interfaces = d.interfaces.filter(i => !(i.role === 'wan' && i.origin !== 'manual'));
     I.forEach(w => { if (w.up || w.name === t.value) d.interfaces.unshift({ name: w.name, kind: 'logical', role: 'wan', primary: w.name === t.value, label: W.ui.labels[w.name] || null, origin: 'detected' }); });

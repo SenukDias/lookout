@@ -220,7 +220,7 @@ degraded way). The doctor check each one comes from:
 | `mem_total_bytes`, `mem_avail_bytes` | int | | `mem_total`, `mem_avail` (kB) |
 | `conntrack` | object | `{ count, max }` connection-tracking entries. | `conntrack`, `conntrack_max` |
 | `cpu_hist`, `mem_hist` | number[] | Recent samples, percent. | `cpu_hist`, `mem_hist` |
-| `storage[]` | array | `{ role: "data" \| "run", path, tier, total_bytes, used_bytes, free_bytes }`; `tier` from config (`flash`, `ram`, ...), absent when unknown. The `data` entry has `mode` (`flash` \| `usb` \| `ram`, phase 8 `store.lua`) and `fallback: true` while a missing USB stick has sent history to RAM. | `flash`, `ramdisk` (kB) |
+| `storage[]` | array | `{ role: "data" \| "run", path, tier, total_bytes, used_bytes, free_bytes }`; `tier` from config (`flash`, `ram`, ...), absent when unknown. The `data` entry has `mode` (`flash` \| `usb` \| `ram`, phase 8 `store.lua`), `history_days` (the current daily usage limit) and `fallback: true` while a missing USB stick has sent history to RAM. | `flash`, `ramdisk` (kB) |
 | `self` | object | `{ collector_rss_bytes, httpd_rss_bytes, data_bytes, run_bytes, written_today_bytes, write_budget_bytes }`. `written_today_bytes` counts writes that reach the storage (in RAM mode only the snapshots); `write_budget_bytes` is the daily budget (`storage.write_budget_mb`). | `nd { collector_kb, httpd_kb, data_kb, tmp_kb }` (rename-shim: v1 name) |
 
 ### `wan`

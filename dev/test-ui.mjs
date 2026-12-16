@@ -363,6 +363,20 @@ function wizard(routes, hash, saved, state = null, tag = null) {
   fresh = true;
   await r.timers.shift()(); await new Promise(setImmediate);
   check("setup: completed recheck reloads both inventories", [r.W.ifaces.fresh, r.W.storage.candidates[0].path], [true, "/usb"]);
+  for (const available of [true, false]) {
+    const drive = { path: "/usb", kind: "usb", offered: true, writable: true, persistent: true, warnings: [], free_bytes: 2 ** 30 };
+    const requested = wizard([
+      ["api/setup/status", { body: status }],
+      ["api/setup/interfaces", { body: { lan: [], wan: [], wifi: [] } }],
+      ["api/setup/storage", { body: { candidates: [drive] } }],
+      ["api/setup/detect", { body: { ...report, proposal: { ...proposal, storage: { data_dir: "/usb", mode: "usb", preset: "long" } } } }],
+      ["api/setup/estimate", { body: { candidates: [{ path: "/usb", presets: { year: { ok: available, space_mb: 475 } } }] } }],
+    ], "#step=storage&retention=year");
+    await requested.boot(); await new Promise(setImmediate);
+    check("setup: the Settings choice is checked against free space and only updates the draft",
+      [requested.W.draft.storage.preset, requested.W.step, requested.location.hash, requested.log.some(x => x.url.includes("/apply"))],
+      [available ? "year" : "long", "storage", "#step=storage", false]);
+  }
   const savedYear = wizard([], "#step=storage");
   Object.assign(savedYear.W, { status, report: structuredClone(report), storage: structuredClone(r.W.storage), draft: structuredClone(proposal) });
   const usb = { data_dir: "/usb", mode: "usb", preset: "year", days: 365, insights_days: 365 };
@@ -711,6 +725,8 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   const v2 = json("tests/golden/airtel-v2/loop/run/state.json"), v1 = json("tests/golden/airtel/loop/run/state.json");
   const A = M.load(v2), B = M.load(v1);
   check("model: v2 schema", A.schema, 2);
+  check("model: the active drive reports its history limit", A.router.storage.find(d => d.role === "data").history_days, 31);
+  check("model: missing history limits remain unknown", M.load({ schema: 2, router: {storage: [{ role: "data" }]}}).router.storage[0].history_days, null);
   check("model: v2 devices", A.devices.length + A.offline.length, v2.devices.length + v2.offline.length);
   check("model: events become objects", A.events[0], { ts: v2.events[0][0], who: v2.events[0][1], kind: v2.events[0][2], text: v2.events[0][3] });
   check("model: every event kept, oldest first", [A.events.length, A.events.every((e, i) => !i || A.events[i - 1].ts <= e.ts)], [v2.events.length, true]);
@@ -996,13 +1012,17 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
     check("ui: marking a device sends its address with its MAC", /'ap_add', p && p\.mac \? \{ name: nm, mac: p\.mac, \.\.\.\(p\.ip && PM\.peerHome\(p\.ip\) \? \{ addr: p\.ip \}/.test(read("router/www/aps.js")), true);
     check("ui: access points have their own glyph in Topology, Home, the Wi-Fi page and their page", [(app.match(/ICON\.ap\b/g) || []).length, (app.match(/svgI\('ap', 16\)/g) || []).length, /L\.svgI\('ap', px\)/.test(read("router/www/aps.js"))], [3, 2, true]);
     // round 6 of Other lookouts: one access point icon (rows and the switcher), the switcher's menu named and its focus ring blue,
-    // Tab out of the menu moves on from its button, the Settings index marks a section a jump put in view
+    // Tab out of the menu moves on from its button, Settings links match the panels they open
     const ins = read("router/www/insights.js");
     check("ui: Other lookouts and the switcher draw an access point with the access point icon", [/const peerIc = mode => svgI\(mode === 'ap' \? 'ap' : 'gw', 16\)/.test(app), /svgI\(p\.mode === 'ap' \? 'radio'/.test(app), /ic: peerIc\(D\.ap \? 'ap' : 'router'\)/.test(app)], [true, false, true]);
     check("ui: the switcher's menu: named, ArrowDown opens it, Tab leaves it from its button, a blue focus ring",
       [/menu\.setAttribute\('aria-label', 'Switch dashboard'\)/.test(ins), /e\.key === 'ArrowDown' && e\.target\.matches && e\.target\.matches\('\.top \[data-menu="nodes"\]'\)/.test(ins), /if \(e\.key === 'Tab'\) closeMenu\(true\)/.test(ins),
        /menuitem"\]:focus-visible\{outline:2px solid var\(--blue\)/.test(css)], [true, true, true, true]);
-    check("ui: the Settings index counts a section reached within its scroll margin", /getComputedStyle\(c\)\.scrollMarginTop/.test(app), true);
+    const settings = read("router/www/index.html").split('id="v-settings"')[1].split('</section>')[0];
+    const sections = [...settings.matchAll(/class="scol" data-section="([^"]+)"/g)].map(m => m[1]);
+    check("ui: Settings section links each have a panel", [...settings.matchAll(/href="#([^"]+)"/g)].map(m => m[1]), sections);
+    check("ui: Settings covers the six tasks", sections, ["network", "history", "blocking", "access", "system", "appearance"]);
+    check("ui: review opens the Network section", app.includes("go('settings', 'network')"), true);
   }
   check("ui: an access point's name and address before they are sent", [M.apCheck(" Upstairs ", null), M.apCheck("", null), M.apCheck("Bob's AP", null), M.apCheck("x".repeat(49), null),
     M.apCheck("Upstairs", "192.168.1.20"), M.apCheck("Upstairs", "192.168.001.20"), M.apCheck("Upstairs", "203.0.113.5"), M.apCheck("Upstairs", "")], ["", "name", "name", "name", "", "addr", "addr", "addr"]);

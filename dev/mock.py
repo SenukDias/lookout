@@ -1173,6 +1173,12 @@ def state():
         dom = rnd.choice(DOMS[d['ip4']])[0]
         FEED.append([int(t), d['ip4'], dom, 'tcp' if rnd.random() < .8 else 'udp', 443, rnd.randint(500, 9_000_000)]); del FEED[:-80]
     s['feed'] = [] if not flows_ok else [f[:5] + [f[5] if c['flow_bytes']['ok'] else None] for f in FEED]
+    for store in s['router'].get('storage', []):
+        if store['role'] == 'data':
+            store['history_days'] = 31
+            if os.environ.get('MOCK_INS') == 'year':
+                store.update(mode='usb', tier='usb', path='/mnt/sda1/lookout', history_days=365,
+                             total_bytes=32000000000, free_bytes=28400000000)
     s['days'] = [] if empty else [time.strftime('%Y-%m-%d', time.localtime(time.time() - i * 86400)) for i in range(364 if os.environ.get('MOCK_INS') == 'year' else 6, -1, -1)]
     s['events'] = [] if empty else [e for e in EVENTS if (OPT['device'] == 'airtel' or e[2] not in ('ssh',)) and not (OPT.get('showcase') and e[2] == 'crash')]
     if c['adblock']['ok']: s['adblock'] = adstate()

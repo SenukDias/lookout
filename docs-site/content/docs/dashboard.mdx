@@ -58,7 +58,7 @@ Review 30 days of network reliability at a glance: clean days, slow evenings, ou
 #### Keep a year on USB
 
 1. Mount a writable USB drive on the router. Set it to mount at boot so history is available after a restart.
-2. Open **Settings → Setup → Storage and history → Change**. You can also open **Storage and history** from the period menu in Insights or the Data map when a longer range is unavailable. Select the drive and choose **12 months**. Setup checks that the estimated size fits within 80% of the free space.
+2. Open **Settings → Recording & history → Storage → Change**. You can also open **Storage and history** from the period menu in Insights or the Data map when a longer range is unavailable. Select the drive and choose **12 months**. Setup checks that the estimated size fits within 80% of the free space.
 3. Review the changes and choose **Apply**. Lookout keeps 365 days of daily usage and summaries on the drive. Both long ranges work locally without cloud sync or a Worker.
 
 The device list follows the selected period. In Insights, **Download raw data** includes daily summaries and outages for that period.
@@ -126,9 +126,22 @@ The big number is the processor right now; the note under it gives the **busiest
 
 ### Settings
 
-With the built-in blocker, **Blocked domains** applies to exact names even when the automatic block list is off. Remove a name from **Allowed domains** before blocking it. Your custom rules follow the history folder when you change storage in setup. **Recording → Erase all history** clears local activity and pending uploads for every device. See [what gets erased](/docs/privacy-and-security).
+Choose a section in the sidebar. On a phone, tap **Settings** above the section title to return to the list.
 
-Configure router details, upstream DNS provider (Google, Cloudflare, or your ISP's automatic servers — preserved when switching between AdGuard Home and the built-in blocklist), recording options, [cloud sync](/docs/cloud-sync), [remote access](/docs/remote-access), the ad blocker (StevenBlack hosts updates, AdGuard Home install/switch-back, and allowlist), blocked devices, theme, and updates. Opening **Run setup again** loads your current settings (including your active data folder and ad-blocker state) and lets you return to the dashboard at any time without re-running setup.
+| Section | What you can do |
+| --- | --- |
+| Network | Change interfaces and DNS provider, manage access points and review other lookouts. |
+| Recording & history | Check free space and available days, change storage or history length, enable per-device site lists and manage [cloud sync](/docs/cloud-sync). |
+| Blocking | Manage ad blocking, allowed and blocked domains, and blocked devices. |
+| Access & security | Change your password, manage [remote access](/docs/remote-access), check SSH status where available and sign out. |
+| System | Check for updates, view router details and resource use, change features or run setup again. |
+| Appearance | Choose a theme and hide sensitive details in this browser. |
+
+In **Recording & history**, choose the value beside **Keep history for** to see how much space each option needs. Select an available length and choose **Continue to setup**. Review the settings before applying them. **History available** counts days already recorded. Increasing the limit lets new days accumulate.
+
+**Delete history** clears local activity and pending uploads for every device. See [what gets erased](/docs/privacy-and-security).
+
+With the built-in blocker, **Blocked domains** applies to exact names even when the automatic block list is off. Remove a name from **Allowed domains** before blocking it. Your custom rules follow the history folder when you change storage in setup.
 
 ![Settings page](/screens/settings.png)
 

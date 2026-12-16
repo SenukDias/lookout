@@ -181,7 +181,7 @@ js "document.querySelector('button[data-view=\"dash\"]').click()" >/dev/null; ab
 check "Home: one line, a count only, until it is dismissed" "$(js "document.querySelector('#hBanner .phint').textContent.trim().replace(/\s+/g, ' ')")" \
   '"Note: 3 other boxes on your network answer as lookout. Add the ones that are yours to the menu to switch between their dashboards. Review"'
 js "document.querySelector('#hBanner [data-phint][data-apsec]').click()" >/dev/null; ab wait 700 >/dev/null
-check "Review opens Other lookouts, marked in the index" "$(js "[document.activeElement.textContent, document.querySelector('#sIdx a.on').textContent].join()")" '"Other lookouts,Other lookouts"'
+check "Review opens Other lookouts, marked in the index" "$(js "[document.activeElement.textContent, document.querySelector('#sIdx a.on').hash].join()")" '"Other lookouts,#network"'
 check "the line above the rows names this box's address (no menu on this page)" "$(js "document.getElementById('pIntro').textContent.split('. ').pop()")" \
   '"Add the ones that are yours to the menu; you can switch to them when you open this dashboard at 192.168.1.1."'
 check "count, labels, no Open on this page, glyph lines" "$(js "[document.getElementById('pNote').textContent, [...document.querySelectorAll('#pUn [data-pconf]')].map(b => b.textContent).join('/'), document.querySelectorAll('#sPeers a[target]').length, document.querySelector('#pUn .pst.itx.drop .gl') ? 1 : 0].join()")" \
@@ -196,6 +196,7 @@ check "no page errors" "$(errs)" '"[]"'
 echo "test-browser: other lookouts, yours first (in the menu, then gone) (--nodes=4 --missing=3 --same-id)"
 start --nodes=4 --missing=3 --same-id
 js "document.querySelector('button[data-view=\"settings\"]').click()" >/dev/null; ab wait 700 >/dev/null
+js "document.querySelector('#sIdx a[href=\"#network\"]').click()" >/dev/null
 check "count: on the network, and the ones of yours gone" "$(js "document.getElementById('pNote').textContent")" '"4 on your network · 3 gone"'
 check "yours (in the menu, then gone), then the others under their own line" \
   "$(js "[[...document.querySelectorAll('#pList .dm, #pMiss .dm, #pUnH:not([hidden]), #pUn .dm')].map(e => e.textContent).join('/')].join()")" \
@@ -245,10 +246,10 @@ check "the header names the broken box; a channel clash and a look-alike above t
 js "document.querySelector('#v-aps [data-apopen=\"5ea1ab00\"]').click()" >/dev/null; ab wait 700 >/dev/null
 check "a box's page: its devices weakest first, radios, moves, activity, connection" \
   "$(js "[document.querySelector('#v-aps h1').textContent, (s => s.every((v, i) => !i || v >= s[i - 1]))([...document.querySelectorAll('#v-aps .dtab .dr .sg .n')].map(e => parseInt(e.textContent.replace('−', '-')))), [...document.querySelectorAll('#v-aps .card2 h2')].map(h => h.textContent.replace(/ on .*/, '')).join('/')].join()")" \
-  '"Upstairs,true,Devices/Radios/Moves today/Activity/Connection"'
+  '"Upstairs,true,Devices/Radios/Wired ports/Moves today/Activity/Connection"'
 js "document.querySelector('#v-aps [data-apact=\"weak\"]').click()" >/dev/null; ab wait 300 >/dev/null
 check "the weak filter shows only the weak ones" "$(js "[document.querySelector('#v-aps [data-apact=\"weak\"]').getAttribute('aria-pressed'), document.querySelectorAll('#v-aps .dtab .dr').length, document.querySelector('#v-aps [data-apact=\"weak\"]').textContent].join()")" '"true,2,2 weak"'
-check "room for lookout: one quiet suggestion in Connection" "$(js "[document.querySelectorAll('#v-aps .sugg2').length, /Has room for lookout/.test(document.querySelector('#v-aps .sugg2').textContent)].join()")" '"1,true"'
+check "the private link already reports wired ports without an install suggestion" "$(js "document.querySelectorAll('#v-aps .sugg2').length")" 0
 js "history.back()" >/dev/null; ab wait 700 >/dev/null
 check "back: the list" "$(js "[!!document.querySelector('#v-aps .apt'), !!document.querySelector('#v-aps h1')].join()")" '"true,false"'
 js "history.forward()" >/dev/null; ab wait 700 >/dev/null
@@ -280,9 +281,29 @@ check "no room on it: installing is offered disabled, with the reason" \
   "$(js "[document.querySelector('#addDlg input[value=\"lookout\"]').disabled, /Not enough room for lookout: it needs about 2 MB of free storage and this one has 144 KB/.test(document.querySelector('#addDlg input[value=\"lookout\"]').closest('.opt').textContent)].join()")" '"true,true"'
 js "document.querySelector('#addDlg [data-f=\"close\"]').click()" >/dev/null; ab wait 300 >/dev/null
 js "document.querySelector('button[data-view=\"settings\"]').click()" >/dev/null; ab wait 600 >/dev/null
+js "document.querySelector('#sIdx a[href=\"#network\"]').click()" >/dev/null
+check "Network is the only visible Settings panel" "$(js "[location.hash, document.querySelectorAll('#sDetail .scol:not([hidden])').length].join()")" '"#network,1"'
 js "document.querySelector('#sAps [data-apgo]').click()" >/dev/null; ab wait 600 >/dev/null
 check "Settings keeps one row; it opens the page" "$(js "[document.querySelectorAll('#aRows > *').length, location.pathname].join()")" '"1,/access-points"'
 check "no page errors" "$(errs)" '"[]"'
+
+echo "test-browser: the older connection needs lookout for wired ports"
+start --aps=3 --ubus --ap-http
+js "LK.ap.go('aps', '5ea1ab00')" >/dev/null
+until_js "!!document.querySelector('#v-aps .sugg2:has([data-apact=install])')" 12
+check "room for lookout: one quiet suggestion in Connection" "$(js "[document.querySelectorAll('#v-aps .sugg2:has([data-apact=install])').length, /Has room for lookout/.test(document.querySelector('#v-aps .sugg2:has([data-apact=install])').textContent)].join()")" '"1,true"'
+
+echo "test-browser: the history picker in Settings"
+MOCK_INS=year start --device generic
+js "document.querySelector('button[data-view=\"settings\"]').click()" >/dev/null
+until_js "!!document.getElementById('sPeriod')" 12
+check "USB history length" "$(js "document.getElementById('sPeriod').textContent")" '"12 months"'
+js "document.getElementById('sPeriod').click()" >/dev/null
+until_js "!!document.querySelector('#historyChoices input:checked')" 12
+check "the current history length is selected" "$(js "document.querySelector('#historyChoices input:checked').value")" '"year"'
+js "document.querySelector('#historyChoices input[value=long]').click(); document.getElementById('historyNext').click()" >/dev/null
+until_js "!!document.querySelector('input[name=ret][value=long]:checked')" 16
+check "a new length opens in setup for review" "$(js "[location.hash, document.querySelector('input[name=ret]:checked').value].join()")" '"#step=storage,long"'
 
 echo "test-browser: the Access points dialogs and Back (--aps=3 --ubus --feeder)"
 start --aps=3 --ubus --feeder

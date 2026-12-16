@@ -363,6 +363,7 @@ function M.build(L, x)
   }
   -- storage mode (store.lua) and the day's write budget (plan 9.2, 9.3)
   router.storage[1].mode = ST.state.mode
+  router.storage[1].history_days = ST.days()
   if ST.state.fallback then router.storage[1].fallback = true end
   router.self.write_budget_bytes = ST.budget_bytes()
 

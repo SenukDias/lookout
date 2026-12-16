@@ -5,7 +5,7 @@ for longer history, a webhook for your own tools, or a Prometheus scrape. Nothin
 router until you add a destination. Each destination has its own **privacy level**, schedule and
 queue. A slow or broken destination never holds the others back.
 
-Set it up in **Settings → Recording → Cloud sync → Manage**, or with `lookout sync`.
+Set it up in **Settings → Recording & history → Cloud sync → Destinations**, or with `lookout sync`.
 
 Use the switch beside a saved destination to turn it on or off immediately. Turning it on
 saves the current form, including the data sharing level. For a database, lookout checks
@@ -52,7 +52,7 @@ In short:
 - **`devices`** adds who is on the network and how much each device moves. It sends no sites and
   no connection destinations.
 - **`full`** adds every name each device looked up, its connections and server locations. It
-  needs **per-device site lists** to be on (Settings → Recording). The one exception is the sink
+  needs **per-device site lists** to be on (Settings → Recording & history). The one exception is the sink
   moved from `turso.env` (below), which keeps `full` because that is what it already sent.
 
 `/metrics` is always `totals`, whatever its level says.
@@ -218,7 +218,7 @@ counts per table since it started, and the preview sample.
 
 ## Older days in Insights and the map
 
-Choose **Settings → Setup → Storage and history → Change**, select a USB drive and choose **12 months** for 365 days of local history. Insights and the map can read both long ranges without a database. With 90 days saved locally, the 3-month range also works without one.
+Choose **Settings → Recording & history → Storage → Change**, select a USB drive and choose **12 months** for 365 days of local history. Insights and the map can read both long ranges without a database. With 90 days saved locally, the 3-month range also works without one.
 
 With `history_source auto` (the default), Insights and the map can read longer ranges
 **through the router** from the first enabled libSQL destination (`op=history_hello`,

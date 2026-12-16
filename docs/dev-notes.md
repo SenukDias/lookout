@@ -810,7 +810,7 @@ come later and can sit on top (the id below is the handle to pair with).
   answering at <address>". Access point rows (and the menu) use the access point icon.
   Home shows one line in the banner (`peerHint`, info level, a count only: nothing a box says
   about itself) while boxes answer and none was ever added to the menu in this browser's sight;
-  Review (to Settings › Other lookouts) or Dismiss ends it for this browser (`lookout_peerhint`
+  Review (to Settings › Network › Other lookouts) or Dismiss ends it for this browser (`lookout_peerhint`
   in localStorage), and so does a confirmed or missing box. The hostile-LAN stance holds: the
   line names no box, and the warning about checking addresses is where it leads.
 - **Under attack** (what a device on the LAN holding many addresses can still do; see "What
@@ -852,17 +852,16 @@ come later and can sit on top (the id below is the handle to pair with).
   The menu is at most `min(640px, 100dvh - 120px)` tall, so a cut-off row shows there is more.
   At 600 px and below, with the switcher shown, the wordmark becomes its first letter so the
   name keeps its room (`.top.hasw`).
-  Settings › Other lookouts lists six (then "Show all N") with "Open ↗" links in a new tab
+  Settings › Network › Other lookouts lists six (then "Show all N") with "Open ↗" links in a new tab
   ("in a new tab" only in their aria-label) and Add to menu/Remove from menu per row (the boxes
   turned away from a full list below, after "The list holds 16. 13 more were found; the latest
   8 are below. Add yours to the menu to give them a place.");
-  it and its index entry are absent when nothing was found or finding is off. Links (and the
+  the list is absent when nothing was found or finding is off. Links (and the
   header menu) only when the page itself was opened by a private IPv4 address
   (`LOOKOUT_MODEL.peerHome(location.hostname)`); elsewhere (a tunnel, a name) the line above
   the rows names the local address to open the dashboard at. The sign-in box asks `op=hello`
-  and names the box when it answers. The Settings index marks a section once its top is within
-  its scroll margin (where a jump puts it) plus 16px; at the bottom of the page, the section
-  just jumped to (its title has the focus), else the last. Mock: `--nodes=N`, `--names=dup|long`, `--same-id[=N]`
+  and names the box when it answers. Settings groups Other lookouts under Network. Review opens
+  `/settings#network` and focuses the Other lookouts heading. Mock: `--nodes=N`, `--names=dup|long`, `--same-id[=N]`
   (192.168.1.66 repeats the first, or the Nth, one's id), `--no-discovery`,
   `--confirmed=mix|all|none` (mix: every other one; Add to menu, "Use this address" and
   Remove from menu work in the mock, with `gone` and `moved` as on a router, made at once),
@@ -1647,7 +1646,7 @@ with any brand; nothing is asked of or changed on the access point. Round C can 
   (`warn`), by name up to three, else "N access points / routers / access points and routers";
   its `since` moves only when one joins the set that was not down in the last 30 min
   (`BANNER_GAP`), so a dismissed banner stays dismissed while one box flaps or one of several
-  comes back. The dashboard's Fix opens Settings › Other lookouts when only router-mode lookouts
+  comes back. The dashboard's Fix opens Settings › Network › Other lookouts when only router-mode lookouts
   are down (`apFix`), else the Access points page (the box's own page when one is down).
 - **`nodes[]`.** `list(t, lookouts)`: this box first (`self`), then each confirmed lookout from
   `peers.lua` (`source: lookout`, kind from its hello's mode, its MAC from the neighbour table),
@@ -2361,7 +2360,11 @@ test, not a list here. What the examples do not cover, on purpose:
 
 ### What is left of phase 7
 
-- Settings has a Setup card with deep links into the wizard steps, not forms of its own.
+- Settings groups dashboard controls into Network, Recording & history, Blocking, Access & security,
+  System and Appearance. The hash selects a panel. Without a hash, desktop opens Recording & history
+  and phones show the section list. The active drive reports `history_days` via `router.storage`.
+  The history picker reads setup estimates and passes a preset to the storage step. Setup checks
+  availability again before changing the draft. Only Review can apply it.
 - Changing `server.listen`/`port` in the wizard takes effect at the next service restart (the
   web server is not restarted by apply).
 - `lookout setup`'s interactive mode has no automated test (no terminal in the test images).

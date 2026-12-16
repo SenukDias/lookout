@@ -432,24 +432,10 @@ dialog::backdrop{background:var(--shade)}
   [data-redesign] #v-clients .detail{padding:0}
   [data-redesign] #v-clients .clist li.sel{background:none} [data-redesign] #v-clients .clist li.sel b{font-weight:400}
 }
-/* New design, Settings (after t3code's settings page): one readable column of sections. Each section is a title
-   outside its card, then one card of rows split by hairlines; a row is its label with a muted description under it,
-   and the value or control on the right. A sticky section index sits beside the column on wide screens. */
-[data-redesign] #v-settings .col{grid-template-columns:168px minmax(0,720px); justify-content:center; column-gap:48px; row-gap:0; padding-top:24px}
-[data-redesign] #v-settings .scol.scol{display:contents}   /* beats the 1100/760 px column rules in views.css */
-[data-redesign] #sRouter{order:1} [data-redesign] #sRes{order:2} [data-redesign] #sUpd{order:3} [data-redesign] #sAd{order:4} [data-redesign] #sAllow{order:5} [data-redesign] #sDeny{order:5}
-[data-redesign] #sBlk{order:6} [data-redesign] #sRec{order:7} [data-redesign] #sRemoteC{order:8} [data-redesign] #sAps{order:9} [data-redesign] #sPeers{order:10} [data-redesign] #sSetup{order:11} [data-redesign] #sBrowser{order:12}
-[data-redesign] #v-settings .scol > .card2,[data-redesign] #v-settings #sBrowser{grid-column:2; position:relative; margin:68px 0 0; padding:0 16px; gap:0;
-  background:var(--tile); border-radius:12px; box-shadow:0 0 0 1px var(--hair), 0 1px 2px rgba(0,0,0,.04); scroll-margin-top:64px}
-[data-redesign] #v-settings #sRouter{margin-top:40px}
-[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny){margin-top:44px}   /* a part of the section above: 16px gap, smaller title */
-[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny) > .th{min-height:20px}
-[data-redesign] #v-settings :is(#sRes,#sAllow,#sDeny) > .th h2{font-size:13px; color:var(--t2)}
-[data-redesign] #v-settings .card2 > .th{position:absolute; left:16px; right:16px; bottom:calc(100% + 8px); min-height:28px}
-[data-redesign] #v-settings .card2 > .th h2{font-size:15px; line-height:20px}
+/* Settings rows and domain lists. Section layout lives in design.css. */
 /* rows */
-[data-redesign] #v-settings .kv > div,[data-redesign] #v-settings .kv.ctl > div{display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:32px; row-gap:2px;
-  min-height:44px; padding:10px 0; border-top:1px solid var(--hair); border-radius:0}
+[data-redesign] #v-settings .kv > div,[data-redesign] #v-settings .kv.ctl > div{display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:32px; row-gap:4px;
+  min-height:55px; padding:14px 0; border-top:1px solid var(--hair); border-radius:0}
 [data-redesign] #v-settings .kv .btn2.ghost{height:32px}
 [data-redesign] #v-settings .kv > div:first-child{border-top:0}
 [data-redesign] #v-settings .grow > .kv{grid-auto-rows:auto}   /* rows as tall as their own text */
@@ -461,7 +447,7 @@ dialog::backdrop{background:var(--shade)}
 [data-redesign] #v-settings .kv > div[data-tip]::after,[data-redesign] #v-settings .kv .k[data-tip]::after{content:attr(data-tip); grid-column:1; grid-row:2; font-size:12px; line-height:17px; font-weight:400; color:var(--t3); text-wrap:pretty}
 [data-redesign] #v-settings .kv > div:not([data-tip]) > .k{grid-row:1 / span 2}   /* no description: centre the label on the value */
 [data-redesign] #v-settings .kv > div[data-tip] > .k{align-self:end} [data-redesign] #v-settings .kv > div[data-tip]::after{align-self:start}
-[data-redesign] #v-settings .kv .k[data-tip]{display:block} [data-redesign] #v-settings .kv .k[data-tip]::after{display:block; margin-top:2px}
+[data-redesign] #v-settings .kv .k[data-tip]{display:block} [data-redesign] #v-settings .kv .k[data-tip]::after{display:block; margin-top:4px}
 [data-redesign] #v-settings .kv > div:focus-visible,[data-redesign] #v-settings .kv .k:focus-visible{outline:none}
 [data-redesign] #v-settings .hb2 > div{padding:12px 0; row-gap:8px; border-top:0; border-radius:0}   /* bars, no hairlines: a line under each bar read double */
 [data-redesign] #v-settings .hb2 .bar{height:4px}
@@ -482,19 +468,7 @@ dialog::backdrop{background:var(--shade)}
 [data-redesign] #v-settings #allowNone{border-top:1px solid var(--hair)}
 [data-redesign] #v-settings #allowErr:not(:empty){padding-bottom:12px; margin-top:-4px}
 [data-redesign] #v-settings .capnote{padding:12px 0}
-/* section index */
-[data-redesign] #v-settings .sidx{display:flex; flex-direction:column; gap:2px; grid-column:1; grid-row:1 / span 10; align-self:start; position:sticky; top:24px; margin-top:4px}
-[data-redesign] #v-settings .sidx a{display:flex; align-items:center; height:32px; padding:0 12px; border-radius:8px; color:var(--t2); text-decoration:none; font-weight:500}
-[data-redesign] #v-settings .sidx a:hover{background:var(--hover); color:var(--t1)}
-[data-redesign] #v-settings .sidx a.on{background:var(--tile); color:var(--t1); box-shadow:0 0 0 1px var(--hair)}
-[data-redesign] #v-settings .sidx a:focus-visible{outline:2px solid var(--pin); outline-offset:-2px}
-@media (max-width:1000px){
-  [data-redesign] #v-settings .col{grid-template-columns:minmax(0,720px)}
-  [data-redesign] #v-settings .sidx{display:none}
-  [data-redesign] #v-settings .scol > .card2,[data-redesign] #v-settings #sBrowser{grid-column:1}
-}
 @media (max-width:600px){
-  [data-redesign] #v-settings .col{padding-top:8px}
   [data-redesign] #v-settings .kv > div,[data-redesign] #v-settings .kv.ctl > div{column-gap:16px}
   /* a row with a description stacks: label, description, then its value or control under them, as t3code does on narrow rows */
   [data-redesign] #v-settings .kv > div:is([data-tip], :has(> .k[data-tip])):not(:has(> .v > .sw), [data-k="dns"]) > .v{grid-column:1 / -1; grid-row:3; justify-content:flex-start; margin-top:8px}
@@ -543,8 +517,8 @@ dialog::backdrop{background:var(--shade)}
       <button data-view="perf" data-tip="Performance" aria-label="Performance"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".8"/><path d="M9.5 2.5V6M14.5 2.5V6M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5"/></svg><span aria-hidden="true">Performance</span></button>
       <button data-view="logs" data-tip="Logs" aria-label="Logs"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="M8.5 8h7M8.5 12h7M8.5 16h4"/></svg><span aria-hidden="true">Logs</span></button>
       <div class="sp"></div>
-      <button data-view="settings" data-tip="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span aria-hidden="true">Settings</span></button>
-      <button class="more" id="navMore" aria-expanded="false" aria-label="More sections"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg><span aria-hidden="true">More</span></button>
+      <button data-view="settings" data-tip="Settings" aria-label="Settings"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10.25 2h3.5l.48 2.47 1.52.63 2.08-1.41 2.48 2.48-1.41 2.08.63 1.52L22 10.25v3.5l-2.47.48-.63 1.52 1.41 2.08-2.48 2.48-2.08-1.41-1.52.63L13.75 22h-3.5l-.48-2.47-1.52-.63-2.08 1.41-2.48-2.48 1.41-2.08-.63-1.52L2 13.75v-3.5l2.47-.48.63-1.52-1.41-2.08 2.48-2.48L8.25 5.1l1.52-.63Z"/><circle cx="12" cy="12" r="3.4"/></svg><span aria-hidden="true">Settings</span></button>
+      <button class="more" id="navMore" aria-expanded="false" aria-label="More sections"><svg class="settingsGlyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M10.25 2h3.5l.48 2.47 1.52.63 2.08-1.41 2.48 2.48-1.41 2.08.63 1.52L22 10.25v3.5l-2.47.48-.63 1.52 1.41 2.08-2.48 2.48-2.08-1.41-1.52.63L13.75 22h-3.5l-.48-2.47-1.52-.63-2.08 1.41-2.48-2.48 1.41-2.08-.63-1.52L2 13.75v-3.5l2.47-.48.63-1.52-1.41-2.08 2.48-2.48L8.25 5.1l1.52-.63Z"/><circle cx="12" cy="12" r="3.4"/></svg><svg class="moreGlyph" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg><span aria-hidden="true">More</span></button>
     </nav>
 
     <main id="main">
@@ -762,92 +736,142 @@ dialog::backdrop{background:var(--shade)}
         <div id="syncBody" style="display:contents"></div>
       </div></section>
       <section class="view nv" id="v-settings" aria-label="Settings"><div class="col fw">
-        <h1 class="sr">Settings</h1>
-        <nav class="sidx" id="sIdx" aria-label="Settings sections">
-          <a href="#sRouter">Router</a><a href="#sUpd">Updates</a><a href="#sAd">Ad blocker</a><a href="#sBlk">Blocked devices</a><a href="#sRec">Recording</a><a href="#sRemoteC">Remote access</a><a href="#sAps">Access points</a><a href="#sPeers" hidden>Other lookouts</a><a href="#sSetup">Setup</a><a href="#sBrowser">This browser</a>
-        </nav>
-        <div class="scol c1">
-          <div class="card2" id="sRouter">
-            <div class="th"><h2 id="sRouterH">Router</h2></div>
-            <div id="sWarn" hidden></div>
-            <div class="kv" id="sKv"></div>
-          </div>
-          <div class="card2" id="sUpd">
-            <div class="th"><h2>Updates</h2></div>
-            <div class="kv" id="sUpdKv"><div><span class="k">Checking…</span><span class="v"></span></div></div>
-          </div>
-          <div class="card2" id="sRemoteC">
-            <div class="th"><h2>Remote access</h2><div class="r"><button class="btn2 ghost" data-go="remote">Manage</button></div></div>
-            <div class="kv" id="sRemote"><div><span class="k">Checking…</span><span class="v"></span></div></div>
-          </div>
-          <div class="card2 grow" id="sRes">
-            <div class="th"><h2>Resources</h2></div>
-            <div class="hb2" id="sBars"></div>
-          </div>
-        </div>
-        <div class="scol c2">
-          <div class="card2" id="sAd">
-            <div class="th"><h2 id="adH2">Ad blocker</h2><div class="r"><label class="sw"><input type="checkbox" id="adOn2" role="switch" aria-labelledby="adH2"><i aria-hidden="true"></i></label></div></div>
-            <div id="sAdTop"></div>
-            <div class="kv" id="sAdKv"></div>
-            <p class="red2" id="sAdMsg" role="alert"></p>
-            <p class="note" style="margin:0">Not covered: devices using Private DNS (Android), iCloud Private Relay, or secure DNS in the browser look up names themselves, so their ads aren't blocked.</p>
-          </div>
-          <div class="card2 grow" id="sAllow">
-            <div class="th"><h2>Allowed domains</h2><span class="note" id="alNote" tabindex="0" data-tip="These are never blocked. Add one if a site or app stops working."></span></div>
-            <form class="allowf" id="allowForm" novalidate><input class="xin" id="allowIn" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="example.com" aria-label="Domain to allow" aria-describedby="allowErr"><button class="btn2" type="submit">Allow</button></form>
-            <p class="red2" id="allowErr" role="alert"></p>
-            <ul class="rows" id="allowList"></ul>
-            <div class="nod" id="allowNone" hidden>None yet.</div>
-          </div>
-          <div class="card2" id="sDeny" hidden>
-            <div class="th"><h2>Blocked domains</h2></div>
-            <p class="note">These domains stay blocked even when the ad blocker is off.</p>
-            <form class="allowf" id="denyForm" novalidate><input class="xin" id="denyIn" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="example.com" aria-label="Domain to block" aria-describedby="denyErr"><button class="btn2 ghost" type="submit">Block</button></form>
-            <p class="red2" id="denyErr" role="alert"></p>
-            <ul class="rows" id="denyList"></ul>
-          </div>
-        </div>
-        <div class="scol c3">
-          <div class="card2 grow" id="sRec">
-            <div class="th"><h2>Recording</h2></div>
-            <div class="kv" id="sData"></div>
-          </div>
-          <div class="card2 grow" id="sBlk">
-            <div class="th"><h2>Blocked devices</h2><span class="note" id="bNote"></span></div>
-            <ul class="rows" id="bList"></ul>
-            <div class="nod" id="bNone" hidden>No devices are blocked. Block one from its page in Devices.</div>
-          </div>
-          <div class="card2 grow" id="sAps">
-            <div class="th"><h2>Access points</h2><span class="note" id="aNote"></span></div>
-            <div class="kv ctl" id="aRows"></div>
-          </div>
-          <div class="card2 grow" id="sPeers" hidden>
-            <div class="th"><h2>Other lookouts</h2><span class="note" id="pNote"></span></div>
-            <p class="pintro" id="pIntro" hidden></p>
-            <ul class="rows" id="pList" aria-label="In the menu"></ul>
-            <ul class="rows pmiss" id="pMiss" aria-label="Gone from your network" hidden></ul>
-            <div class="nod" id="pUnH" aria-hidden="true" hidden>Not in the menu</div>
-            <ul class="rows pun" id="pUn" aria-label="Not in the menu" hidden></ul>
-            <div class="pmore" id="pMore" hidden></div>
-            <div class="nod" id="pFull" hidden></div>
-            <ul class="rows paway" id="pAway" aria-label="Turned away from the list" hidden></ul>
-          </div>
-          <div class="card2" id="sSetup">
-            <div class="th"><h2>Setup</h2><span class="note" tabindex="0" data-tip="Each change opens the setup wizard at that step, with your current settings. Nothing changes until you apply on its Review step.">Opens the setup wizard</span></div>
-            <div class="kv ctl">
-              <div><span class="k">Interfaces</span><span class="v"><a class="btn2 ghost" href="setup.html#step=interfaces">Change</a></span></div>
-              <div><span class="k">Storage and history</span><span class="v"><a class="btn2 ghost" href="setup.html#step=storage">Change</a></span></div>
-              <div><span class="k">Features</span><span class="v"><a class="btn2 ghost" href="setup.html#step=features">Change</a></span></div>
-              <div><span class="k">Password and privacy</span><span class="v"><a class="btn2 ghost" href="setup.html#step=privacy">Change</a></span></div>
-              <div><span class="k">Everything</span><span class="v"><a class="btn2 ghost" href="setup.html#step=router">Run setup again</a></span></div>
+        <aside id="sMenu">
+          <h1 tabindex="-1">Settings</h1>
+          <nav class="sidx" id="sIdx" aria-label="Settings sections">
+            <a href="#network"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 14h16q2 0 2 2v3q0 2-2 2H4q-2 0-2-2v-3q0-2 2-2ZM6 17.5h.01M9 17.5h.01M12 14v-4M8.6 7.8a4.8 4.8 0 0 1 6.8 0M5.6 4.8a9 9 0 0 1 12.8 0"/></svg><span>Network<small>Interfaces, DNS and access points</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></a>
+            <a href="#history"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3.4 10a9 9 0 1 1 1.3 7.2M3 4v6h5.8M12 7v5l3.4 2"/></svg><span>Recording &amp; history<small>Storage, recording and cloud sync</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></a>
+            <a href="#blocking"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3 8.5 8 11 5-2.5 8-6 8-11V5zM9 12h6"/></svg><span>Blocking<small>Ads, domains and blocked devices</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></a>
+            <a href="#access"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM7.5 10V7a4.5 4.5 0 1 1 9 0v3M12 14v3"/></svg><span>Access &amp; security<small>Password, remote access and sign out</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></a>
+            <a href="#system"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2ZM9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>System<small>Router details, updates and setup</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></a>
+            <a href="#appearance"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20Zm0 0v20M16 6v12m3-9v6"/></svg><span>Appearance<small>Theme and privacy for this browser</small></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></a>
+          </nav>
+        </aside>
+        <div id="sDetail">
+          <a href="settings" id="sBack"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>Settings</a>
+          <h1 id="sTitle" tabindex="-1"></h1>
+          <div class="scol" data-section="network" hidden>
+            <div class="card2">
+              <div class="th"><h2>Internet</h2></div>
+              <div class="kv ctl">
+                <div><span class="k">Interfaces</span><span class="v"><a class="btn2 ghost" href="setup.html#step=interfaces">Change</a></span></div>
+              </div>
+              <div class="kv" id="sDns"></div>
+            </div>
+            <div class="card2 grow" id="sAps">
+              <div class="th"><h2>Access points</h2><span class="note" id="aNote"></span></div>
+              <div class="kv ctl" id="aRows"></div>
+            </div>
+            <div class="card2 grow" id="sPeers" hidden>
+              <div class="th"><h2>Other lookouts</h2><span class="note" id="pNote"></span></div>
+              <p class="pintro" id="pIntro" hidden></p>
+              <ul class="rows" id="pList" aria-label="In the menu"></ul>
+              <ul class="rows pmiss" id="pMiss" aria-label="Gone from your network" hidden></ul>
+              <div class="nod" id="pUnH" aria-hidden="true" hidden>Not in the menu</div>
+              <ul class="rows pun" id="pUn" aria-label="Not in the menu" hidden></ul>
+              <div class="pmore" id="pMore" hidden></div>
+              <div class="nod" id="pFull" hidden></div>
+              <ul class="rows paway" id="pAway" aria-label="Turned away from the list" hidden></ul>
             </div>
           </div>
-          <div class="card2 grow" id="sBrowser">
-            <div class="th"><h2>This browser</h2></div>
-            <div class="kv ctl">
-              <div><span class="k">Theme</span><span class="v"><span class="seg2" id="thSeg" role="group" aria-label="Theme"><button data-th="light" aria-pressed="false">Light</button><button data-th="dark" aria-pressed="false">Dark</button></span></span></div>
-              <div><span class="k" tabindex="0" data-tip="This browser stays signed in for a year. Sign out on shared computers.">Access key</span><span class="v"><span>Signed in for a year</span><button class="btn2 ghost" id="signout">Sign out</button></span></div>
+          <div class="scol" data-section="history" hidden>
+            <div class="card2">
+              <div class="th"><h2>Storage</h2></div>
+              <div id="sStorage"></div>
+            </div>
+            <div class="card2 grow" id="sRec">
+              <div class="th"><h2>Recording</h2></div>
+              <div class="kv" id="sData"></div>
+            </div>
+            <div class="card2">
+              <div class="th"><h2>Cloud sync</h2></div>
+              <button class="sLink" data-go="sync" id="sCloud"></button>
+            </div>
+            <div class="card2">
+              <div class="th"><h2>Delete history</h2></div>
+              <div class="kv"><div data-tip="Remove local activity and pending uploads for every device."><span class="k">Erase all history</span><span class="v"><button class="btn2 ghost dng" id="resetAll">Erase…</button></span></div></div>
+            </div>
+          </div>
+          <div class="scol" data-section="blocking" hidden>
+            <div class="card2" id="sAd">
+              <div class="th"><h2 id="adH2">Ad blocker</h2><div class="r"><label class="sw"><input type="checkbox" id="adOn2" role="switch" aria-labelledby="adH2"><i aria-hidden="true"></i></label></div></div>
+              <div id="sAdTop"></div>
+              <div class="kv" id="sAdKv"></div>
+              <p class="red2" id="sAdMsg" role="alert"></p>
+              <p class="note" style="margin:0">Not covered: devices using Private DNS (Android), iCloud Private Relay, or secure DNS in the browser look up names themselves, so their ads aren't blocked.</p>
+            </div>
+            <div class="card2 grow" id="sAllow">
+              <div class="th"><h2>Allowed domains</h2><span class="note" id="alNote" tabindex="0" data-tip="These are never blocked. Add one if a site or app stops working."></span></div>
+              <form class="allowf" id="allowForm" novalidate><input class="xin" id="allowIn" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="example.com" aria-label="Domain to allow" aria-describedby="allowErr"><button class="btn2" type="submit">Allow</button></form>
+              <p class="red2" id="allowErr" role="alert"></p>
+              <ul class="rows" id="allowList"></ul>
+              <div class="nod" id="allowNone" hidden>None yet.</div>
+            </div>
+            <div class="card2" id="sDeny" hidden>
+              <div class="th"><h2>Blocked domains</h2></div>
+              <p class="note">These domains stay blocked even when the ad blocker is off.</p>
+              <form class="allowf" id="denyForm" novalidate><input class="xin" id="denyIn" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="example.com" aria-label="Domain to block" aria-describedby="denyErr"><button class="btn2 ghost" type="submit">Block</button></form>
+              <p class="red2" id="denyErr" role="alert"></p>
+              <ul class="rows" id="denyList"></ul>
+            </div>
+            <div class="card2 grow" id="sBlk">
+              <div class="th"><h2>Blocked devices</h2><span class="note" id="bNote"></span></div>
+              <ul class="rows" id="bList"></ul>
+              <div class="nod" id="bNone" hidden>No devices are blocked. Block one from its page in Devices.</div>
+            </div>
+          </div>
+          <div class="scol" data-section="access" hidden>
+            <div class="card2">
+              <div class="th"><h2>Dashboard</h2></div>
+              <div class="kv ctl">
+                <div><span class="k">Password and privacy</span><span class="v"><a class="btn2 ghost" href="setup.html#step=privacy">Change</a></span></div>
+              </div>
+            </div>
+            <div class="card2" id="sRemoteC">
+              <div class="th"><h2>Remote access</h2><div class="r"><button class="btn2 ghost" data-go="remote">Manage</button></div></div>
+              <div class="kv" id="sRemote"><div><span class="k">Checking…</span><span class="v"></span></div></div>
+            </div>
+            <div class="card2" id="sShell">
+              <div class="th"><h2>Router access</h2></div>
+              <div class="kv" id="sSsh"></div>
+            </div>
+            <div class="card2">
+              <div class="th"><h2>This browser</h2></div>
+              <div class="kv ctl">
+                <div><span class="k" tabindex="0" data-tip="This browser stays signed in for a year. Sign out on shared computers.">Signed in</span><span class="v"><button class="btn2 ghost" id="signout">Sign out</button></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="scol" data-section="system" hidden>
+            <div class="card2" id="sUpd">
+              <div class="th"><h2>Updates</h2></div>
+              <div class="kv" id="sUpdKv"><div><span class="k">Checking…</span><span class="v"></span></div></div>
+            </div>
+            <div class="card2" id="sRouter">
+              <div class="th"><h2 id="sRouterH">Router</h2></div>
+              <div id="sWarn" hidden></div>
+              <div class="kv" id="sKv"></div>
+            </div>
+            <div class="card2 grow" id="sRes">
+              <div class="th"><h2>Resources</h2></div>
+              <div class="hb2" id="sBars"></div>
+              <div class="kv" id="sFoot"></div>
+            </div>
+            <div class="card2" id="sSetup">
+              <div class="th"><h2>Setup</h2><span class="note" tabindex="0" data-tip="Each change opens the setup wizard at that step, with your current settings. Nothing changes until you apply on its Review step.">Opens the setup wizard</span></div>
+              <div class="kv ctl">
+                <div><span class="k">Features</span><span class="v"><a class="btn2 ghost" href="setup.html#step=features">Change</a></span></div>
+                <div><span class="k">Everything</span><span class="v"><a class="btn2 ghost" href="setup.html#step=router">Run setup again</a></span></div>
+              </div>
+            </div>
+          </div>
+          <div class="scol" data-section="appearance" hidden>
+            <div class="card2" id="sBrowser">
+              <div class="th"><h2>This browser</h2></div>
+              <div class="kv ctl">
+                <div><span class="k">Theme</span><span class="v"><span class="seg2" id="thSeg" role="group" aria-label="Theme"><button data-th="light" aria-pressed="false">Light</button><button data-th="dark" aria-pressed="false">Dark</button></span></span></div>
+                <div data-tip="Blur names and addresses in the dashboard."><span class="k">Hide sensitive details</span><span class="v"><label class="sw"><input type="checkbox" role="switch" id="sMask" aria-label="Hide sensitive details"><i aria-hidden="true"></i></label></span></div>
+              </div>
             </div>
           </div>
         </div>
@@ -897,6 +921,14 @@ dialog::backdrop{background:var(--shade)}
   </form>
 </dialog>
 
+<dialog id="historyDlg" aria-labelledby="historyTitle" aria-describedby="historyInfo">
+  <form class="card dlgc" method="dialog">
+    <h2 id="historyTitle">Keep history for</h2>
+    <p class="muted" id="historyInfo" role="status"></p>
+    <div id="historyChoices" role="radiogroup" aria-labelledby="historyTitle"></div>
+    <div class="dlgb"><button class="btn" value="cancel">Cancel</button><button class="btn pri" id="historyNext" value="next">Continue to setup</button></div>
+  </form>
+</dialog>
 <!-- the Access points page's dialogs (aps.js): Add, Connect again, Change connection; Rename and Change address -->
 <dialog id="addDlg" aria-labelledby="addT"><div class="card dlgc" id="addBody"></div></dialog>
 <dialog id="renDlg" aria-labelledby="renT"><form class="card dlgc" id="renBody" novalidate></form></dialog>

@@ -57,7 +57,7 @@ purple/aurora gradients, or cards nested in cards.
   CC0) and `sync.js` (`SMARK` for sync destinations). Generic icons only where nothing has a brand
   (webhooks, unknown devices).
 - Every view needs a designed empty state: check `python3 dev/mock.py 8781 --empty` too.
-- Settings (New design) is one column of sections with a sticky index; each row's description
+- Settings has a sticky section list on desktop and a separate list on phones. Each row’s description
   comes from its `data-tip` (shown under the label, so `insights.js` suppresses that tooltip).
 
 ## Seeing and checking UI changes

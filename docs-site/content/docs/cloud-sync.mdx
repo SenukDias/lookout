@@ -5,7 +5,7 @@ description: Export router metrics and history to Turso (libSQL), webhooks, or P
 
 By default, the router keeps 35 days of Insights. You can [keep a year on USB](/docs/dashboard#keep-a-year-on-usb) without enabling cloud sync. Cloud sync sends copies of your data to destinations you choose: a libSQL database (Turso or self-hosted `sqld`), an HTTP webhook, or a Prometheus `/metrics` endpoint.
 
-Nothing leaves your router until you add a destination in **Settings → Recording → Cloud sync → Manage** or configure it with `lookout sync`.
+Nothing leaves your router until you add a destination in **Settings → Recording & history → Cloud sync → Destinations** or configure it with `lookout sync`.
 
 Use the switch beside a saved destination to turn it on or off immediately. Turning it on
 saves the current form, including the data sharing level. For a database, lookout checks
@@ -49,7 +49,7 @@ Each destination has its own privacy level, schedule, and queue. New destination
 
 - **`totals`**: Never sends MAC addresses, LAN IPs, device names, Wi-Fi names, or domains. Prometheus `/metrics` is always `totals`.
 - **`devices`**: Adds per-device identity and bandwidth without visited sites or destinations.
-- **`full`**: Includes DNS lookups, connections, and server locations. Requires **per-device site lists** to be enabled in **Settings → Recording**.
+- **`full`**: Includes DNS lookups, connections, and server locations. Requires **per-device site lists** to be enabled in **Settings → Recording & history**.
 
 Use **Data preview** in the Cloud sync settings page (or `lookout sync preview`) to inspect real sample rows filtered for your chosen level before enabling a destination.
 
