@@ -110,6 +110,22 @@
 /* popovers: tooltips and menus are the card tone with a border, not an inverted slab */
 [data-redesign] .nv.xtip{border-radius:6px; box-shadow:0 0 0 1px var(--hair-2), 0 6px 16px -6px rgba(0,0,0,.18); font-size:12px}
 [data-redesign] .nv.menu{border-radius:8px}
+[data-redesign] .nv.menu button small{margin-top:4px}
+[data-redesign] .nv.menu:is([data-kind="range"],[data-kind="when"]) a[role="menuitem"] .mt{color:var(--blue)}
+[data-redesign] .nv .thr span,[data-redesign] #v-ins .pcols .pc .lb{line-height:16px}
+[data-redesign] #v-ins .pcols .pc .lb{height:16px}
+@media (max-width:360px){ [data-redesign] #v-ins .a-hero .num{font-size:40px} }
+
+/* Storage choices share a row with their size estimate below each label. */
+[data-redesign] .su input.rb:checked{box-shadow:inset 0 0 0 5px var(--blue)}
+[data-redesign] .su :is(input.rb,input.cb):focus-visible{outline-color:var(--blue)}
+[data-redesign] .su .opts:has([value="year"]) .opt:has([value="current"]){grid-column:1 / -1}
+[data-redesign] .su .opts .opt:has(input[name="ret"]){align-content:start}
+[data-redesign] .su .opts .opt.dis .od{opacity:1}
+@media (min-width:350px) and (max-width:760px){
+  [data-redesign] .su .opts.four{grid-template-columns:repeat(2,minmax(0,1fr))}
+  [data-redesign] .su .opts.four .opt{padding-inline:12px; column-gap:8px}
+}
 
 /* the older pages' pills: buttons, search and chips are 8 px; tags and the You marker are badges */
 [data-redesign] :is(#v-clients,#v-topo,#v-flows) :is(.btn,.chipx,.search){border-radius:8px}
@@ -631,3 +647,78 @@
 :root[data-redesign] #v-vpn .vdetails dt{font-size:12px;color:var(--t2)}
 :root[data-redesign] #v-vpn .vdetails dd{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums;margin:4px 0 0;overflow-wrap:anywhere}
 @media(max-width:760px){:root[data-redesign] #v-vpn .vdetails button{height:36px}}
+
+/* Settings: one task at a time. The section list becomes the first screen on phones. */
+[data-redesign] #navMore:not(.inSettings) .settingsGlyph,
+[data-redesign] #navMore.inSettings .moreGlyph{display:none}
+[data-redesign] #v-settings .col{margin-inline:auto; max-width:1080px; grid-template-columns:236px minmax(0,1fr); gap:clamp(32px,4.5vw,76px); padding:42px 32px 60px}
+[data-redesign] #sMenu{position:sticky; top:42px; align-self:start}
+[data-redesign] #sDetail{min-width:0}
+[data-redesign] #v-settings h1{font-size:25px; font-weight:600; letter-spacing:-.038em; line-height:1.32; margin:0 0 24px; outline:none}
+[data-redesign] #sMenu h1{margin-left:12px}
+[data-redesign] #sIdx{display:grid; gap:4px}
+[data-redesign] #sIdx a,[data-redesign] #sBack{display:flex; align-items:center; gap:12px; min-height:40px; padding:8px 12px; color:var(--t2); border-radius:8px; text-decoration:none; font-size:14px; font-weight:450; line-height:1.45}
+[data-redesign] #sIdx a.on{background:var(--soft); color:var(--t1); font-weight:560}
+[data-redesign] #sIdx small,[data-redesign] #sIdx svg:last-child,[data-redesign] #v-settings #sBack{display:none}
+[data-redesign] #v-settings :is(#sIdx,#sBack,.sDrive,.sLink) svg{width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linejoin:round; stroke-linecap:round}
+[data-redesign] #v-settings :is(#sIdx a,#sBack,.sLink):focus-visible{outline:2px solid var(--blue); outline-offset:-2px}
+[data-redesign] #v-settings .scol{--pad:19px; gap:0}
+[data-redesign] #v-settings .scol > .card2{position:relative; margin:63px 0 0; padding:0 var(--pad); gap:0; background:var(--tile); border:1px solid var(--hair); box-shadow:none; border-radius:12px; scroll-margin-top:60px}
+[data-redesign] #v-settings .scol > .card2:first-child{margin-top:36px}
+[data-redesign] #v-settings .card2 > .th{position:absolute; left:1px; right:1px; bottom:calc(100% + 9px); min-height:28px}
+[data-redesign] #v-settings .card2 > .th h2{font-size:15px; font-weight:570; line-height:1.4}
+[data-redesign] #v-settings .kv > div{font-size:14px; line-height:1.45}
+[data-redesign] #v-settings :is(.kv > div,.kv .k)[data-tip]::after,
+[data-redesign] #v-settings :is(#sIdx,.sLink,.sDrive) small{font-size:13px; line-height:1.45; color:var(--t2); font-weight:400; white-space:normal}
+[data-redesign] #v-settings .kv + .kv:not(:empty),[data-redesign] #sFoot,[data-redesign] #sStorage .kv{border-top:1px solid var(--hair)}
+[data-redesign] #v-settings :is(.sDrive,.sLink){padding:14px 0; font-size:14px; line-height:1.45; font-weight:500}
+[data-redesign] #v-settings :is(.sLink,.sDrive) small{display:block; margin-top:4px; overflow-wrap:anywhere}
+[data-redesign] #v-settings :is(.sDriveLine,.sSpace,.sLink){display:flex; gap:12px; justify-content:space-between; align-items:center}
+[data-redesign] #v-settings .sDriveLine .itx{gap:10px; min-width:0}
+[data-redesign] #v-settings .sDriveLine svg{margin-top:2px; color:var(--t2)}
+[data-redesign] #v-settings .sSpace{margin:14px 0 7px; font-size:13px; font-variant-numeric:tabular-nums}
+[data-redesign] #v-settings .sMeter{height:6px; background:var(--track); border-radius:6px; overflow:hidden}
+[data-redesign] #v-settings .sMeter i{display:block; height:100%; background:var(--viz); border-radius:inherit}
+[data-redesign] #v-settings .sLink{margin-inline:calc(-1 * var(--pad)); padding-inline:var(--pad); border:0; background:none; color:var(--t1); font-family:inherit; text-align:left; border-radius:11px; cursor:pointer}
+[data-redesign] #v-settings .sLink > span:last-child{display:flex; align-items:center; gap:6px; text-align:right; max-width:45%; color:var(--t2); font-weight:400}
+[data-redesign] #v-settings .sLink svg{transform:rotate(-90deg); width:16px}
+[data-redesign] #sStorage .chev{width:15px; height:15px; stroke:currentColor; stroke-width:1.6; fill:none}
+@media(hover:hover){
+  [data-redesign] #sIdx a:not(.on):hover{background:color-mix(in srgb,var(--hover) 55%,var(--page))}
+  [data-redesign] #v-settings :is(.sLink,#sBack):hover{background:var(--hover)}
+  [data-redesign] #v-settings .seg2 button[aria-pressed=false]:hover{background:color-mix(in srgb,var(--t1) 6%,var(--soft))}
+}
+@media(min-width:761px) and (max-width:960px){
+  [data-redesign] #v-settings .col{grid-template-columns:196px minmax(0,1fr); padding-inline:20px; gap:24px}
+  [data-redesign] #sIdx a{gap:8px; padding-inline:8px}
+  [data-redesign] #v-settings .kv > div{column-gap:14px; grid-template-columns:minmax(0,1fr) fit-content(60%)}
+  [data-redesign] #v-settings .kv .v > span{white-space:normal; overflow-wrap:anywhere}
+}
+@media(max-width:760px){
+  [data-redesign] #v-settings .col{display:block; max-width:610px; padding:17px 16px 36px}
+  [data-redesign] #v-settings:not(.indexOnly) #sMenu,[data-redesign] #v-settings.indexOnly #sDetail{display:none}
+  [data-redesign] #sMenu{position:static}
+  [data-redesign] #sMenu h1{margin:6px 0 21px 1px}
+  [data-redesign] #sIdx{gap:0; background:var(--tile); border:1px solid var(--hair); border-radius:12px; overflow:hidden}
+  [data-redesign] #sIdx a{position:relative; min-height:84px; background:none; border-radius:0; padding:17px 15px; color:var(--t1); font-size:15px; font-weight:540; gap:14px}
+  [data-redesign] #sIdx a+a::before{content:""; position:absolute; inset:0 15px auto; height:1px; background:var(--hair)}
+  [data-redesign] #sIdx a.on{background:none; font-weight:540}
+  [data-redesign] #sIdx small,[data-redesign] #sIdx svg:last-child{display:block; margin-left:auto}
+  [data-redesign] #sIdx small{margin-top:4px}
+  [data-redesign] #sIdx svg:first-child{align-self:flex-start; margin-top:2px}
+  [data-redesign] #v-settings #sBack{display:inline-flex; margin:-7px 0 5px -9px; padding:0 6px 0 4px; gap:3px; min-height:36px}
+  [data-redesign] #v-settings .scol{--pad:14px}
+  [data-redesign] #v-settings .kv .btn2.ghost,[data-redesign] #v-settings .sDrive .btn2{height:36px}
+  [data-redesign] #v-settings .kv > div{column-gap:12px; padding:13px 0}
+  [data-redesign] #v-settings .kv .v{min-width:0; white-space:normal}
+  [data-redesign] #v-settings .kv .v > span{white-space:normal; overflow-wrap:anywhere}
+  [data-redesign] #v-settings .kv > div:not([data-tip]){grid-template-columns:minmax(0,1fr) fit-content(65%)}
+  [data-redesign] #v-settings #sIdx a:is(:hover,:active),[data-redesign] #v-settings .sLink:active{background:var(--hover)}
+}
+[data-redesign] #historyDlg .dlgc{max-height:calc(100dvh - 32px); overflow:auto}
+[data-redesign] #historyChoices label{display:flex; align-items:center; gap:10px; padding:12px 8px; border-radius:8px; cursor:pointer; font-weight:500}
+[data-redesign] #historyChoices label:has(:disabled){cursor:default; color:var(--t2)}
+[data-redesign] #historyChoices input{margin:0; accent-color:var(--blue); flex:none}
+[data-redesign] #historyChoices small{margin-left:auto; max-width:54%; text-align:right; font-weight:400; color:var(--t2); font-size:13px; line-height:1.4}
+[data-redesign] #historyNext:disabled{opacity:.55; cursor:default}
+@media(hover:hover){[data-redesign] #historyChoices label:has(:enabled):hover{background:var(--hover)}}

@@ -9,17 +9,18 @@
 --   roll()           at midnight: save, start a new day, prune old files, reset P.today
 --   list()           day names on disk plus today (state.days)
 local sys = require "lookout.sys"
+local store = require "lookout.store"
 local json = sys.json
 local writef, loadjson = sys.writef, sys.loadjson
 
 local M = {}
-local P, DAYS, ONESHOT
+local P, DAYS, ONESHOT, listed
 -- 7-day history: one small JSON per day in $DATA/days (per device: bytes, DNS
 -- lookups per domain, app counts). Today's file is rewritten every 30 min;
 -- finished days are written once at midnight; older than 7 days are deleted.
 local function newday(day) return { day = day, dev = {}, apps = {}, rx = 0, tx = 0, dns = 0, blocked = 0, blk = {} } end
 function M.init(L)
-  P, ONESHOT = L.P, L.cfg.oneshot
+  P, ONESHOT, listed = L.P, L.cfg.oneshot, nil
   DAYS = L.cfg.data_dir .. "/days"
   sys.exec("mkdir -p " .. DAYS)
   M.DIR = DAYS
@@ -81,10 +82,13 @@ function M.erase(mac)
   return ok
 end
 local function prunedays()
-  local keep = {}
-  -- 31 days on flash or USB, 7 in RAM mode or on the light tier (store.lua)
-  for i = 0, require("lookout.store").days() - 1 do keep[sys.date("%Y-%m-%d", sys.time() - i * 86400) .. ".json"] = true end
-  for _, f in ipairs(sys.ls(DAYS)) do if not keep[f] then sys.remove(DAYS .. "/" .. f) end end
+  listed = nil
+  local t = sys.time()
+  local first, today = store.first_day(t, store.days()), sys.date("%Y-%m-%d", t)
+  for _, f in ipairs(sys.ls(DAYS)) do
+    local day = f:match("^(%d%d%d%d%-%d%d%-%d%d)%.json$")
+    if not day or day < first or day > today then sys.remove(DAYS .. "/" .. f) end
+  end
 end
 
 local function today_roll()
@@ -94,7 +98,21 @@ local function today_roll()
     P.today = { day = day, rx = 0, tx = 0, dns = 0, cached = 0, fwd = 0, fail = 0 }
   end
 end
-function M.list() local l = {}; for _, f in ipairs(sys.ls(DAYS)) do f = f:match("([%d%-]+)%.json"); if f then l[#l + 1] = f end end; if not l[1] or l[#l] ~= M.DAY.day then l[#l + 1] = M.DAY.day end; return l end
+-- A live dashboard asks every two seconds. Avoid scanning and sorting a
+-- year's directory on each tick. A rollover or USB redirect changes the list.
+function M.list()
+  local t, path = sys.time(), sys.rd(DAYS)
+  if listed and listed.path == path and listed.day == M.DAY.day and t >= listed.at and t - listed.at < 60 then return listed.days end
+  local files, err = sys.ls(DAYS)
+  local days = {}
+  for _, f in ipairs(files) do
+    local day = f:match("^(%d%d%d%d%-%d%d%-%d%d)%.json$")
+    if day then days[#days + 1] = day end
+  end
+  if days[#days] ~= M.DAY.day then days[#days + 1] = M.DAY.day end
+  if not err and store.state.mode == "usb" then listed = { path = path, day = M.DAY.day, at = t, days = days } end
+  return days
+end
 M.newday, M.daydev, M.rec_flow, M.save, M.prune, M.roll = newday, daydev, rec_flow, savedays, prunedays, today_roll
 
 return M

@@ -14,15 +14,15 @@ Lookout keeps recently reported device names, models, manufacturers and services
 ## Privacy defaults
 
 - **Nothing is recorded before setup**: Data collection stays off until you complete first-run setup.
-- **Per-device site lists are off by default**: Turn them on in **Settings → Recording** to save DNS lookups and recent traffic samples including remote addresses, hostnames, ports and byte counts. Turning them off stops new samples. Previously saved history remains until it expires or you erase it.
+- **Per-device site lists are off by default**: Turn them on in **Settings → Recording & history** to save DNS lookups and recent traffic samples including remote addresses, hostnames, ports and byte counts. Turning them off stops new samples. Previously saved history remains until it expires or you erase it.
 - **No external uploads**: Packet capture and cloud sync are disabled by default. Nothing leaves your router unless you add a sync destination.
 - **No telemetry**: Router reports are local JSON files you inspect and attach yourself.
 - **Local device recognition**: To keep icons stable when devices go offline, the dashboard tab remembers up to 256 MAC addresses with their automatically identified types and timestamps. The tab uses a remembered type only when an offline device has no other type clues. It stops using entries after 24 hours and clears the cache on sign-out. Devices in privacy mode are not cached. Manual choices stay on the router until you select **Automatic**.
-- **Optional update checks**: Every 6 hours, Lookout fetches the latest version number from `lookout.rohitm.dev` as a plain GET request with no router ID, current version, or network data. Turn this off in **Settings → Updates**. Updates are never installed automatically.
+- **Optional update checks**: Every 6 hours, Lookout fetches the latest version number from `lookout.rohitm.dev` as a plain GET request with no router ID, current version, or network data. Turn this off in **Settings → System → Updates**. Updates are never installed automatically.
 
 ## Erasing local history
 
-For one device, open **Devices → Controls → Erase history**. To start over for the whole network, choose **Settings → Recording → Erase all history**. This removes local activity, pending uploads and custom names, types and icons for offline devices. Connected devices keep their custom details. Network settings and privacy choices stay in place. Recording resumes after a brief collector restart.
+For one device, open **Devices → Controls → Erase history**. To start over for the whole network, choose **Settings → Recording & history → Delete history**. This removes local activity, pending uploads and custom names, types and icons for offline devices. Connected devices keep their custom details. Network settings and privacy choices stay in place. Recording resumes after a brief collector restart.
 
 Reconnect unavailable history storage before erasing. If an upload is running, wait for it to finish and try again. If Lookout reports an incomplete device erasure, it removed what it could. Some files may still contain the device’s history. Check history storage and repeat the erasure.
 

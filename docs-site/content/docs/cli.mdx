@@ -33,6 +33,8 @@ On package installs, run `lookout <command>` over SSH as `root`.
 | `lookout setup --show-token` | Print the one-time setup code (`xxxxx-xxxxx-xxxxx-xxxxx-xxxxxx`). |
 | `lookout setup --reset` | Generate a new setup code and return to setup mode (use if you forgot the access key). |
 
+When setup offers a USB drive with enough room, choose `year` to keep 365 days of local history. In a setup answers file, set `draft.storage.preset` to `year` with the detected USB path and mode.
+
 ## Updates and location database
 
 | Command | Description |

@@ -514,7 +514,7 @@ const AD_RO = 'Managed by AdGuard Home. Change it there; lookout only shows it.'
    (adguard_install), taken back out (adguard_remove). AG.busy: which of the two is running */
 const AG = { busy: null, until: null };
 /* Read-only link, independent of the block list and DNS source. Only check on entry
-   to Settings (including after a failed check), never on the dashboard refresh tick. */
+   to Settings → Blocking (including after a failed check), never on the dashboard refresh tick. */
 const linkAG = { data: null, uncertain: false, busy: '', error: '', visited: false, at: 0, epoch: 0 };
 function agReason(code) {
   return ({
@@ -581,7 +581,7 @@ function resetAgLink() {
   linkAG.epoch++; linkAG.uncertain = false; linkAG.data = null; linkAG.busy = ''; linkAG.error = ''; linkAG.visited = false; linkAG.at = 0;
   closeAgForm(); $('agLink').hidden = true; put('agSummary', '');
 }
-const agActive = () => S.view === 'settings' && !D.ap && !sessionExpired && $('keybox').hidden;
+const agActive = () => S.view === 'settings' && S.section === 'blocking' && !D.ap && !sessionExpired && $('keybox').hidden;
 const agRetry = () => linkAG.data?.state === 'interrupted' && linkAG.data.retry === true;
 const agCanInstall = () => agActive() && !linkAG.busy && !linkAG.error && (linkAG.data?.state === 'absent' || agRetry()) && $('agForm').hidden;
 function drawAgLink(a) {
@@ -1469,6 +1469,9 @@ function trafficChart(d) {
 let historyRequest = null, historyEpoch = 0;
 function invalidateDays() {
   historyEpoch++;
+  window.LOOKOUT_MODEL.ins.clear();
+  window.LK_INS?.clear();
+  window.LK_MAP?.clear();
   for (const key of Object.keys(DAYC)) delete DAYC[key];
 }
 function clearHistoryCache() {
@@ -1489,7 +1492,14 @@ const calendarDay = (ts, back = 0) => {
   date.setDate(date.getDate() - back);
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-');
 };
-const shortDate = day => new Date(day + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+// A year of daily usage shares four date formats across both pickers.
+const dateFormats = new Map();
+const shortDate = (day, weekday) => {
+  const d = new Date(day + 'T12:00:00');
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', key = weekday + '/' + year;
+  if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat(undefined, { weekday, day: 'numeric', month: 'short', year }));
+  return dateFormats.get(key).format(d);
+};
 // The router lists its current date last, even before the first save after midnight.
 function activityDay(back = 0) {
   const last = D.days.at(-1);
@@ -1578,7 +1588,7 @@ function deviceRecords(d, bodyOnly = false) {
   } else {
     let records = [];
     if (needsSites && !D.sites) {
-      message = 'To record sites and destinations, turn on <button class="linkbtn blue" data-go="settings">per-device site lists</button> in Settings.';
+      message = 'To record sites and destinations, turn on <button class="linkbtn blue" data-go="settings" data-section="history">per-device site lists</button> in Settings.';
     } else if (live) {
       if (network && !D.has('flows')) message = esc(D.why('flows'));
       else if (!network && !D.has('dns')) message = esc(D.why('dns'));
@@ -2113,8 +2123,8 @@ function dayDownload() {
   downloadCSV(`lookout-usage-${dayPick}.csv`, ['date', 'download_bytes', 'upload_bytes', 'dns_lookups'],
     [PM.dayTotals(dayPick, DAYC[dayPick], !apOff('dns'))]);
 }
-const dayName = d => { const t = new Date(), y = new Date(t - 864e5);
-  return d === dkey(t) ? 'Today' : d === dkey(y) ? 'Yesterday' : new Date(d + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }); };
+const dayName = d => { const t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1);
+  return d === dkey(t) ? 'Today' : d === dkey(y) ? 'Yesterday' : shortDate(d, 'short'); };
 const ARW = { dn: '<svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--cat-1)"><path d="M12 4v15M5.5 13l6.5 6.5 6.5-6.5"/></svg>', up: '<svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--cat-2)"><path d="M12 20V5M5.5 11 12 4.5l6.5 6.5"/></svg>' };
 const setDay = d => { dayPick = d; record(false); $('dTbl').scrollTop = 0; drawDays(); };
 async function drawDays() {
@@ -2170,8 +2180,8 @@ async function drawDays() {
       || empty(usageMac ? 'No traffic recorded for this device on this day.' : 'No device traffic recorded for this day.'));
   const noSites = shown.length && !shown.some(([, x]) => top(x.dom, 1).length);   // site lists off (or none that day): no column of dashes
   $('dTbl').classList.toggle('nosites', !!noSites); $('dTbl').classList.toggle('noapps', apOff('dns'));   // an access point sees no lookups: device and data only
-  if (noSites && !sitesOn() && !apOff('dns')) rows += '<div class="full"><div class="nod"><span class="note">Top sites show here when per-device site lists are on in <button class="linkbtn blue" data-go="settings">Settings</button>.</span></div></div>';
-  show(usageMac ? '' : plural(devs.length, 'device'), usageMac ? '' : dayPick === days[0] ? `Today updates every 30 minutes. The ${BOX()} keeps the last 30 days.` : `The ${BOX()} keeps the last 30 days.`, usageMac ? '' : sum, rows);
+  if (noSites && !sitesOn() && !apOff('dns')) rows += '<div class="full"><div class="nod"><span class="note">Top sites show here when per-device site lists are on in <button class="linkbtn blue" data-go="settings" data-section="history">Settings</button>.</span></div></div>';
+  show(usageMac ? '' : plural(devs.length, 'device'), usageMac ? '' : dayPick === days[0] ? `Today updates every 30 minutes. ${plural(days.length, 'day')} available.` : `${plural(days.length, 'day')} available.`, usageMac ? '' : sum, rows);
 }
 const sshTxt = g => !g ? 'Not checked yet' : g.ok === false
   ? (g.iface && g.iface !== 'LAN' ? `Switched off (${g.iface}). lookout is switching it back on.` : 'Not answering on port 22. lookout restarts it after 2 minutes.')
@@ -2186,14 +2196,14 @@ async function setDnsProvider(provider) {
   if (!['google', 'cloudflare', 'isp'].includes(provider)) return;
   const focused = document.activeElement && document.activeElement.id === 'dnsProv';
   dnsPend.val = provider; dnsPend.at = Date.now(); dnsPend.busy = true;
-  if ($('sKv')) $('sKv').__h = '';
+  $('sDns').__h = '';
   drawSettings(true); drawHero();
   try {
     await call('x', 'dns_provider', { provider });
     toast(`DNS provider set to ${dnsName(provider)}`);
   } catch (f) { dnsPend.val = null; failed(f, "Couldn't change the DNS provider."); }
   dnsPend.busy = false;
-  if ($('sKv')) $('sKv').__h = '';
+  $('sDns').__h = '';
   drawSettings(true); drawHero();
   if (focused && $('dnsProv')) $('dnsProv').focus({ preventScroll: true });
 }
@@ -2279,7 +2289,7 @@ function drawPeers() {
   // in the list now (a box confirmed from below, or one found again, leaves the rows below)
   const listed = new Set(l.map(peerKey)), missing = (D.lookouts_missing || []).filter(p => !listed.has(peerKey(p)));
   const show = l.length > 0 || missing.length > 0;
-  $('sPeers').hidden = !show; document.querySelectorAll('#sIdx a[href="#sPeers"]').forEach(a => a.hidden = !show);
+  $('sPeers').hidden = !show;
   if (!show) return peerReset();
   put('pNote', [l.length && `${l.length} on your network`, missing.length && `${missing.length} gone`].filter(Boolean).join(' · '));
   // one line above the rows: what to do while some are not in the menu, else where the menu is
@@ -2345,7 +2355,7 @@ document.addEventListener('click', async e => {
   const g = e.target.closest('[data-apgo]'); if (g) { e.preventDefault(); return go('aps', g.dataset.apgo || null); }
   const sec = e.target.closest('[data-apsec]');
   if (sec) { if (sec.dataset.apsec !== 'sPeers') return go('aps');
-    go('settings'); if ($('sPeers').hidden) return go('aps');   // (Settings draws Other lookouts as it opens)
+    go('settings', 'network'); if ($('sPeers').hidden) return go('aps');   // (Settings draws Other lookouts as it opens)
     const c = $('sPeers'); c.scrollIntoView({ block: 'start' }); (c.querySelector('h2') || c).setAttribute('tabindex', '-1'); (c.querySelector('h2') || c).focus({ preventScroll: true }); }
 });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('g[data-apsec], g[data-apgo], li[data-apgo]')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); } });
@@ -2375,6 +2385,59 @@ function drawBrand() {
 const nodeMenu = () => [{ t: ownName(), sub: peerSub(Box(), D.router.model, ownName()), addr: D.router.lan_ip, ic: peerIc(D.ap ? 'ap' : 'router'), on: true, href: location.pathname + location.search },
   ...peersMine().map(p => ({ t: p.name, sub: peerSub(peerRole(p), p.model, p.name), addr: p.addr, notes: peerNotes(p).map(n => ({ ...n, g: n.k ? gl(n.k) : '' })), quiet: p.quiet,
     ic: peerIc(p.mode), on: false, href: p.url }))];
+// Ask setup for the same per-drive estimates it will check again before applying.
+const historyDlg = $('historyDlg');
+let retentionRequest = 0;
+$('sStorage').addEventListener('click', async e => {
+  if (!e.target.closest('#sPeriod') || !historyDlg.showModal || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  const request = ++retentionRequest, info = $('historyInfo'), choices = $('historyChoices');
+  const d = D.router.storage.find(x => x.role === 'data');
+  info.textContent = 'Checking available space…';
+  choices.replaceChildren(); $('historyNext').disabled = true;
+  historyDlg.returnValue = ''; historyDlg.showModal();
+  try {
+    const { proposal } = await call('setup', 'detect');
+    if (!proposal || d?.fallback) throw new Error();
+    const estimate = await call('setup', 'estimate', proposal);
+    if (!historyDlg.open || request !== retentionRequest) return;
+    const options = estimate.candidates.find(c => c.path === proposal.storage.data_dir)?.presets;
+    if (!options) throw new Error();
+    info.textContent = 'Review your choice in setup before applying it.';
+    choices.innerHTML = Object.entries({ short: 7, standard: 31, long: 90, year: 365 }).map(([key, days]) => {
+      const p = options[key], current = days === d?.history_days;
+      if (!p) return '';
+      const note = current ? 'Current setting' : p.ok ? `About ${Math.ceil(p.space_mb)} MB` : p.why;
+      return `<label><input type="radio" name="lengthChoice" value="${key}"${current ? ' checked' : ''}${p.ok ? '' : ' disabled'}><span>${days === 365 ? '12 months' : days + ' days'}</span><small>${esc(note)}</small></label>`;
+    }).join('');
+    choices.onchange = () => { $('historyNext').disabled = choices.querySelector(':checked').defaultChecked; };
+  } catch {
+    if (!historyDlg.open || request !== retentionRequest) return;
+    info.textContent = 'Open Storage in setup to check the drive and choose a history length.';
+    $('historyNext').disabled = false;
+  }
+});
+historyDlg.addEventListener('close', () => {
+  if (historyDlg.returnValue !== 'next') return;
+  const key = $('historyChoices').querySelector(':checked')?.value;
+  location.href = 'setup.html#step=storage' + (key ? '&retention=' + key : '');
+});
+function drawStorage(r) {
+  const d = r.storage.find(x => x.role === 'data') || {};
+  const mode = d.mode || d.tier, days = d.history_days;
+  const name = { usb: 'USB drive', flash: 'Router storage', ram: 'Memory' }[mode] || 'Local storage';
+  const capacity = d.total_bytes > 0 && num(d.free_bytes) && d.free_bytes <= d.total_bytes && !d.fallback;
+  const used = d.total_bytes - d.free_bytes;
+  const period = days === 365 ? '12 months' : days ? plural(days, 'day') : 'Choose';
+  const change = '<a class="btn2 ghost" href="setup.html#step=storage" aria-label="Change storage">Change</a>';
+  const info = d.fallback ? 'Disconnected. New activity is in memory. Reconnect the same drive to see older days.'
+    : mode === 'ram' ? 'Recent activity may be lost on restart.' : d.path;
+  put('sStorage', `<div class="sDrive">
+    <div class="sDriveLine"><span class="itx"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 14.5 5.4 5Q5.9 4 7 4h10q1.1 0 1.6 1L22 14.5M4 13h16a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2ZM6 16.5h.01M9.5 16.5h.01"/></svg><span>${name}${info ? '<small class="' + (d.fallback || mode === 'ram' ? '' : 'sen') + '">' + esc(info) + '</small>' : ''}</span></span>${change}</div>
+    ${capacity ? `<div class="sSpace"><span>${bytes(used)} used</span><span>${bytes(d.free_bytes)} free</span></div><div class="sMeter"><i style="width:${100 * used / d.total_bytes}%"></i></div>` : ''}
+  </div><div class="kv">${sRow(d.fallback ? 'In memory for' : 'Keep history for', `<a class="btn2 ghost" id="sPeriod" href="setup.html#step=storage" aria-haspopup="dialog" aria-label="Change history length, ${period}">${period}${CHEV}</a>`)}
+    ${d.fallback ? '' : sRow('History available', D.days.length ? plural(D.days.length, 'day') : 'No history yet')}</div>`);
+}
 function drawSettings(force) {
   drawAdSettings(); drawTheme(); if (window.LK_REMOTE) window.LK_REMOTE.summary(); if (window.LK_UPD) window.LK_UPD.settings();
   const r = D.router, g = ssh(), down = g && g.ok === false, s = D.sync, bad = s && s.on && s.err, log = D.has('dns'), son = sitesOn();
@@ -2389,33 +2452,37 @@ function drawSettings(force) {
       + `<option value="isp"${dp === 'isp' ? ' selected' : ''}>${esc(ispShort())} (automatic)</option></select>`,
       'Server that looks up site names for your network.', 'dnsprov')
     : sRow('DNS provider', `<span>${esc(dnsName(dp))}</span>`, 'Set outside lookout. Change it in AdGuard Home or on the router.', 'dnsprov');
-  const skv = $('sKv');
-  if (force || !(skv.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) put(skv, (r.hostname ? sRow('Name', `<span>${esc(r.hostname)}</span>`) : '') + sRow('Model', `<span>${esc(r.model || '—')}</span>`) + sRow('Chip', `<span>${esc(r.soc || '—')}</span>`) + sRow('Firmware', `<span>${esc(r.firmware || '—')}</span>`)
+  if (force || document.activeElement !== $('dnsProv')) put('sDns', dnsRow);
+  $('sShell').hidden = !g;
+  put('sSsh', g ? sRow('SSH', sSt(sh[0], esc(sh[1])), esc(sh[2]), 'ssh') : '');
+  put('sKv', (r.hostname ? sRow('Name', `<span>${esc(r.hostname)}</span>`) : '') + sRow('Model', `<span>${esc(r.model || '—')}</span>`) + sRow('Chip', `<span>${esc(r.soc || '—')}</span>`) + sRow('Firmware', `<span>${esc(r.firmware || '—')}</span>`)
     + sRow('Uptime', `<span>${durH(r.uptime_s || 0)}</span>`)
-    + dnsRow
     + (D.bridge ? sRow('Works as', '<span>Bridge mode</span>', `The internet line passes through this modem to the router behind it${D.uplink && D.uplink.gateway_ip4 ? ' at ' + esc(D.uplink.gateway_ip4) : ''}, which connects and hands out addresses. Connections, apps, the map, the ad blocker and device blocking live there. Install lookout on it to get them.`, 'mode')
-      : D.ap ? sRow('Works as', '<span>Access point</span>', `The main router${D.uplink && D.uplink.gateway_ip4 ? ' at ' + esc(D.uplink.gateway_ip4) : ''} connects to the internet, so connections, apps, the map, the ad blocker and device blocking live there. Install lookout on it to get them.`, 'mode') : '')
-    + (g ? sRow('SSH', sSt(sh[0], esc(sh[1])), esc(sh[2]), 'ssh') : ''));
+      : D.ap ? sRow('Works as', '<span>Access point</span>', `The main router${D.uplink && D.uplink.gateway_ip4 ? ' at ' + esc(D.uplink.gateway_ip4) : ''} connects to the internet, so connections, apps, the map, the ad blocker and device blocking live there. Install lookout on it to get them.`, 'mode') : ''));
   put('sWarn', down ? `<div class="inset xr" role="status">${SI('drop')}<div><b><span class="sr">Problem: </span>SSH is down</b><small class="q">${esc(sshTxt(g))}</small></div></div>` : '');
   $('sWarn').hidden = !down;
   const hr = healthRows(r);
   put('sBars', [hr.cpu, hr.mem, ...hr.store, ...(apOff('flows') ? [] : [hr.conn])].map(({ sk: k, v, p, tip }, i) => { const val = esc(v) + (i || v === '—' ? '' : ' busy' + (num(r.load1) ? ', load ' + r.load1.toFixed(2) : ''));
     return `<div${tip ? ` tabindex="0" data-k="r${i}" data-tip="${tip}"` : ''}><span class="k">${k}</span><span class="v">${val}</span><span class="bar" role="img" aria-label="${k} ${p == null ? 'unknown' : Math.round(p) + '%'}"><b style="width:${p == null ? 0 : Math.max(1, p)}%" class="${p >= 90 ? 'r' : p >= 75 ? 'y' : ''}"></b></span></div>`; }).join(''));
-  const sitesTip = 'Saves site lookups and recent connection samples, including destination addresses, in Devices → Activity. Anyone with the dashboard key can read them. Off keeps only app totals.';
-  put('sData', (apOff('dns') ? '' : sRow('DNS logging', sSt(log ? 'ok' : 'off', log ? 'On' : 'Off'), log ? 'The router notes which apps and sites devices look up. App stats come from this.' : esc(D.why('dns')), 'dns')
-    + `<div><span class="k" tabindex="0" data-k="sites" data-tip="${sitesTip}">Per-device site lists</span><span class="v"><span class="${log ? 'swst' : ''}${son && log ? '' : ' dimv'}">${!log ? 'Needs DNS logging' : son ? 'On' : 'Off'}</span><label class="sw"><input type="checkbox" id="sitesOn" role="switch" aria-label="Per-device site lists"${son ? ' checked' : ''}${log ? '' : ' disabled'}><i aria-hidden="true"></i></label></span></div>`)
-    + sRow('Cloud sync', sSt(!s.on ? 'off' : bad ? 'slow' : 'ok', syncTxt(s)) + '<button class="btn2 ghost" data-go="sync" aria-label="Manage cloud sync">Manage</button>', !s.on ? `Nothing leaves the ${BOX()} until you add a destination.` : bad ? 'A destination is failing. lookout retries on its own. Open Manage to see why.' : (n => `Sending to ${n === 1 ? 'one destination' : n + ' destinations'}.`)((s.sinks || []).filter(x => x.on || x.enabled).length || 1), 'sync')
-    + sRow('Dashboard footprint', `<span>${ndTxt(r)}</span>`, `Memory and storage lookout itself uses on the ${BOX()}.` + (num(r.self.written_today_bytes) ? ` Written to storage today: ${mb(r.self.written_today_bytes)}.` : ''), 'nd')
-    + sRow('Local history', '<button class="btn2 ghost dng" id="resetAll">Erase all history</button>', 'Remove saved activity and pending uploads for all devices.', 'reset')
-    + sRow('Data last updated', `<span>${clk(D.ts)}</span>`, `Refreshes automatically from the ${BOX()}, slowing down on remote links.`, 'ts'));
+  const sitesTip = 'Show site lookups and destination addresses in device activity. Anyone with dashboard access can read them.';
+  drawStorage(r);
+  $('sRec').hidden = apOff('dns');
+  put('sData', apOff('dns') ? '' : sRow('DNS logging', sSt(log ? 'ok' : 'off', log ? 'On' : 'Off'), log ? 'Record app and site lookups for usage statistics.' : esc(D.why('dns')), 'dns')
+    + `<div><span class="k" tabindex="0" data-k="sites" data-tip="${sitesTip}">Per-device site lists</span><span class="v"><span class="${log ? 'swst' : ''}${son && log ? '' : ' dimv'}">${!log ? 'Needs DNS logging' : son ? 'On' : 'Off'}</span><label class="sw"><input type="checkbox" id="sitesOn" role="switch" aria-label="Per-device site lists"${son ? ' checked' : ''}${log ? '' : ' disabled'}><i aria-hidden="true"></i></label></span></div>`);
+  const syncHint = bad ? 'Uploads failed. Open Destinations to see why.' : 'Save a copy of your history outside this ' + BOX() + '.';
+  put('sCloud', `<span>Destinations<small>${syncHint}</small></span><span>${s.on ? esc(syncTxt(s)) : 'None'}${CHEV}</span>`);
+  put('sFoot', sRow('Dashboard footprint', `<span>${ndTxt(r)}</span>`, `Memory and storage lookout uses on the ${BOX()}.` + (num(r.self.written_today_bytes) ? ` Written to storage today: ${mb(r.self.written_today_bytes)}.` : ''), 'nd')
+    + sRow('Data last updated', `<span>${clk(D.ts)}</span>`, 'Refreshes automatically, slowing down on remote links.', 'ts'));
+  $('sMask').checked = root.classList.contains('redact');
   drawApSettings(); drawPeers();
   const l = D.devices.concat(D.offline).filter(d => d.blocked);
   put('bNote', l.length ? plural(l.length, 'device') : '');
   put('bList', l.map(d => `<li><span class="who"><span class="sq">${devIcon(d, 16)}</span><span><span class="dm">${esc(d._c.label)}</span><small class="sen">${esc(d.mac)}</small></span></span><button class="btn2 ghost" data-dev="${esc(d.mac)}" aria-label="Open ${esc(d._c.label)} in Devices">Open</button></li>`).join(''));
   $('bList').hidden = !l.length; $('bNone').hidden = !!l.length;
   $('sBlk').hidden = apOff('block'); $('sRouterH').textContent = Box();
-  [...$('sIdx').children].forEach(a => { const c = $(a.hash.slice(1)); a.hidden = !!c && c.hidden; if (a.hash === '#sRouter') a.textContent = $('sRouterH').textContent; });
-  sIdx();
+  const blocking = $('sBlk').hidden && $('sAd').hidden && $('sAllow').hidden && $('sDeny').hidden;
+  $('sIdx').querySelector('[href="#blocking"]').hidden = blocking;
+  drawSection();
 }
 
 /* ---------- redact (hide IPs, MACs, names, domains for screenshots; kit.js does the hiding) ---------- */
@@ -2429,7 +2496,8 @@ function redactNames() {
   const GENERIC = /^(i?phone|ipad|ipod|mac|imac|mac ?mini|macbook( pro| air)?|apple tv|android( phone| tv)?|tv|smart tv|laptop|desktop|pc|tablet|watch|printer|camera|speaker)$/i;
   redaction.names([...n].filter(x => x && !GENERIC.test(x.trim())));
 }
-const setRedact = on => redaction.set(on);
+const setRedact = on => { redaction.set(on); $('sMask').checked = on; };
+$('sMask').addEventListener('change', e => setRedact(e.target.checked));
 
 /* ---------- render + wiring ---------- */
 // re-rendering replaces nodes, so remember which control had focus and give it back
@@ -2499,7 +2567,7 @@ function needScripts(view) {
 function render() {
   setOn('.rail button[data-view]', b => b.dataset.view === ({ wifi: 'radios', channels: 'radios', sync: 'settings', remote: 'settings' }[S.view] || S.view));
   { const inMore = ['map', 'topo', 'aps', 'vpn', 'flows', 'perf', 'logs', 'settings', 'sync', 'remote'].includes(S.view), on = inMore && document.querySelector('.rail button.on[data-view] span');
-    $('navMore').classList.toggle('on', inMore); $('navMore').querySelector('span').textContent = on ? on.textContent : 'More'; }   // New design, phone: More names the page you're on
+    $('navMore').classList.toggle('on', inMore); $('navMore').classList.toggle('inSettings', !!on && on.parentElement.dataset.view === 'settings'); $('navMore').querySelector('span').textContent = on ? on.textContent : 'More'; }   // New design, phone: More names the page you're on
   document.querySelectorAll('.rail button[data-view]').forEach(b => { b.removeAttribute('aria-pressed'); if (b.classList.contains('on')) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + S.view));
   if (!D) return;
@@ -2575,26 +2643,28 @@ const here = () => S.view + ((S.view === 'clients' && S.md) || (S.view === 'aps'
 const entry = (from, top) => ({ lk: 1, view: S.view, sel: S.view === 'clients' ? S.sel : null, md: S.view === 'clients' && S.md, ap: S.view === 'aps' ? S.ap : null, usage: S.view === 'logs' ? usageMac : null, day: S.view === 'logs' ? dayPick : null, from, top });
 // leaving a page: write its scroll position into its entry, then add the new page's entry
 function record(push, from) {
-  const url = routeURL(S.view) + (push ? '' : location.hash), st = history.state && history.state.lk ? history.state : null;
+  const url = routeURL(S.view) + (S.view === 'settings' ? (S.section ? '#' + S.section : '') : push ? '' : location.hash), st = history.state && history.state.lk ? history.state : null;
   if (push) history.pushState(entry(from, 0), '', url);
   else history.replaceState(entry(st ? st.from : null, $('main').scrollTop), '', url);
 }
 const remember = () => { if (history.state && history.state.lk) history.replaceState({ ...history.state, day: S.view === 'logs' ? dayPick : null, top: $('main').scrollTop }, ''); };
 let listTop = 0;
 const go = (view, mac) => {
+  const section = view === 'settings' ? mac || '' : '';
+  if (view === 'settings') mac = undefined;
   const ap = view === 'aps' ? mac || null : null; if (view === 'aps') mac = undefined;   // go('aps', id): an access point's page
   const usage = view === 'logs' ? mac || null : null; if (view === 'logs') mac = undefined;
-  const from = here(), push = view !== S.view || !!mac !== S.md || (!!mac && mac !== S.sel) || ap !== (S.view === 'aps' ? S.ap : null) || usage !== usageMac;
+  const from = here(), push = view !== S.view || section !== S.section || !!mac !== S.md || (!!mac && mac !== S.sel) || ap !== (S.view === 'aps' ? S.ap : null) || usage !== usageMac;
   if (push) remember();
-  usageMac = usage; if (usageMac) setPane('day');
+  S.section = section; usageMac = usage; if (usageMac) setPane('day');
   S.view = view; S.ap = ap; S.fopen = false; S.md = !!mac; if (mac) S.sel = mac; render(); $('main').scrollTop = 0; $('detail').scrollTop = 0;
-  record(push, from);
+  record(push, section && from === 'settings' && !location.hash ? 'settings-index' : from);
   if (view === 'clients' && mac) document.querySelector('#clist li.sel')?.scrollIntoView({ block: 'nearest' });
   if (LIVE_VIEWS.has(view) && Date.now() - lastPollAt >= 2000 && !busy && !sessionExpired && !feederStopped && $('keybox').hidden) poll();
   else schedulePoll();
 };
 // in-page back buttons: step back when the page before this one is where they lead, else go there
-const back = (view, md = false) => { const st = history.state; if (st && st.lk && st.from === view + (md ? '+' : '')) history.back(); else go(view); };
+const back = (view, md = false) => { const st = history.state; if (st && st.lk && st.from === view + (md ? '+' : '')) history.back(); else if (view === 'settings') go(view, S.view === 'remote' ? 'access' : 'history'); else go(view); };
 // a device: on a phone it covers the list, so it gets its own entry (back returns to the list); side by side
 // with the list, picking another device only updates the current entry
 const pick = mac => { const cover = !S.md && !$('detail').offsetParent; if (cover) remember();
@@ -2603,12 +2673,13 @@ const pick = mac => { const cover = !S.md && !$('detail').offsetParent; if (cove
 addEventListener('popstate', e => {
   const st = e.state && e.state.lk ? e.state : null, view = st ? st.view : routeView();
   if (!view || !VIEWS.includes(view)) return record(false);   // an address no page owns: show it as the page on screen
-  if (dlg.open) fin(null); setMore(false);
+  if (dlg.open) fin(null); if (historyDlg.open) historyDlg.close('cancel'); setMore(false);
   window.LK_APS && window.LK_APS.close();   // the Access points dialogs belong to the page being left
   window.LK_VPN && window.LK_VPN.close();   // and so do the VPN page's
   const closing = S.view === 'clients' && S.md && !(st && st.md);
   usageMac = view === 'logs' && st ? st.usage || null : null; if (usageMac) setPane('day');
   if (view === 'logs') dayPick = st?.day || null;
+  S.section = view === 'settings' ? sectionFromURL() : '';
   S.view = view; S.ap = view === 'aps' && st && st.ap || null; S.fopen = false; S.md = !!(st && st.md); if (S.md && st.sel) S.sel = st.sel; render();   // back to the list keeps the last device marked
   if (!st) record(false);   // a fragment typed after the address: give the entry the page's state
   $('main').scrollTop = st ? st.top || 0 : 0; $('detail').scrollTop = 0;
@@ -2695,7 +2766,7 @@ document.addEventListener('click', e => {
   const t = e.target; if (!t.closest) return;
   if (t.closest('#navMore')) return setMore(!$('navMore').closest('.rail').classList.contains('open'));
   const v = t.closest('.rail button[data-view]'); if (v) { setMore(false); return go(v.dataset.view); }
-  const g = t.closest('[data-go]'); if (g) { if (g.dataset.lf) window.LK.logsFilter = g.dataset.lf; if (g.dataset.band) window.LK.chanBand = g.dataset.band; return g.classList.contains('bk') ? back(g.dataset.go) : go(g.dataset.go); }   // data-lf: which filter Logs should open with; data-band: the Channels page's band
+  const g = t.closest('[data-go]'); if (g) { if (g.dataset.lf) window.LK.logsFilter = g.dataset.lf; if (g.dataset.band) window.LK.chanBand = g.dataset.band; return g.classList.contains('bk') ? back(g.dataset.go) : go(g.dataset.go, g.dataset.section); }   // data-lf: which filter Logs should open with; data-band: the Channels page's band
   const lp = t.closest('#v-logs .ptabs button'); if (lp) return setPane(lp.dataset.pane);
   const du = t.closest('[data-usage]'); if (du) { go('logs', du.dataset.usage); return $('dPick').focus(); }
   if (t.closest('#dClear')) { usageMac = null; record(false); drawDays(); return $('dPick').focus(); }
@@ -2785,19 +2856,34 @@ $('eQ').addEventListener('keydown', e => { if (e.key === 'Escape' && LG.q) { e.t
 $('redact').addEventListener('click', () => setRedact(!root.classList.contains('redact')));
 const setTheme = t => { kitTheme(t); drawTheme(); if (S.view === 'dash' && D) drawChart(); };   // the topbar button and the Settings control both come here
 $('theme').addEventListener('click', () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark'));
-// Settings section index (New design): jump to a section without touching the URL hash, and mark the one in view
-function sIdx() { if (S.view !== 'settings') return;
-  // a section counts as reached once its top is within its scroll margin (where a jump puts it, title above the card) and 16px
-  const m = $('main'), top = m.getBoundingClientRect().top + 16, ls = [...$('sIdx').children];
-  let on = ls[0]; for (const a of ls) { const c = $(a.hash.slice(1)); if (c && !c.hidden && c.getBoundingClientRect().top <= top + (parseFloat(getComputedStyle(c).scrollMarginTop) || 0)) on = a; }
-  // the last short sections can't reach the top: at the bottom, the one just jumped to (its title has the focus), else the last
-  if (m.scrollTop + m.clientHeight >= m.scrollHeight - 2) { const f = document.activeElement, h = f && f.matches('#v-settings h2[tabindex="-1"]') ? f : null;
-    on = (h && ls.find(a => h.closest(a.hash))) || ls[ls.length - 1]; }
-  ls.forEach(a => a.classList.toggle('on', a === on)); }
-$('sIdx').addEventListener('click', e => { const a = e.target.closest('a'); if (!a) return; e.preventDefault();
-  const c = $(a.hash.slice(1)); c.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  (c.querySelector('h2') || c).setAttribute('tabindex', '-1'); (c.querySelector('h2') || c).focus({ preventScroll: true }); sIdx(); });   // (at the bottom already: no scroll follows)
-$('main').addEventListener('scroll', sIdx, { passive: true });
+// A section gets its own history entry so Back returns to the same panel or phone menu.
+const smallSettings = matchMedia('(max-width:760px)');
+smallSettings.addEventListener('change', () => { if (S.view === 'settings') drawSection(); });
+const sectionLinks = [...$('sIdx').querySelectorAll('a')];
+const sectionFromURL = () => sectionLinks.find(a => a.hash === location.hash)?.hash.slice(1) || '';
+function drawSection() {
+  const current = sectionLinks.find(a => !a.hidden && a.hash === '#' + S.section) || sectionLinks.find(a => a.hash === '#history');
+  $('v-settings').classList.toggle('indexOnly', !S.section);
+  for (const a of sectionLinks) {
+    a.classList.toggle('on', a === current);
+    if (a === current && (S.section || !smallSettings.matches)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  }
+  const title = current.querySelector('span').firstChild.textContent;
+  if ($('sTitle').textContent !== title) $('sTitle').textContent = title;
+  for (const panel of $('sDetail').querySelectorAll('.scol')) panel.hidden = panel.dataset.section !== current.hash.slice(1);
+}
+$('sMenu').addEventListener('click', e => {
+  const a = e.target.closest('a');
+  if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  e.preventDefault(); go('settings', a.hash.slice(1)); $('sTitle').focus({ preventScroll: true });
+});
+$('sBack').addEventListener('click', e => {
+  e.preventDefault();
+  const focus = () => $('sMenu').querySelector('h1').focus({ preventScroll: true });
+  if (history.state?.from === 'settings-index') {
+    addEventListener('popstate', focus, { once: true }); history.back();
+  } else { go('settings'); focus(); }
+});
 async function resetAll() {
   if (!await ask({ title: 'Erase all local history?', body: 'This permanently removes recorded activity, queued uploads and saved names and icons for offline devices. Your settings and copies already sent to the cloud stay in place. Recording starts again after a brief restart.', ok: 'Erase all history', danger: true })) return;
   try {
@@ -2885,6 +2971,7 @@ function feederPage(main, port) {
 // the address picks the page (an address no page owns shows Home and becomes /); on a reload history.state
 // still holds the open device. A fragment (#setup=<code> for the wizard) stays for the code below.
 { const v = routeView() || 'dash', st = history.state && history.state.lk && history.state.view === v ? history.state : null;
+  S.section = v === 'settings' ? sectionFromURL() : '';
   S.view = v; if (st) { if (st.sel) S.sel = st.sel; S.md = !!st.md; if (v === 'aps') S.ap = st.ap || null; if (v === 'logs') { usageMac = st.usage || null; dayPick = st.day || null; } } record(false); }
 kitTheme(root.dataset.theme, false); setRedact(root.classList.contains('redact')); apFirstPaint(); render();
 // first run (plan 16.2): op=state answers 403 { error: "setup" } until setup is complete and

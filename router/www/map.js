@@ -7,8 +7,8 @@
 const L = window.LK, W = typeof LOOKOUT_WORLD !== 'undefined' ? LOOKOUT_WORLD : null; if (!L || !W) return;
 const { $, esc, obj, dkey, toast } = window.LOOKOUT_KIT, INS = window.LOOKOUT_MODEL.ins;
 L.menus = L.menus || {};
-const M = { data: null, at: 0, busy: false, err: '', when: 'today', dev: null, sig: '', G: { lam: 78, phi: 18 }, cloud: null, hist: null, herr: '' };
-const WN = { today: 1, week: 7, month: 30, year: 365 }, WL = { now: 'Right now', today: 'Today', week: 'Last 7 days', month: 'Last 30 days', year: 'Last 12 months' };
+const M = { data: null, at: 0, busy: false, err: '', when: 'today', dev: null, sig: '', G: { lam: 78, phi: 18 }, source: null, hist: null, herr: '' };
+const WN = { today: 1, week: 7, month: 30, quarter: 90, year: 365 }, WL = { now: 'Right now', today: 'Today', week: 'Last 7 days', month: 'Last 30 days', quarter: 'Last 3 months', year: 'Last 12 months' };
 // the home country: the router's setting (home_cc in the insights reply, api.lua), else the country of
 // the WAN address (state wan.home_cc, analytics/geo.lua sethome), else the browser's region, else the
 // country most of the data goes to. Never a fixed country.
@@ -44,18 +44,22 @@ W.rows.forEach((r, ri) => { const lat = W.lat0 - ri * W.step, bits = [...r].map(
 const cen = cc => W.c[cc];
 
 /* ---------- the numbers for the chosen time and device ---------- */
+const enabled = k => k === 'now' || INS.available(WN[k], M.source);
+const current = () => {
+  const today = new Date(), utcDay = today.toISOString().slice(0, 10), days = obj(M.data.days);
+  if (!days[dkey(today)] && days[utcDay]) today.setTime(new Date(utcDay + 'T12:00:00').getTime());
+  return INS.range(M, WN[M.when], today);
+};
 function pick() {
-  const X = M.when === 'year' && M.hist ? INS.merge(M.data, M.hist) : M.data, days = obj(X.days);
+  const X = current(), days = obj(X.days);
   let c = {}, o = {}, ca = {}, sr = {}, ai = 0, label;
   const take = g => { g = obj(g); if (g.v !== 2 && M.when !== 'now') return;
     if (M.dev) { const d = obj(obj(g.dg)[M.dev]); add(c, d.c); add(o, d.o); ai += +d.ai || 0; } else { add(c, g.c); add(o, g.o); ai += +g.ai || 0; add(sr, g.sr); }
     Object.entries(obj(g.ca)).forEach(([cc, a]) => { ca[cc] = add(ca[cc] || {}, a); }); };
   if (M.when === 'now') { take(X.now); label = 'right now'; }
-  else { const n = WN[M.when] || 1, now = new Date();
-    const utcDay = now.toISOString().slice(0, 10);
-    if (!days[dkey(now)] && days[utcDay]) now.setTime(new Date(utcDay + 'T12:00:00').getTime());
-    for (let i = 0; i < n; i++) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); const x = days[dkey(d)]; if (x) take(x.geo); }
-    label = n === 1 ? 'today' : `in the last ${n === 365 ? '12 months' : n + ' days'}`; }
+  else { const n = WN[M.when] || 1;
+    Object.values(days).forEach(x => take(x.geo));
+    label = n === 1 ? 'today' : `in the last ${n === 365 ? '12 months' : n === 90 ? '3 months' : n + ' days'}`; }
   return { c, o, ca, sr, ai, label, tot: sum(c) };
 }
 
@@ -130,10 +134,10 @@ function paint(force) {
     const ll = cen(cc);
     if (ll) { M.G.lam = ll[0]; M.G.phi = Math.max(-35, Math.min(45, ll[1] * .7)); }
   }
-  const sig = [cc, M.data ? obj(M.data.now).t + '/' + Object.keys(obj(M.data.days)).length : 0, M.when, M.dev, M.err, M.hist ? 1 : 0, M.herr, L.D() && L.D().has('geo') ? 1 : 0, M.geoDl ? 1 : 0].join('|');
+  const sig = [cc, M.data ? obj(M.data.now).t + '/' + Object.keys(obj(M.data.days)).length : 0, M.when, M.dev, M.err, M.hist ? M.hn : 0, M.herr, L.D() && L.D().has('geo') ? 1 : 0, M.geoDl ? 1 : 0].join('|');
   if (!force && sig === M.sig) { fit(); return; }
   M.sig = sig;
-  if (M.when === 'year' && M.cloud === false) M.when = 'month';
+  if (!enabled(M.when)) M.when = 'month';
   $('mWhen').querySelector('span').textContent = WL[M.when];
   const pill = $('mDev'); pill.querySelector('.dic').innerHTML = M.dev ? devIco(M.dev, 16) : L.svgI('pc', 16); pill.querySelector('span:not(.dic)').textContent = M.dev ? devName(M.dev) : 'All devices';
   const LD = L.D();
@@ -146,7 +150,11 @@ function paint(force) {
   }
   if (!M.data) { body.innerHTML = M.err && M.err !== 'none' ? `<div class="wait"><div class="xbig">The map didn't load</div><div class="sub">${esc(M.err)} Trying again in a minute.</div></div>`
     : M.err === 'none' ? `<div class="wait"><div class="xbig">Nothing on the map yet</div><div class="sub">Countries and companies show up a few minutes after devices start using the internet.</div></div>` : `<div class="wait"><div class="sub">Loading…</div></div>`; return; }
-  const P = pick(), T = P.tot;
+  const P = pick(), T = P.tot, history = esc(INS.status(M, WN[M.when]));
+  if (!T && history) {
+    body.innerHTML = `<div class="wait" role="status"><div class="xbig">${M.herr ? 'Older history unavailable' : 'Loading older days…'}</div>${M.herr ? `<div class="sub">${esc(M.herr)}</div>` : ''}</div>`;
+    return;
+  }
   const METHOD = "The router times how long each server takes to answer. Data can't travel faster than light in fibre, so a 5 ms answer must come from within about 500 km. Where timing alone can't decide, it uses the location the server reports (Cloudflare, CloudFront and Fastly name their site) or a city code in its host name, and the network's registered country only when timing allows it. This is the server that hands data to your home; a site's own back end may be elsewhere, and VPN or iCloud Private Relay traffic shows the relay. Shares are estimates: each device's traffic is split across the services it has open, because the router's hardware doesn't count bytes per connection.";
   if (!T) { body.innerHTML = `<div class="wait"><div class="xbig">Nothing yet</div><div class="sub">No traffic measured ${P.label}${M.dev ? ' for ' + esc(devName(M.dev)) : ''}. ${X_GEO_HINT}</div></div>`; return; }
   const real = cc => /^[A-Z]{2}$/.test(cc);
@@ -175,7 +183,7 @@ function paint(force) {
   body.innerHTML = `
   <div class="card2 a-hero"><div class="hero"><div class="num">${pf(pct(home, T))}</div><div class="cap">of data stays in ${HOMENAME()}</div></div>
     <div class="facts end" tabindex="0" data-tip="${esc(METHOD)}"><div><span>Countries reached</span><b>${nC}</b></div><div><span>Period</span><b>${esc(WL[M.when])}</b></div>${M.dev ? `<div><span>Device</span><b>${esc(devName(M.dev))}</b></div>` : ''}</div>
-    ${HOW(P.sr)}${M.when === 'year' && (M.herr || !M.hist) ? `<div class="note">${M.herr ? esc(M.herr) + ' Showing the 35 days on the router.' : 'Loading older days from the cloud copy…'}</div>` : ''}</div>
+    ${HOW(P.sr)}${history ? `<div class="note" role="status">${history}</div>` : ''}</div>
   <div class="card2 a-globe globe" id="mGlobe">
     <canvas id="mCv" role="img" aria-label="Globe showing which countries this home's data goes to. Drag to turn it."></canvas>
     <div class="th"><h2>Where it goes</h2><span class="note">arcs from home, thicker for more data</span></div><div class="behind" id="mBehind"></div>
@@ -238,22 +246,20 @@ async function geoDownload() {
 }
 
 /* ---------- menus ---------- */
-L.menus.when = () => Object.entries(WL).map(([k, t]) => { const off = k === 'year' && M.cloud === false;
-  return { t, on: M.when === k, off, sub: off ? INS.off : '', go: () => { M.when = k; if (k === 'year' && !M.hist) { M.herr = ''; M.at = 0; draw(); } paint(true); } }; });
+L.menus.when = () => Object.entries(WL).map(([k, t]) => { const off = !enabled(k);
+  return { t, on: M.when === k, off, go: () => { M.when = k; if (WN[k] > 35 && (!M.hist || M.hn < WN[k])) { M.herr = ''; M.at = 0; draw(); } paint(true); } }; });
 L.menus.mdev = () => {
-  const tot = {}; if (M.data) Object.values(obj(M.data.days)).forEach(d => Object.entries(obj(obj(obj(d).geo).dg)).forEach(([m, v]) => tot[m] = (tot[m] || 0) + sum(obj(v).c)));
+  const tot = {}, data = M.data && current();
+  const locations = M.when === 'now' ? [data?.now] : Object.values(obj(data?.days)).map(d => d.geo);
+  locations.forEach(g => Object.entries(obj(obj(g).dg)).forEach(([m, v]) => tot[m] = (tot[m] || 0) + sum(obj(v).c)));
   const macs = Object.keys(tot).filter(m => tot[m] > 0).sort((a, b) => tot[b] - tot[a]).slice(0, 14);
   return [{ t: 'All devices', on: !M.dev, go: () => { M.dev = null; paint(true); } }, ...macs.map(m => ({ t: devName(m), ic: devIco(m, 16), on: M.dev === m, go: () => { M.dev = m; paint(true); } }))];
 };
 
 /* ---------- data ---------- */
 async function load() {
-  if (M.busy) return; M.busy = true;
-  await INS.load({ map: true, maxAge: M.data ? 0 : 7000 }); M.data = INS.data; M.err = INS.err;
-  // 12 months needs the cloud copy
-  if (M.cloud == null) M.cloud = await INS.hello();
-  if (M.when === 'year' && M.cloud) { try { M.hist = await INS.days(365); M.herr = ''; } catch (f) { M.herr = window.LOOKOUT_CALL.say(f); } }
-  M.busy = false; M.at = Date.now(); paintPq(); paint(false);
+  if (!await INS.refresh(M, { map: true, maxAge: M.data ? 0 : 7000 }, () => WN[M.when] || 1)) return;
+  paintPq(); paint(false);
 }
 /* location check status. The router only measures servers while this page is open (so it sends
    nothing in the background); while it works, poll often so the progress moves. */
@@ -272,5 +278,5 @@ const draw = () => { const q = pqLive(), wait = !q || q.todo > 0 ? 8000 : M.when
   if (!M.busy && Date.now() - M.at > wait) load(); paint(false); };
 addEventListener('resize', () => { if ($('v-map').classList.contains('on')) fit(); });
 new MutationObserver(() => { if ($('mCv')) redraw(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-window.LK_MAP = { draw };
+window.LK_MAP = { draw, clear: () => INS.clearView(M) };
 })();

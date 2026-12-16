@@ -52,7 +52,7 @@
    - GET  netdevs         as 16.9, plus `note` per device. Polled every second on step 2.
    - GET  storage         as 16.9, plus `label`, `sub` and `offered` per candidate.
    - POST estimate draft  as 16.9, plus `candidates: [ { path, mb_day, rewrite_days,
-                          presets: { short|standard|long: { space_mb, ok, why } } } ]` so every
+                          presets: { short|standard|long|year: { space_mb, ok, why } } } ]` so every
                           option can show its own figure from one call.
    - POST plan draft      as 16.9; errors carry `step` for the Edit link; a consent action may
                           carry `when` (choices for dns_restart).
@@ -128,8 +128,9 @@ const lanSegs = () => W.draft.interfaces.filter(i => i.role === 'lan' || i.role 
    (the proposal names `lan` even when the router has no such network, as in a container or an unknown layout) */
 const fixListen = () => { const s = W.draft.server, ok = new Set(lanSegs().map(i => i.name)); s.listen = s.listen.filter(n => ok.has(n));
   if (!s.listen.length) { const l = lanSegs().find(i => i.role === 'lan'); if (l) s.listen.push(l.name); } };
-const where = c => c ? ({ usb: 'the USB stick', flash: 'router flash', ram: 'memory', vendor: 'the vendor storage area' }[c.kind] || c.label) : '';
-const PRESET = { short: [7, '7 days'], standard: [31, '31 days'], long: [90, '90 days'] };
+const usb = c => c && (c.kind === 'usb' || c.kind === 'usb_fat');
+const where = c => c ? ({ usb: 'the USB stick', usb_fat: 'the USB stick', flash: 'router flash', ram: 'memory', vendor: 'the vendor storage area' }[c.kind] || c.label) : '';
+const PRESET = { short: [7, '7 days'], standard: [31, '31 days'], long: [90, '90 days'], year: [365, '12 months'] };
 const historyLabel = st => st.preset === 'current' ? `${Number(st.days)} days` : PRESET[st.preset][1];
 
 /* ---------- theme, redact (kit.js; same storage key and behaviour as the dashboard) ---------- */
@@ -217,6 +218,8 @@ async function start() {
   W.step = W.applied ? 'firstdata' : IDX[want] != null && IDX[want] <= Math.max(W.seen, want === 'firstdata' ? -1 : 5) ? want : (s && s.step) || 'router';
   if (W.step === 'firstdata' && !W.applied) W.step = 'review';
   W.seen = Math.max(W.seen, IDX[W.step]);
+  if (!s && rerun() && W.step === 'storage') requestedRetention = hashP().get('retention');
+  clearHashKey('retention');
   setHashStep(W.step); render(true);
   if (W.step === 'interfaces') startNd();
   loadIfaces(); loadStorage();
@@ -254,16 +257,34 @@ async function detect(refresh, reload = refresh) {
 }
 async function loadIfaces() { W.err.ifaces = null; try { W.ifaces = await call('interfaces'); redactNames(); } catch (e) { W.err.ifaces = e; } if (W.step === 'interfaces' || W.step === 'privacy') render(); }
 async function loadStorage() { W.err.storage = null; try { W.storage = await call('storage'); } catch (e) { W.err.storage = e; } if (W.step === 'storage') { render(); estimate(); } }
-let estN = 0;
+// A choice made in Settings is only a draft. Accept it once, on a fresh
+// storage visit, after checking the selected drive and its current estimate.
+let estN = 0, requestedRetention;
 async function estimate() {
   if (!W.draft) return; const n = ++estN;
-  try { const e = await call('estimate', W.draft); if (n === estN) { W.est = e; if (W.step === 'storage') patchStorage(); } } catch (e) {}
+  try {
+    const e = await call('estimate', W.draft);
+    if (n !== estN) return;
+    W.est = e;
+    if (W.step !== 'storage') return;
+    if (requestedRetention && W.storage) {
+      const key = requestedRetention, c = cand();
+      requestedRetention = null;
+      if (Object.hasOwn(PRESET, key) && c?.offered && presetEstimate(c, key)?.ok) {
+        W.draft.storage.preset = key;
+        if (key === 'year') W.draft.storage.mode = c.kind;
+        save();
+      } else W.err.v.ret = 'That history length is unavailable. Choose another length or drive.';
+    }
+    patchStorage();
+  } catch (e) {}
 }
 
 /* ---------- navigation ---------- */
 function go(id, focus = true) {
   if (IDX[id] == null) return;
   if (W.applied && id !== 'firstdata') return;
+  if (id !== 'storage') requestedRetention = null;
   W.step = id; W.seen = Math.max(W.seen, IDX[id]); setHashStep(id); save();
   if (id !== 'interfaces') stopNd(); else startNd();
   if (id === 'storage') { if (!W.storage) loadStorage(); estimate(); }
@@ -291,7 +312,14 @@ function validate(id) {
     if (!lanSegs().length) W.err.v.lan = 'Keep at least one local network. lookout needs one to find devices.';
     if (W.err.v.wan) return '[name="wanp"]'; if (W.err.v.lan) return '[data-lan]';
   }
-  if (id === 'storage') { const c = cand(); if (!c || c.offered === false) { W.err.v.st = 'Choose where to keep history.'; return '[name="st"]'; } }
+  if (id === 'storage') {
+    const c = cand();
+    if (!c || c.offered === false) { W.err.v.st = 'Choose where to keep history.'; return '[name="st"]'; }
+    if (W.draft.storage.preset === 'year' && !presetEstimate(c, 'year')?.ok) {
+      W.err.v.ret = 'Choose an available history length.';
+      return '[name="ret"]:enabled';
+    }
+  }
   if (id === 'privacy') {
     const s = W.draft.server;
     if (s.auth !== 'luci' && W.pw.length < 10 && !(rerun() && !W.pw)) { W.err.v.pw = W.pw ? `The password needs 10 characters or more; this one has ${W.pw.length}.` : 'Choose a password, or press Generate.'; return '#pw'; }
@@ -307,7 +335,7 @@ const rerun = () => !!(W.status && W.status.state === 'complete');
 function ledger() {
   const d = W.draft, c = cand(), e = W.est, L = [];
   L.push({ s: 'router', t: 'Save settings', c: '' });
-  if (c) L.push({ s: 'storage', t: `Keep ${historyLabel(d.storage)} of history on ${where(c)}`, c: e && e.space_mb != null ? `about ${Math.max(1, Math.round(e.space_mb))} MB${c.persistent && c.kind !== 'usb' ? `, ${e.flash_mb_day} MB a day` : ''}` : '' });
+  if (c) L.push({ s: 'storage', t: `Keep ${historyLabel(d.storage)} of history on ${where(c)}`, c: e && e.space_mb != null ? `about ${Math.max(1, Math.round(e.space_mb))} MB${c.persistent && !usb(c) ? `, ${e.flash_mb_day} MB a day` : ''}` : '' });
   const of = offers(); inst().forEach(pk => { const o = of[pk]; if (o) L.push({ s: 'router', t: `Install ${pk}`, c: `${kb(o.installed_kb)} on flash` }); });
   if (d.features.dns && avail('dns') && d.dns && d.dns.source === 'dnsmasq' && !d.dns.logging) L.push({ s: 'features', t: 'Turn on DNS query logging', c: 'restarts DNS for a few seconds, you choose when' });
   if (dls().includes('geo') && geoOffer()) L.push({ s: 'features', t: 'Download map data', c: `${geoOffer().mb} MB` });
@@ -441,7 +469,7 @@ function vRouter() {
   const sk = r.running ? `<section class="card2 sect" aria-hidden="true"><div class="ckl">${'<div class="ckr sk"><i class="c"></i><i style="width:60%"></i><i style="width:80%"></i></div>'.repeat(Math.min(4, (r.total || 20) - r.checks.length))}</div></section>` : '';
   return `<section class="card2 rcard" aria-labelledby="rT"><div class="rid">${head[0]}<div class="rh"><h2 id="rT">${head[1]}</h2><p class="sub">${esc(head[2])}</p></div><button class="btn2 ghost sm" data-act="redetect" ${r.running ? 'disabled' : ''}>Run checks again</button></div>
   <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-  <div class="rstat">${status}${r.running || !r.duration_ms ? '' : `<span class="note">Checked in ${r.duration_ms < 100 ? 'under 0.1' : (r.duration_ms / 1000).toFixed(1)} s. Every check runs again later under Settings → Health.</span>`}</div>${notes}</section>
+  <div class="rstat">${status}${r.running || !r.duration_ms ? '' : `<span class="note">Checked in ${r.duration_ms < 100 ? 'under 0.1' : (r.duration_ms / 1000).toFixed(1)} s. Run setup again from Settings → System to repeat these checks.</span>`}</div>${notes}</section>
   ${secs}${sk}`;
 }
 
@@ -533,6 +561,15 @@ function startNd() { if (!ndT) pollNd(); }
 function stopNd() { clearTimeout(ndT); ndT = null; }
 
 /* ---------- step 3: storage ---------- */
+// Existing files use some of the drive's space. Match plan() when reopening
+// the saved year on that same writable drive.
+function presetEstimate(c, key) {
+  const p = W.est?.candidates.find(x => x.path === c.path)?.presets[key];
+  const saved = W.report?.proposal?.storage;
+  if (key === 'year' && p && !p.ok && rerun() && saved?.preset === key && saved.data_dir === c.path &&
+      usb(c) && c.persistent && c.offered && c.writable !== false) return { ...p, ok: true, saved: true };
+  return p;
+}
 function vStorage() {
   if (!ready() || (!W.storage && !W.err.storage)) return loadingCard('Where should history be kept?', 3);
   if (W.err.storage) return failMsg(W.err.storage, 'Could not read the storage on this router.', 'restorage');
@@ -542,27 +579,28 @@ function vStorage() {
   const opt = x => {
     const e = ec(x.path), on = x.path === d.storage.data_dir, dis = x.offered === false;
     const lines = [];
-    if (x.persistent && !dis) lines.push(x.kind === 'usb' ? 'Survives reboots. No wear on the router’s own flash.' : x.kind === 'flash' || x.kind === 'vendor'
+    if (x.persistent && !dis) lines.push(usb(x) ? 'Survives reboots. No wear on the router’s own flash.' : x.kind === 'flash' || x.kind === 'vendor'
       ? `Survives reboots. ${e ? `Writes about ${e.mb_day} MB a day to internal flash${e.rewrite_days ? `; the whole area is rewritten roughly every ${e.rewrite_days >= 730 ? `${Math.round(e.rewrite_days / 365)} years` : `${e.rewrite_days} days`}` : ''}.` : 'Writes history to internal flash.'}` : 'Survives reboots.');
-    const warns = x.warnings.map(w => `<span class="w">${SI.slow}<span>${esc(w)}</span></span>`);
-    if (!x.boot_mounted && x.persistent && !x.warnings.length) warns.push(`<span class="w">${SI.slow}<span>Mounted now, but will not be mounted after a reboot.</span></span>`);
+    const warns = x.warnings.map(w => `<span class="w itx">${SI.slow}<span>${esc(w)}</span></span>`);
+    if (!x.boot_mounted && x.persistent && !x.warnings.length) warns.push(`<span class="w itx">${SI.slow}<span>Mounted now, but will not be mounted after a reboot.</span></span>`);
     const kindT = [x.fstype, x.sub, `${mb(x.free_bytes)} free`].filter(Boolean).join(' · ');
     return `<label class="opt${on ? ' on' : ''}${dis ? ' dis' : ''}"><input type="radio" class="rb" name="st" value="${esc(x.path)}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}>
-      <span class="ot"><b>${esc(x.label)}</b><code>${esc(x.path)}</code><span class="note">${esc(kindT)}</span></span>${x.recommended && !dis && (x.persistent || offered.length > 1) ? '<span class="tg ok">Recommended</span>' : dis ? '<span class="tg">Not offered</span>' : '<span></span>'}
+      <span class="ot"><b>${esc(x.label)}</b><code>${esc(x.path)}</code><span class="note">${esc(kindT)}</span></span>${x.recommended && !dis && (x.persistent || offered.length > 1) ? '<span class="note">Recommended</span>' : dis ? '<span class="tg">Not offered</span>' : '<span></span>'}
       <span class="od">${lines.map(l => `<span>${esc(l)}</span>`).join('')}${warns.join('')}</span></label>`;
   };
-  const presetKeys = d.storage.days != null && !Object.values(PRESET).some(([days]) => days === d.storage.days)
-    ? ['current', ...Object.keys(PRESET)] : Object.keys(PRESET);
+  const presetKeys = Object.keys(PRESET).filter(k => k !== 'year' || usb(c) || d.storage.preset === k);
+  if (d.storage.days != null && (!Object.values(PRESET).some(([days]) => days === d.storage.days)
+      || (d.storage.days === 365 && d.storage.insights_days !== 365))) presetKeys.unshift('current');
   const presets = presetKeys.map(k => {
-    const e = c && ec(c.path), p = e && e.presets[k], on = d.storage.preset === k, dis = p ? !p.ok : false;
+    const p = c && presetEstimate(c, k), on = d.storage.preset === k, dis = p ? !p.ok : k === 'year';
     return `<label class="opt${on ? ' on' : ''}${dis ? ' dis' : ''}"><input type="radio" class="rb" name="ret" value="${k}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}><span class="ot"><b>${historyLabel({ ...d.storage, preset: k })}</b></span>
-      <span class="od"><span data-ps="${k}">${k === 'current' ? 'Current setting' : p ? (dis ? esc(p.why) : `about ${Math.max(1, Math.round(p.space_mb))} MB`) : '…'}</span></span></label>`; }).join('');
-  const removable = c && c.kind === 'usb';
+      <span class="od"><span data-ps="${k}">${k === 'current' || p?.saved ? 'Current setting' : p ? (dis ? esc(p.why) : `about ${Math.max(1, Math.round(p.space_mb))} MB`) : '…'}</span></span></label>`; }).join('');
+  const removable = usb(c);
   return `${onlyRam ? msg('warn', SI.slow, '<p><b>Only memory is available on this router.</b> History is wiped on every reboot or power cut, and 7 days is the most it keeps. To keep history, plug in a USB stick formatted as ext4 and run the checks again.</p><div class="act"><button class="btn2 ghost sm" data-act="redetect-storage">Run checks again</button></div>') : ''}
   <section class="card2"><div class="th"><h2>Where should history be kept?</h2></div><div class="opts" role="radiogroup" aria-label="History location">${cs.map(opt).join('')}</div>${vErr('st')}</section>
-  <section class="card2"><div class="th"><h2>How much history?</h2></div><div class="opts ${presetKeys.length === 4 ? 'four' : 'three'}" role="radiogroup" aria-label="History length">${presets}</div>
-  <p class="est" id="estL">${estLine()}</p>
-  ${removable ? msg('', INFO, '<p>If the USB stick is removed, lookout keeps running from memory and tells you. History merges back when the same stick returns.</p>') : ''}
+  <section class="card2"><div class="th"><h2>How much history?</h2></div><div class="opts ${presetKeys.length >= 4 ? 'four' : 'three'}" role="radiogroup" aria-label="History length">${presets}</div>${vErr('ret')}
+  <p class="est" id="estL" role="status">${estLine()}</p>
+  ${removable ? msg('', INFO, '<p>If you remove the drive, lookout saves new history in memory until you reconnect the same drive.</p>') : ''}
   ${c && !c.persistent && !onlyRam ? msg('warn', SI.slow, '<p>With memory only, history starts again after every restart.</p>') : ''}</section>`;
 }
 function estLine() {
@@ -570,8 +608,14 @@ function estLine() {
   const st = W.draft.storage;
   if (st.preset === 'current') return st.insights_days == null ? '' : `<span>Insights keep ${Number(st.insights_days)} days.</span>`;
   const p = PRESET[st.preset];
+  const estimate = presetEstimate(c, st.preset);
+  if (!estimate || !estimate.ok) return '';
+  if (st.preset === 'year') {
+    const space = estimate.saved ? `Keeping your current history. ${mb(c.free_bytes)} free.` : `A year uses about <b>${Math.round(estimate.space_mb)} MB</b> of the ${mb(c.free_bytes)} available.`;
+    return `<span>${space}</span><span>View up to a year in ${isAP() ? 'Insights' : 'Insights and the Data map'} without cloud sync.</span>`;
+  }
   const insights = st.days === p[0] && st.insights_days != null ? Number(st.insights_days) : st.preset === 'standard' ? 35 : p[0];
-  return `<span><b>${p[1]}</b> ${c.persistent ? 'on' : 'in'} ${esc(where(c))} takes about <b>${Math.max(1, Math.round(e.space_mb || 0))} MB</b> of ${mb(c.free_bytes)} free.</span>${c.persistent && c.kind !== 'usb' ? `<span>About ${e.flash_mb_day} MB written a day.</span>` : ''}<span>Insights keep ${insights} days.</span>`;
+  return `<span><b>${p[1]}</b> ${c.persistent ? 'on' : 'in'} ${esc(where(c))} takes about <b>${Math.max(1, Math.round(estimate.space_mb))} MB</b> of ${mb(c.free_bytes)} free.</span>${c.persistent && !usb(c) ? `<span>About ${e.flash_mb_day} MB written a day.</span>` : ''}<span>Insights keep ${insights} days.</span>`;
 }
 function patchStorage() {   // figures arrive after the first draw: redraw, keeping the focused radio
   const a = document.activeElement, k = a && a.name && a.type === 'radio' ? `input[name="${a.name}"][value="${CSS.escape(a.value)}"]` : null;
@@ -633,8 +677,8 @@ function vFeatures() {
   <section class="card2"><div class="th"><h2>Protection</h2><div class="r">${fcount(['adblock'])}</div></div><div>${fpick(['adblock']).map(row).join('')}</div></section>
   ${capOffer ? `<section class="card2"><div class="th"><h2>Troubleshooting</h2></div><div>${offer('Packet capture', 'Lets a signed-in user record 30 s of one device’s traffic.', instUI(capOffer))}</div></section>` : ''}
   <section class="card2"><div class="th"><h2>Later</h2></div><div>
-    <div class="ft"><div class="fh"><b>Cloud sync</b><p>Off. Nothing leaves this router. Add a destination later in Settings → Cloud sync.</p></div></div>
-    <div class="ft"><div class="fh"><b>Remote access</b><p>Reach the dashboard from outside your home. Set up later in Settings → Remote access.</p></div></div></div></section>`;
+    <div class="ft"><div class="fh"><b>Cloud sync</b><p>Off. Nothing leaves this router. Add a destination later in Settings → Recording & history → Cloud sync.</p></div></div>
+    <div class="ft"><div class="fh"><b>Remote access</b><p>Reach the dashboard from outside your home. Set up later in Settings → Access & security → Remote access.</p></div></div></div></section>`;
 }
 
 /* ---------- step 5: privacy and security ---------- */
@@ -804,6 +848,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target, d = W.draft; if (!d) return;
+  if (t.name === 'st' || t.name === 'ret') requestedRetention = null;
   if (t.name === 'wanp') { const I = W.ifaces.wan;
     d.interfaces = d.interfaces.filter(i => !(i.role === 'wan' && i.origin !== 'manual'));
     I.forEach(w => { if (w.up || w.name === t.value) d.interfaces.unshift({ name: w.name, kind: 'logical', role: 'wan', primary: w.name === t.value, label: W.ui.labels[w.name] || null, origin: 'detected' }); });
@@ -814,9 +859,13 @@ document.addEventListener('change', e => {
   } else if (t.dataset.role) { const i = d.interfaces.find(x => x.name === t.dataset.role); if (i) i.role = t.value; if (t.value === 'guest') d.server.listen = d.server.listen.filter(x => x !== i.name); else if (!d.server.listen.length) d.server.listen.push(i.name); }
   else if (t.dataset.wifi) { const w = d.wifi.find(x => x.name === t.dataset.wifi) || (d.wifi.push({ name: t.dataset.wifi, ignore: false }), d.wifi[d.wifi.length - 1]); w.ignore = !t.checked; }
   else if (t.dataset.useas) { if (!t.value) return; addManual(t.dataset.useas, t.value); }
-  else if (t.name === 'st') { d.storage.data_dir = t.value; const c = cand(); d.storage.mode = c.kind; if (!c.persistent) d.storage.preset = 'short'; else if (d.storage.preset === 'short' && d.tier !== 'light') d.storage.preset = 'standard';
+  else if (t.name === 'st') {
+    d.storage.data_dir = t.value; const c = cand(); d.storage.mode = c.kind;
+    if (!c.persistent) d.storage.preset = 'short';
+    else if (d.storage.preset === 'year' && (!usb(c) || !presetEstimate(c, 'year')?.ok)) d.storage.preset = d.tier === 'light' || !presetEstimate(c, 'standard')?.ok ? 'short' : 'standard';
+    else if (d.storage.preset === 'short' && d.tier !== 'light') d.storage.preset = 'standard';
     W.err.v = {}; save(); render(); document.querySelector(`input[name="st"][value="${CSS.escape(t.value)}"]`)?.focus(); return estimate(); }
-  else if (t.name === 'ret') { d.storage.preset = t.value; save(); render(); document.querySelector(`input[name="ret"][value="${t.value}"]`)?.focus(); return estimate(); }
+  else if (t.name === 'ret') { W.err.v = {}; d.storage.preset = t.value; if (t.value === 'year') d.storage.mode = cand().kind; save(); render(); document.querySelector(`input[name="ret"][value="${t.value}"]`)?.focus(); return estimate(); }
   else if (t.dataset.feat) { const k = t.dataset.feat; if (installable(k)) setInstall(caps(k).install.pkg, t.checked); else d.features[k] = t.checked; if (t.dataset.feat === 'dns' && !t.checked) d.features.per_device_domains = false; save(); render(); return document.querySelector(`[data-feat="${t.dataset.feat}"]`)?.focus(); }
   else if (t.name === 'auth') { d.server.auth = t.value; W.err.v = {}; save(); render(); return document.querySelector(`input[name="auth"][value="${t.value}"]`)?.focus(); }
   else if (t.dataset.listen) { const n = t.dataset.listen; d.server.listen = t.checked ? [...new Set(d.server.listen.concat(n))] : d.server.listen.filter(x => x !== n); W.err.v = {}; }

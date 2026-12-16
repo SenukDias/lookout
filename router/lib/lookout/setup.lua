@@ -67,7 +67,8 @@ end
 local IFNAME = "^[%w][%w_.@%-]*$"
 local ROLES = { wan = true, lan = true, guest = true, uplink = true, ignore = true }
 local MODES = { usb = true, usb_fat = true, flash = true, flash_nand = true, flash_nor = true, emmc = true, extroot = true, ram = true, vendor = true, other = true }
-local DAYS = { short = 7, standard = 31, long = 90 }
+local DAYS = { short = 7, standard = 31, long = 90, year = 365 }
+local function usb(kind) return kind == "usb" or kind == "usb_fat" end
 
 -- a draft with every field checked; anything not listed is dropped
 function M.clean_draft(d)
@@ -265,11 +266,22 @@ function M.inventory(ctx)
   local dd = (cfg.data_dir or ""):gsub("/+$", "")
   local temporary = not vendor and (dd:match("^/tmp/") or dd:match("^/var/"))
   if dd ~= "" and not have_path(dd) and (not temporary or S.setup_state(st) == "complete") then
-    local f = fsinfo(dd) or {}
-    local kind = vendor and "vendor" or temporary and "ram" or "flash"
-    inv.storage[#inv.storage + 1] = { path = dd, mount = dd, kind = kind, persistent = not temporary, boot_mounted = true, writable = true,
-      total_bytes = f.total, free_bytes = f.free, offered = (f.free or 0) >= 2 * MB, recommended = false, label = SLABEL[kind] or "Router storage",
-      sub = M.NULL, fstype = M.NULL, device = M.NULL, uuid = M.NULL, warnings = {} }
+    -- Keep the actual drive's capacity and mount warnings for a custom path.
+    local mount = ST.mount_of(dd, sys.readf("/proc/mounts"))
+    local drive
+    for _, c in ipairs(inv.storage) do
+      if usb(c.kind) and mount and mount.point == c.mount then drive = copy(c); break end
+    end
+    if drive then
+      drive.path = dd
+      inv.storage[#inv.storage + 1] = drive
+    else
+      local f = fsinfo(dd) or {}
+      local kind = vendor and "vendor" or temporary and "ram" or "flash"
+      inv.storage[#inv.storage + 1] = { path = dd, mount = dd, kind = kind, persistent = not temporary, boot_mounted = true, writable = true,
+        total_bytes = f.total, free_bytes = f.free, offered = (f.free or 0) >= 2 * MB, recommended = false, label = SLABEL[kind] or "Router storage",
+        sub = M.NULL, fstype = M.NULL, device = M.NULL, uuid = M.NULL, warnings = {} }
+    end
   end
   local rd = (cfg.run_dir or "/tmp/lookout"):gsub("/+$", "") .. "/data"
   local hasram = false; for _, c in ipairs(inv.storage) do if c.kind == "ram" then hasram = true end end
@@ -374,6 +386,7 @@ function M.proposal(report, inv, settings, cfg)
     for k, n in pairs(DAYS) do if n == days then d.storage.preset = k end end
   end
   d.storage.insights_days = tonumber(get("history", "insights_days"))
+  if days == 365 and d.storage.insights_days ~= 365 then d.storage.preset = "current" end
   local ab_dir = (cfg and cfg.data_dir) or d.storage.data_dir
   d.features.adblock = ab_dir ~= nil and sys.exists(ab_dir .. "/adblock.on") or false
   d.features.per_device_domains = on(get("features", "per_device_domains") or get("main", "per_device_domains") or get("lookout", "per_device_domains"))
@@ -433,9 +446,11 @@ function M.estimate(draft, inv)
   for _, c in ipairs(inv.storage or {}) do
     local free = (c.free_bytes or 0) / MB
     local presets = {}
-    for _, p in ipairs({ "short", "standard", "long" }) do
+    for _, p in ipairs({ "short", "standard", "long", "year" }) do
       local ok, why = true, nil
       if not c.persistent and p ~= "short" then ok, why = false, "Memory only keeps 7 days."
+      elseif p == "year" and (not usb(c.kind) or not c.offered or c.writable == false) then ok, why = false, "Choose a writable USB drive."
+      elseif p == "year" and space(p) > free * .8 then ok, why = false, ("Needs %d MB free."):format(math.ceil(space(p) / .8))
       elseif p == "standard" and free < 30 then ok, why = false, "Needs 30 MB free."
       elseif p == "long" and c.kind ~= "usb" and free < 150 then ok, why = false, "Needs a USB stick or 150 MB free."
       elseif space(p) > free * .8 then ok, why = false, ("Needs about %s MB."):format(space(p)) end
@@ -473,6 +488,18 @@ function M.plan(draft, report, inv, o)
   for _, c in ipairs(inv.storage or {}) do if c.path == st.data_dir then cand = c end end
   if not cand then e("storage", "storage", "Choose one of the storage places listed.")
   elseif not cand.offered then e("storage", "storage", "This place cannot hold history: " .. ((cand.warnings or {})[1] or "it is not writable.")) end
+  -- Validate against the detected drive, including drafts submitted by the CLI.
+  -- An existing year may already occupy much of the drive's free space.
+  if st.preset == "current" and current and current.storage.preset == "year" then
+    e("storage.preset", "storage", "Choose how much history to keep.")
+  end
+  if cand and st.preset == "year" then
+    local unchanged = current and current.storage.preset == "year" and current.storage.data_dir == st.data_dir
+    local estimate = M.estimate(draft, { storage = { cand } }).candidates[1].presets.year
+    if not usb(cand.kind) or not cand.persistent or cand.writable == false or (st.mode and not usb(st.mode)) then
+      e("storage.preset", "storage", "Choose a writable USB drive for 12 months of history.")
+    elseif not unchanged and not estimate.ok then e("storage.preset", "storage", estimate.why) end
+  end
   local inst = {}
   local seen = {}
   for _, p in ipairs(draft.installs or {}) do
@@ -548,9 +575,9 @@ function M.apply_config(st, draft, current)
     for _, w in ipairs(draft.wifi or {}) do if not w.ignore then wl[#wl + 1] = w.name end end
     S.set(st, "wifi", "wifi", "ifname", #wl > 0 and wl or nil)
   end
-  local mode = draft.storage.mode
+  local mode = draft.storage.preset == "year" and "usb" or draft.storage.mode
   mode = (mode == "usb_fat" and "usb") or ((mode == "flash_nand" or mode == "flash_nor" or mode == "emmc" or mode == "vendor" or mode == "extroot" or mode == "other") and "flash") or mode
-  if (not current or draft.storage.mode ~= current.storage.mode) and (mode == "usb" or mode == "flash" or mode == "ram") then S.set(st, "storage", "storage", "mode", mode) end
+  if (not current or draft.storage.mode ~= current.storage.mode or draft.storage.preset == "year") and (mode == "usb" or mode == "flash" or mode == "ram") then S.set(st, "storage", "storage", "mode", mode) end
   if draft.storage.preset ~= "current" and (not current or draft.storage.preset ~= current.storage.preset) then
     local days = DAYS[draft.storage.preset] or 31
     S.set(st, "history", "history", "days", tostring(days))
@@ -636,11 +663,8 @@ function STEP.write_config(ctx)
 end
 -- a data dir that still exists under a missing removable mount is not a readable source:
 -- its absent allowlist is unknown, not empty (store.lua's USB guard makes the same check)
-local ROOTISH = { ["/"] = true, ["/overlay"] = true, ["/rom"] = true, ["/tmp"] = true }
 local function src_present(dir)
-  if not (dir:match("^/mnt/") or dir:match("^/media/")) then return true end
-  local m = ST.mount_of(dir, sys.readf("/proc/mounts") or "")
-  return m ~= nil and not ROOTISH[m.point] and m.fstype ~= "tmpfs" and m.fstype ~= "ramfs" and not m.ro
+  return not (dir:match("^/mnt/") or dir:match("^/media/")) or ST.on_removable(dir)
 end
 -- Custom rules also work with the downloaded list switched off.
 local function move_domain_lists(ctx)
@@ -662,6 +686,9 @@ local function move_domain_lists(ctx)
 end
 function STEP.data_dir(ctx)
   local d = ctx.draft.storage.data_dir
+  if ctx.draft.storage.preset == "year" and not ST.on_removable(d) then
+    return "failed", "Reconnect the USB drive before saving history."
+  end
   sys.exec("mkdir -p '" .. d .. "' 2>/dev/null")   -- (clean_draft allows no quote in it)
   local t = d .. "/.lookout-write-test"
   if not sys.writef(t, "ok") then return "failed", "Cannot write to " .. d .. "." end

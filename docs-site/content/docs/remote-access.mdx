@@ -18,12 +18,12 @@ Lookout listens on your LAN only and never opens a port on your WAN. To view the
 <Callout type="warn" title="Security rules">
   - **The Lookout access key is still required.** Remote access is a second lock, not a replacement.
   - **Never forward port 8080 on your WAN**, and do not use Cloudflare quick tunnels (`trycloudflare.com`), which expose a public URL without login.
-  - **After a sysupgrade**, OpenWrt removes added packages. Your Lookout settings survive, and **Settings → Remote access** offers a **Reinstall** button.
+  - **After a sysupgrade**, OpenWrt removes added packages. Your Lookout settings survive, and **Settings → Access & security → Remote access** offers a **Reinstall** button.
 </Callout>
 
 ## Guided setup from the dashboard
 
-On OpenWrt routers with a package manager, open **Settings → Remote access** and click **Set up** on either card.
+On OpenWrt routers with a package manager, open **Settings → Access & security → Remote access** and click **Set up** on either card.
 
 Lookout checks free memory (minimum 64 MB RAM), flash space, package feeds, TUN support, and the clock. Before changing anything, it lists each step with package sizes and asks you to approve package installs and firewall zones.
 
@@ -193,4 +193,4 @@ Because OpenWrt's `uhttpd` serves static files without a `Cache-Control` header,
 
 ## Vendor firmware without packages
 
-On standalone installs without a package manager (such as the Airtel AOT5222ZY), **Settings → Remote access** is read-only. You can run an official static `cloudflared` binary from `/etc/rc.local`; see the [Airtel AOT5222ZY guide](/docs/airtel-aot5222zy) for details.
+On standalone installs without a package manager (such as the Airtel AOT5222ZY), **Settings → Access & security → Remote access** is read-only. You can run an official static `cloudflared` binary from `/etc/rc.local`; see the [Airtel AOT5222ZY guide](/docs/airtel-aot5222zy) for details.

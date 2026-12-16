@@ -111,11 +111,11 @@
        'none' before the first rollup | a sentence), ins.at. map: true asks with map=1 (the router
        measures server locations only while the map is open) and always fetches; otherwise a reply
        younger than maxAge ms is reused, whichever page fetched it.
-     ins.hello() -> Promise<summary | false>   is there a cloud copy (the router's database
+     ins.hello() -> Promise<summary | false>   is there long history (USB, the router's database
        destination first, else the hosted Worker at /lt/)?
-     ins.days(n) -> Promise<{ days, out }>    the cloud copy's last n days
+     ins.days(n) -> Promise<{ days, out }>    older summaries for the last n days
      ins.merge(local, cloud)                  router days win (fresher); outages joined
-     ins.off                                  why there is no more than 35 days */
+     ins.range(view, n)                       only days and outages in the selected period */
 (() => {
 const arr = x => Array.isArray(x) ? x : [];
 const obj = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
@@ -994,7 +994,7 @@ function load(raw) {
     router: { model: str(r.model), soc: str(r.soc), firmware: str(r.firmware), kernel: str(r.kernel), hostname: str(r.hostname), uptime_s: num(r.uptime_s),
       cpu_pct: num(r.cpu_pct), load1: num(r.load1), temp_c: num(r.temp_c), mem_total_bytes: num(r.mem_total_bytes), mem_avail_bytes: num(r.mem_avail_bytes),
       conntrack: { count: num(ct.count), max: num(ct.max) }, cpu_hist: nums(r.cpu_hist), mem_hist: nums(r.mem_hist),
-      storage: arr(r.storage).map(obj).map(s => ({ role: str(s.role), path: str(s.path), tier: str(s.tier), mode: str(s.mode), fallback: !!s.fallback, total_bytes: num(s.total_bytes), free_bytes: num(s.free_bytes) })),
+      storage: arr(r.storage).map(obj).map(s => ({ role: str(s.role), path: str(s.path), tier: str(s.tier), mode: str(s.mode), history_days: num(s.history_days), fallback: !!s.fallback, total_bytes: num(s.total_bytes), free_bytes: num(s.free_bytes) })),
       self: obj(r.self), lan_ip: str(lanSeg.ip4) },
     wan: { ifname: str(w.ifname), phys_ifname: str(w.phys_ifname), proto: str(w.proto), up: w.up == null ? null : !!w.up, since: num(w.since), ip4: str(w.ip4), ip6: str(w.ip6),
       prefix6: str(w.prefix6), peer: str(w.peer), isp: str(w.isp), home_cc: str(w.home_cc), down_bps: num(w.down_bps), up_bps: num(w.up_bps), today_rx_bytes: num(w.today_rx_bytes),
@@ -1053,31 +1053,32 @@ function load(raw) {
   return D;
 }
 
-/* ---------- insights (op=ins) and the cloud copy's older days ---------- */
+/* ---------- insights (op=ins) and older days on USB or in the cloud ---------- */
 const CALL = () => (typeof window !== 'undefined' ? window : globalThis).LOOKOUT_CALL;
-const ins = { data: null, err: '', at: 0, rev: null, revMap: false, off: 'Add a database in Settings → Cloud sync to see more than 35 days' };
-let insBusy = null;
+const ins = { data: null, err: '', at: 0, rev: null, revMap: false };
+let insBusy = null, insEpoch = 0;
 ins.load = (o = {}) => {
   if (insBusy) return insBusy;
-  const wantMap = !!o.map;
+  const wantMap = !!o.map, epoch = insEpoch;
   if (ins.data && (!wantMap || ins.revMap) && Date.now() - ins.at < (o.maxAge || 0)) return Promise.resolve(ins);
   const C = CALL();
   const rev = ins.data && ins.revMap === wantMap ? ins.rev : null;
-  return insBusy = C.call('x', 'ins', null, wantMap ? { map: 1 } : null, { rev, onRev: r => { ins.rev = r; ins.revMap = wantMap; } })
-    .then(j => { if (j !== null) ins.data = obj(j); ins.err = ''; },
-      f => { if (f.kind !== 'auth') ins.err = f.code === 'no insights yet' ? 'none' : C.say(f); })
-    .then(() => { ins.at = Date.now(); insBusy = null; return ins; });
+  return insBusy = C.call('x', 'ins', null, wantMap ? { map: 1 } : null, { rev, onRev: r => { if (epoch !== insEpoch) return; ins.rev = r; ins.revMap = wantMap; } })
+    .then(j => { if (epoch !== insEpoch) return; if (j !== null) ins.data = obj(j); ins.err = ''; },
+      f => { if (epoch === insEpoch && f.kind !== 'auth') ins.err = f.code === 'no insights yet' ? 'none' : C.say(f); })
+    .then(() => { if (epoch === insEpoch) { ins.at = Date.now(); insBusy = null; } return ins; });
 };
-// The router keeps 35 days. Older days come from the cloud copy. First choice (plan 17.6): the router
-// reads them back from its database destination (Settings → Cloud sync; op=history), so this works on
-// the router's own address too. Otherwise the hosted Worker serves them at /lt/ on the dashboard's
-// Cloudflare address (worker/). Neither: only 35 days are offered.
+// Local ranges work without either remote endpoint. Shorter retention can
+// still use the router's database or the hosted history service for a year.
+const localDays = () => obj(ins.data).local_days || 0;
+ins.available = (n, source) => n <= 35 || n <= localDays() || !!(source && !source.local);
 const HC = { hello: null, hat: 0, days: null, from: '', dat: 0, src: '' };
 const isHello = j => j && typeof j.n === 'number';
 const cloud = (q, query) => { const C = CALL();
   return (HC.src === 'router' ? C.call('x', q, null, query) : C.call('lt', q, null, query))
     .catch(f => { throw f.kind === 'auth' ? f : new C.Failure('refused', HC.src !== 'router' && f.status === 403 ? 'cloud_signin' : 'cloud_down'); }); };
 ins.hello = () => {
+  if (localDays() >= 365) return Promise.resolve({ local: true });
   if (HC.hello && Date.now() - HC.hat < 600e3) return HC.hello; HC.hat = Date.now();
   const C = CALL();
   const lk = typeof window !== 'undefined' ? window.LK : null;
@@ -1088,18 +1089,90 @@ ins.hello = () => {
   return HC.hello = C.call('x', 'history_hello').then(j => { if (!isHello(j)) throw 0; HC.src = 'router'; return j; })
     .catch(tryLt);
 };
+async function older(from, archive, remote) {
+  const local = { days: {}, out: [] };
+  if (archive) {
+    let cursor = from;
+    const epoch = insEpoch;
+    do {
+      const page = await CALL().call('x', 'ins_archive', null, { from: cursor });
+      if (epoch !== insEpoch) return local;
+      Object.assign(local.days, obj(page.days));
+      local.out.push(...arr(page.out));
+      cursor = page.next;
+    } while (cursor);
+  }
+  if (!remote) return local;
+  const h = await cloud(HC.src === 'router' ? 'history' : 'days', { from });
+  return archive ? ins.merge(local, h) : h;
+}
+const dateKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const rangeStart = (n, t) => new Date(t.getFullYear(), t.getMonth(), t.getDate() - (n - 1));
 ins.days = n => {
-  const t = new Date(), d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - (n - 1));
-  const from = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  if (HC.days && HC.from <= from && Date.now() - HC.dat < 600e3) return HC.days;
-  HC.from = from; HC.dat = Date.now();
-  return HC.days = cloud(HC.src === 'router' ? 'history' : 'days', { from }).catch(e => { HC.days = null; throw e; });
+  const from = dateKey(rangeStart(n, new Date()));
+  const archive = !!obj(ins.data).archive, remote = n > localDays();
+  const source = [archive, remote, localDays()].join('/');
+  if (HC.days && HC.source === source && HC.from <= from && Date.now() - HC.dat < 600e3) return HC.days;
+  HC.from = from; HC.dat = Date.now(); HC.source = source;
+  const pending = older(from, archive, remote).catch(e => { if (HC.days === pending) HC.days = null; throw e; });
+  return HC.days = pending;
+};
+ins.clear = () => {
+  insEpoch++; insBusy = null;
+  ins.data = ins.rev = HC.days = HC.hello = null;
+  ins.at = 0; ins.err = '';
+};
+// Both views can change range or be cleared while a page is in flight.
+ins.refresh = async (view, opts, range) => {
+  if (view.busy) return false;
+  view.busy = true;
+  const epoch = insEpoch;
+  await ins.load(opts);
+  if (epoch !== insEpoch) return false;
+  view.data = ins.data; view.err = ins.err;
+  const source = await ins.hello();
+  if (epoch !== insEpoch) return false;
+  view.source = source;
+  let n;
+  do {
+    n = range();
+    if (n <= 35 || !ins.available(n, source)) break;
+    try {
+      const h = await ins.days(n);
+      if (epoch !== insEpoch) return false;
+      view.hist = h; view.hn = n; view.herr = '';
+    } catch (f) {
+      if (epoch !== insEpoch) return false;
+      view.hist = null; view.herr = CALL().say(f);
+    }
+  } while (range() !== n);
+  view.busy = false; view.at = Date.now();
+  return true;
+};
+ins.clearView = view => {
+  view.busy = false; view.at = 0; view.sig = view.herr = '';
+  view.data = view.source = view.hist = view.dev = null;
 };
 ins.merge = (X, h) => {
   if (!X || !h) return X;
   const days = Object.assign({}, obj(h.days), obj(X.days)), seen = new Set(arr(X.out).map(o => o[0] + '|' + o[2]));
   const out = arr(h.out).filter(o => Array.isArray(o) && !seen.has(o[0] + '|' + o[2])).concat(arr(X.out)).sort((a, b) => a[0] - b[0]);
   return Object.assign({}, X, { days, out });
+};
+// A cached year can serve shorter ranges. Keep device menus and downloads
+// within the same calendar dates as the chart, without changing the cache.
+ins.range = (view, n, today = new Date()) => {
+  const data = ins.merge(view.data, n > 35 && view.hist);
+  if (!data || !n) return data;
+  const start = rangeStart(n, today), from = dateKey(start), to = dateKey(today);
+  const days = Object.fromEntries(Object.entries(obj(data.days)).filter(([day]) => day >= from && day <= to));
+  const out = arr(data.out).filter(o => o[1] > start.getTime() / 1000 && o[0] <= today.getTime() / 1000);
+  return { ...data, days, out };
+};
+ins.status = (view, n) => {
+  if (!(n > 35)) return '';
+  if (view.herr) return view.herr + ' Showing recent days only.';
+  return !view.hist || view.hn < n ? 'Loading older days…' : '';
 };
 
 /* ---------- updates: api/x?op=update (lib/lookout/update.lua view()) and this browser's choices ----------

@@ -144,7 +144,7 @@ plus synthetic history, DNS stats, events and flows.
     --setup jio|ap|bare|airtel   first run: the dashboard is the setup wizard (www/setup.html) until
                      it is applied; setup code 7kq2m-9xd4w-fpr3t-zh8cn-v6jep2 (dev/mock_setup.py).
                      Without it, /api/setup/* still answers (state complete) for "Run setup again".
-  MOCK_INS=fresh|none, MOCK_WIFI=none, MOCK_LT=none work as before.
+  MOCK_INS=fresh|none|year (365 days on USB), MOCK_WIFI=none, MOCK_LT=none work as before.
 Writes refuse bad arguments as spool.validate does (dev/mock_spool.py). The answers are held to the
 router's by the contract examples (tests/contract/, dev/contract_test.py).
 Sign-in works like api.lua: POST op=login {key} or {handoff} sets an HttpOnly cookie, op=logout
@@ -1177,7 +1177,13 @@ def state():
         dom = rnd.choice(DOMS[d['ip4']])[0]
         FEED.append([int(t), d['ip4'], dom, 'tcp' if rnd.random() < .8 else 'udp', 443, rnd.randint(500, 9_000_000)]); del FEED[:-80]
     s['feed'] = [] if not flows_ok else [f[:5] + [f[5] if c['flow_bytes']['ok'] else None] for f in FEED]
-    s['days'] = [] if empty else [time.strftime('%Y-%m-%d', time.localtime(time.time() - i * 86400)) for i in range(6, -1, -1)]
+    for store in s['router'].get('storage', []):
+        if store['role'] == 'data':
+            store['history_days'] = 31
+            if os.environ.get('MOCK_INS') == 'year':
+                store.update(mode='usb', tier='usb', path='/mnt/sda1/lookout', history_days=365,
+                             total_bytes=32000000000, free_bytes=28400000000)
+    s['days'] = [] if empty else [time.strftime('%Y-%m-%d', time.localtime(time.time() - i * 86400)) for i in range(364 if os.environ.get('MOCK_INS') == 'year' else 6, -1, -1)]
     s['events'] = [] if empty else [e for e in EVENTS if (OPT['device'] == 'airtel' or e[2] not in ('ssh',)) and not (OPT.get('showcase') and e[2] == 'crash')]
     if c['adblock']['ok']: s['adblock'] = adstate()
     else: s.pop('adblock', None)
@@ -1465,9 +1471,22 @@ class H(SimpleHTTPRequestHandler):
             return self.j(200, {'managed': False,
                 'tailscale': {'installed': True, 'running': True, 'rss_kb': 24576, 'state': 'Running', 'version': '1.80.3', 'name': 'home-router.tail1234.ts.net', 'ip4': '100.101.102.103'},
                 'cloudflare': {'installed': True, 'running': True, 'rss_kb': 30112, 'connections': 4, 'version': '2025.1.0'}})
-        if op == 'ins':
+        if op in ('ins', 'ins_archive'):
+            archive = op == 'ins_archive'
+            start = q.get('from', [''])[0]
+            if archive and not re.fullmatch(r'\d{4}-\d\d-\d\d', start): return self.j(400, {'error': 'from=YYYY-MM-DD'})
+            year = os.environ.get('MOCK_INS') == 'year'
+            if archive and not year: return self.j(503, {'error': 'storage_read'})
             if os.environ.get('MOCK_INS') == 'none' or OPT.get('empty'): return self.j(404, {'error': 'no insights yet'})
-            o = ins()
+            if archive:
+                if 'usb' not in LT: LT['usb'] = ins(365, 33)['days']
+                days = LT['usb']
+                keys = sorted(k for k in days if k >= start)
+                o = {'days': {k: days[k] for k in keys[:31]}, 'out': []}
+                if len(keys) > 31: o['next'] = keys[31]
+            else:
+                o = ins()
+                if year: o.update(local_days=365, archive=True)
             for m in erased_devices:
                 for d in o['days'].values():
                     d.get('dev', {}).pop(m, None)
