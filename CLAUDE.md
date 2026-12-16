@@ -22,6 +22,9 @@ owner.
   CLI commands, settings, hardware profiles, or architecture must update the relevant pages in
   `docs-site/content/docs/` (and `docs/` or `docs-site/public/screens/` when applicable) in the
   same PR, then verify with `(cd docs-site && bun run build && bun run types:check)`.
+- Before opening any PR, add a short entry to `CHANGELOG.md` describing what changed.
+  Use the top `Unreleased` section unless the PR prepares a named release. Verify that
+  the entry is included in the PR diff.
 - Commit only when asked; the owner says when to push to main or open a PR.
 
 ## UI rulebook
