@@ -19,12 +19,239 @@ function check(what, got, want) {
 }
 const ok = (what, v) => check(what, !!v, true);
 
+{
+  const app = read("router/www/app.js");
+  const ctx = page(["device-rules.js", "identity.js"]);
+  const { classify, types, memory } = ctx.LOOKOUT_IDENTITY, rules = ctx.LOOKOUT_DEVICE_RULES;
+  const fixtures = json("tests/fixtures/device-types.json");
+  const schema = json("docs/schema/state.v2.schema.json").$defs.device_type.enum;
+  check("manual picker matches the state schema", Object.keys(types).sort(), schema.sort());
+  const icons = vm.runInNewContext(app.slice(app.indexOf("const ICON ="), app.indexOf("const svgI")) + "ICON");
+  for (const id of schema) ok(`device shape and example: ${id}`, icons[id] && fixtures.some(([, want]) => want === id));
+  for (const [input, want, confidence] of fixtures) {
+    const c = classify(input);
+    check(`device ${JSON.stringify(input)}`, c.ic, want);
+    if (confidence) check(`confidence ${JSON.stringify(input)}`, c.confidence, confidence);
+  }
+  const withoutMakers = { ...rules }; delete withoutMakers.makers;
+  const minimal = page(["identity.js"], { LOOKOUT_DEVICE_RULES: withoutMakers }).LOOKOUT_IDENTITY;
+  check("no maker table still detects devices by service", minimal.classify({ mdns: { services: ["printer"] } }).ic, "printer");
+  const prefixes = new Set();
+  for (const [maker, hint, list] of rules.makers) for (const p of list.split(" ")) {
+    ok(`unique universal prefix: ${p}`, /^[a-f0-9][048c][a-f0-9]{4}$/.test(p) && !prefixes.has(p));
+    prefixes.add(p);
+    const c = classify({ mac: p.match(/../g).join(":") + ":00:00:00" });
+    check(`maker: ${p}`, [c.maker, c.ic], [maker, hint || "unknown"]);
+  }
+  const device = { mac: "44:4F:8E:00:00:01", name: "downlight tv left" };
+  for (const prefix of ["44:4F:8E", "6c:29:90", "cc:40:85", "d8:a0:11", "24:0f:9b", "44:a6:42"]) {
+    check(prefix + " beats TV in name", classify({ mac: prefix + ":00:00:01", name: "tv" }).ic, /^(24|44:a6)/.test(prefix) ? "camera" : "light");
+  }
+  check("WiZ downlight", classify(device).ic, "light");
+  const blankMaker = classify({ mac: device.mac, mdns: { maker: "   " } });
+  check("blank maker preserves the manufacturer's type hint", [blankMaker.maker, blankMaker.ic], ["WiZ", "light"]);
+  check("a different reported maker suppresses the prefix hint",
+    classify({ mac: device.mac, mdns: { maker: "Other" } }).ic, "unknown");
+  check("unnamed device keeps its maker", classify({ mac: "60:32:b1:70:93:89" }).label, "TP-Link 70:93:89");
+  check("mDNS printer", classify({ ...device, mdns: { services: ["printer"] } }).ic, "printer");
+  check("manual type wins without replacing model", classify({ ...device, device_type: "plug", mdns: { model: "AppleTV14,1" } }).model, "AppleTV14,1");
+  check("independent clues", classify(device).reason, "Likely match from manufacturer and custom name");
+  const assets = page(["icons.js"]), logos = assets.LOOKOUT_BRAND;
+  for (const [maker] of rules.makers) {
+    const { brand } = classify({ mdns: { maker } });
+    ok(`bundled mark for ${maker}`, logos[brand]);
+  }
+  for (const [key, logo] of Object.entries(logos)) {
+    ok(`offline logo: ${key}`, logo.p && logo.c || logo.img?.startsWith("data:image/png;base64,") || logo.g && assets.LOOKOUT_GOOGLE_G);
+  }
+  for (const [input, expected] of [
+    [{ host: "iPhone" }, "apple"], [{ host: "coffee-machine" }, null],
+    [{ host: "PS5-123", mdns: { maker: "Sony" } }, "playstation"],
+    [{ host: "Galaxy-Tab-S8" }, "samsung"], [{ host: "OnePlus-Nord" }, "oneplus"],
+    [{ mdns: { maker: "Apple, Inc." } }, "apple"], [{ mdns: { model: "Google Nest Mini" } }, "google"],
+    [{ mac: "24:0F:9B:00:00:01", name: "Samsung TV" }, "hikvision"],
+    [{ apps: [["Apple", 8]] }, null], [device, "wiz"], [{ ...device, device_type: "light" }, null]
+  ]) check(`brand: ${JSON.stringify(input)}`, classify(input).brand, expected);
+  const renderContext = { window: assets, ICON: icons, deviceIcons: new Map(), esc: String };
+  const renderIcon = vm.runInNewContext(app.slice(app.indexOf("const svgI ="), app.indexOf("const appLogo =")) +
+    app.slice(app.indexOf("function customIcon("), app.indexOf("\n}", app.indexOf("function customIcon(")) + 2) + "\n" +
+    app.slice(app.indexOf("const defaultIcon ="), app.indexOf("/* ---------- state ----------")) + "\ndevIcon", renderContext);
+  const draw = (data, topology = false) => renderIcon({ mac: data.mac, _c: classify(data) }, 16, topology);
+  ok("PNG brand uses the right element for the view", draw(device).startsWith("<img ") && draw(device, true).startsWith("<image "));
+  ok("manual selection replaces a known brand", draw({ ...device, device_type: "plug" }).includes(icons.plug));
+  renderContext.deviceIcons.set(device.mac, "demo-_");
+  ok("custom icon overrides a brand and manual type in the list and topology",
+    draw(device).includes("data:image/png;base64,demo+/") && draw({ ...device, device_type: "plug" }, true).includes('<image class="user-icon'));
+  renderContext.deviceIcons.clear();
+  ok("unbundled maker falls back to type", draw({ host: "printer", mdns: { maker: "Unlisted" } }).includes(icons.printer));
+  ok("unknown maker and type use question mark", draw({ mac: "02:00:00:00:00:01" }).includes(icons.unknown));
+  ok("vector logo instead of laptop shape", draw({ host: "MacBookPro" }).includes(logos.apple.p));
+  const { deviceHeading, typeNote } = vm.runInNewContext(
+    app.slice(app.indexOf("const SVC ="), app.indexOf("const devIcon =")) +
+    app.slice(app.indexOf("function typeNote("), app.indexOf("const netOf =")) + "({ deviceHeading, typeNote })",
+    { devIcon: () => "", esc: String, netOf: () => "", vpnDv: () => null, away: () => false });
+  const light = { ...device, _c: classify(device) };
+  const heading = deviceHeading(light);
+  ok("type and maker open the editor without putting the reason in the header",
+    heading.includes('data-act="rename"') && heading.includes("Light · WiZ") && !heading.includes(light._c.reason));
+  const offline = deviceHeading({ offline: true, blocked: true, _c: classify({}) });
+  ok("offline header retains status and omits the separator for an unknown maker",
+    offline.includes("Offline") && offline.includes("Blocked") && !offline.includes("Unknown device ·"));
+  const override = { ...device, device_type: "plug" };
+  override._c = classify(override);
+  check("saved manual type is confirmed only for that choice", typeNote(override, light._c, "plug"), "Confirmed by you");
+  check("returning to Automatic explains the detected type", typeNote(override, light._c, "auto"), light._c.reason);
+  ok("a pending manual choice does not claim automatic evidence", !typeNote(light, light._c, "plug").includes(light._c.reason));
+  const speaker = { mdns: { model: "HomePod1,1", services: ["airplay", "raop"] } };
+  speaker._c = classify(speaker);
+  const note = typeNote(speaker, speaker._c, "auto");
+  ok("model and services remain in the editor", note.includes("HomePod1,1") && note.includes("Offers AirPlay") && !note.includes("AirPlay audio"));
+  let saved;
+  const store = { getItem: () => saved, setItem: (_, v) => { saved = v; }, removeItem: () => { saved = null; } };
+  const mac = "02:00:00:00:00:01", online = { mac, name: "Office", mdns: { services: ["printer"] } };
+  const gone = { mac, offline: true };
+  for (const missing of ["", undefined, "invalid", 42]) {
+    const detected = { ...online, mac: missing }, other = { mac: missing, offline: true };
+    memory(store).apply([detected, other], 0);
+    check("no shared type without a valid MAC: " + missing, [detected._c.ic, other._c.ic, !!saved], ["printer", "unknown", false]);
+  }
+  saved = JSON.stringify({ version: rules.version, entries: [["", { ic: "printer", time: 0 }]] });
+  const anonymous = { mac: "", offline: true };
+  memory(store).apply([anonymous], 1);
+  check("old empty keys are purged before lookup", [anonymous._c.ic, saved], ["unknown", null]);
+  memory(store).apply([online], 0);
+  ok("remember type, not name or model", saved && !saved.includes("Office"));
+  memory(store).apply([gone], 1000);
+  check("offline after reload", [gone._c.ic, gone._c.confidence], ["printer", "Likely"]);
+  memory(store).apply([gone], 86400000);
+  check("offline does not extend expiry", gone._c.ic, "unknown");
+  memory(store).apply([online], 0);
+  memory(store).apply([{ mac, private: true }], 1);
+  check("privacy removes remembered type", saved, null);
+  memory(store).apply([{ mac, host: "tv" }], 2);
+  check("never remember guesses", saved, null);
+  for (const [detail, expected] of [[{}, "unknown"], [{ host: "iPhone" }, "phone"], [{ mdns: { model: "iPad14,3" } }, "tablet"]]) {
+    memory(store).apply([online], 10);
+    const live = { mac, ...detail };
+    memory(store).apply([live], 11);
+    check("live evidence at a reused MAC: " + expected, live._c.ic, expected);
+    memory(store).apply([gone], 12);
+    check("the old type cannot reappear offline: " + expected, gone._c.ic, expected === "tablet" ? "tablet" : "unknown");
+  }
+  check("offline evidence beats a remembered type", classify({ mac, offline: true, host: "iPhone" }, "printer").ic, "phone");
+}
+
+{
+  const app = read("router/www/app.js");
+  const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+  let now = 0, reads = 0, resolveRead, saved;
+  const status = { textContent: "" };
+  const ctx = page([], {
+    Date: { now: () => now }, $: () => status, S: { sel: "m" }, D: { byMac: { m: { mac: "m", _c: { label: "Device" } } } },
+    document: { querySelector: () => null }, prep() {}, render() {}, toast() {}, failed(e) { throw e; },
+    ask: async () => ({ name: "Office", device_type: "printer", icon: "local" }),
+    call: async (_, op, body) => {
+      if (op === "rename") { saved = body; return; }
+      if (++reads === 1) throw Error("network");
+      return new Promise(resolve => { resolveRead = resolve; });
+    }
+  });
+  const api = vm.runInContext(part("let deviceIcons =", "function customIcon(") +
+    part("async function act(kind)", "document.addEventListener('click'") +
+    "({ loadDeviceIcons, act, deviceIcons, pending: () => iconRequest })", ctx);
+  await api.act("rename");
+  check("a failed icon request cannot block a rename", saved?.name, "Office");
+  saved = null;
+  api.deviceIcons.clear();
+  now = 29000; api.loadDeviceIcons();
+  check("failed icon reads back off", reads, 1);
+  now = 30000; api.loadDeviceIcons();
+  check("the next eligible poll retries without sign-in", reads, 2);
+  const edit = api.act("rename");
+  await new Promise(resolve => setImmediate(resolve));
+  check("a pending icon fetch cannot block a rename", saved?.name, "Office");
+  check("opening the editor shares an in-flight read", reads, 2);
+  resolveRead({ icons: { m: "old", other: "saved" } });
+  await edit; await api.pending();
+  check("a late response preserves new uploads", [...api.deviceIcons], [["m", "local"], ["other", "saved"]]);
+  now += 60000; api.loadDeviceIcons();
+  check("successful icon loads stay cached", reads, 2);
+}
+
 // a page-like context: window is the global; fetch is whatever the test sets
 function page(files, extra = {}) {
   const ctx = { console, setTimeout, clearTimeout, URLSearchParams, Date, ...extra };
   ctx.window = ctx; vm.createContext(ctx);
   for (const f of files) vm.runInContext(read(`router/www/${f}`), ctx, { filename: f });
   return ctx;
+}
+
+/* ---------- device refresh and history ---------- */
+{
+  const app = read("router/www/app.js");
+  const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+  const handlers = {}, timers = new Set();
+  const listen = (name, fn) => { handlers[name] = fn; };
+  const P = page(["call.js"], {
+    addEventListener: listen, $: () => ({ addEventListener: listen, hidden: true, querySelector: () => null }),
+    setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn),
+    AbortController, S: {}, D: { byMac: {} }, DAYC: {}, deviceRates: new Map()
+  });
+  const pressed = vm.runInContext(part("let pressed =", "function drawList()") + "() => pressed", P);
+  handlers.pointerdown({ pointerId: 1 });
+  handlers.pointerdown({ pointerId: 2 });
+  handlers.pointerup({ pointerId: 1 });
+  check("devices: ignore a different pointer's release", pressed(), 2);
+  for (const expire of timers) expire();
+  check("devices: a lost release eventually allows refresh", pressed(), null);
+  for (const event of ["pointerup", "pointercancel", "blur"]) {
+    handlers.pointerdown({ pointerId: 3 });
+    handlers[event]({ pointerId: 3 });
+    check("devices: release and clear timer on " + event, [pressed(), timers.size], [null, 0]);
+  }
+
+  P.call = P.LOOKOUT_CALL.call;
+  vm.runInContext(part("let historyRequest =", "function deviceRecords("), P);
+  for (const phase of ["headers", "body"]) {
+    let signal;
+    P.fetch = (_, init) => {
+      signal = init.signal;
+      const stall = () => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+      return phase === "headers" ? stall() : { ok: true, status: 200, json: stall };
+    };
+    const pending = P.readDeviceDay(phase);
+    await Promise.resolve();
+    for (const expire of timers) expire();
+    await pending;
+    ok("activity: abort stalled " + phase + " without caching empty data", signal.aborted && P.DAYC[phase]._err);
+  }
+  const reads = [];
+  P.fetch = (_, init) => new Promise(resolve => { reads.push({ resolve, signal: init.signal }); });
+  const old = P.readDeviceDay("old");
+  P.resetRecords();
+  ok("activity: changing range cancels the outstanding read", reads[0].signal.aborted);
+  const current = P.readDeviceDay("current");
+  const response = { ok: true, status: 200, json: async () => ({ dev: { a: 1 } }) };
+  reads[0].resolve(response);
+  await old;
+  check("activity: obsolete responses cannot refill the cache", P.DAYC.old, undefined);
+  P.readDeviceDay("duplicate");
+  check("activity: an obsolete response cannot release the new request", reads.length, 2);
+  reads[1].resolve(response);
+  await current;
+  check("activity: a new range succeeds after a timeout and cancellation", [P.DAYC.current.dev, timers.size], [{ a: 1 }, 0]);
+
+  const notices = [];
+  let polls = 0;
+  Object.assign(P, {
+    ask: async () => true, drawDetail() {}, identity: { forget() {} }, poll: () => polls++,
+    failed: f => notices.push(P.LOOKOUT_CALL.say(f)), toast: message => notices.push(message),
+    fetch: async () => ({ ok: false, status: 400, json: async () => ({ error: "erase_days_incomplete" }) })
+  });
+  vm.runInContext(part("const privacyPending =", "async function act("), P);
+  await P.devicePrivacy({ mac: "a", _c: { label: "Device" } });
+  check("erase: partial erasure invalidates cached days and refreshes state", [P.DAYC, polls], [{}, 1]);
+  ok("erase: only the incomplete erasure warning appears", notices.length === 1 && notices[0].includes("daily files"));
 }
 
 /* ---------- coverage ---------- */
@@ -275,6 +502,10 @@ function wizard(routes, hash, saved, state = null, tag = null) {
   const M = page(["model.js"]).LOOKOUT_MODEL;
   const D = M.load(json("tests/golden/airtel-v2/loop/run/state.json"));
   const [a, b] = D.devices;
+  check("search and name sort before classification", M.filterDevices([a, b], ":", "name").length, 2);
+  const raw = json("tests/golden/airtel-v2/loop/run/state.json");
+  Object.assign(raw.devices[0], { private: true, device_type: "camera" });
+  check("private devices ignore type overrides from earlier firmware", M.load(raw).devices[0].device_type, null);
   a._c = { label: "Zebra", kind: "Computer" };
   b._c = { label: "Apple", kind: "Phone" };
   a.last_seen = 100; b.last_seen = 50;
@@ -878,8 +1109,6 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
       check("ui: Channels counts and warns about the devices on this router's own radio only, and keeps your access points apart from the neighbours",
         [/const devCount = b => \{[^\n]*d\.link === 'wifi' && !d\.node && d\.band === b/.test(chs), /d\.me && d\.link === 'wifi' && !d\.node && d\.band === b/.test(chs),
          /hit = N\.filter/.test(chs) && /N = nbs\(R\)/.test(chs), /Your access points \(\$\{Y\.length\}\)/.test(chs), /uses'\} \$\{c\.cs\.length > 1 \? 'these channels' : 'this channel'\} too/.test(chs)], [true, true, true, true, true]);
-      check("ui: a device with no name is called by its maker (TP-Link 70:93:89), never 'Device' when the maker is known",
-        [/\$\{MAKER\[OUI\[\(d\.mac \|\| ''\)\.slice\(0, 8\)\]\] \|\| 'Device'\} \$\{d\.mac\.slice\(-8\)\}/.test(app), /tplink: 'TP-Link'/.test(app)], [true, true]);
       check("ui: the device page names its access point twice at most (the line under the name, the path), a wired one behind it as on it, cable port lan2",
         [/<span>Access point<b>/.test(app), /wired && d\.node \? hop\(svgI\('ap'\), esc\(apName\(d\)\), d\.port \? `Cable, port \$\{esc\(d\.port\)\}`/.test(app), /`Wired\$\{d\.node \? `, on \$\{apName\(d\)\}` : ''\}/.test(app)], [false, true, true]);
       check("ui: the Wi-Fi page measures from the access point a device is on and saves which one", [/W\.meas\.node = s\.node \|\| null/.test(wf), /\.\.\.\(m\.node \? \{ node: m\.node \} : \{\}\)/.test(wf), /measured by \$\{esc\(apNm\(sta\.node\)\)\}/.test(wf)], [true, true, true]);
@@ -1407,6 +1636,53 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
     const slug = v => v in arms ? arms[v] : arms["*"] === "$1" ? v : undefined;
     check(`${f}: slug() gives SLUG's address for every view`, Object.keys(SLUG).map(slug), Object.values(SLUG));
   }
+}
+
+{
+  const M = page(["model.js"]).LOOKOUT_MODEL;
+  const d = { mac: "aa", roams: [[300, "a", "b"], [900, "b", "a"]] };
+  const log = M.deviceLog(d, [{ ts: 301, kind: "roam", who: "aa" }, { ts: 500, who: "bb" }], id => id);
+  check("device logs merge the same move once and keep other devices out", log.map(e => e.ts), [900, 301]);
+  const days = [{ app: { Music: 2 }, ab: { Music: 400 }, flw: [[25, "Music", "music.example", "203.0.113.2", "tcp", 443, 300, 100]] },
+    { app: { Music: 9 }, flw: [[75, "", "", "203.0.113.2", "udp", 443, 70, 20]] }];
+  check("historical bytes and lookups have different units", M.deviceActivity(days, "apps"), [{ name: "Music", queries: 11, bytes: 400 }]);
+  check("no made-up domain history", M.deviceActivity(days, "domains"), []);
+  check("remote destination data totals both directions", M.deviceActivity(days, "destinations"), [{ name: "203.0.113.2", bytes: 490 }]);
+  const legacy = [{ dst2: {}, flw: [[25, "", "host.example", "192.168.1.2", "tcp", 443, 7, 5]] }];
+  check("legacy source address is not a destination", M.deviceActivity(legacy, "destinations"), [{ name: "host.example", bytes: 12 }]);
+  check("legacy source address hidden in connection row", M.deviceActivity(legacy, "flows")[0].ip, "");
+  check("sample order and host fallback", M.deviceActivity(days, "flows").map(r => r.name), ["203.0.113.2", "music.example"]);
+}
+
+{
+  const M = page(["model.js"]).LOOKOUT_MODEL;
+  const d = { down_bps: 0, up_bps: 100 };
+  const prior = M.sampleRates([], d, 10);
+  check("zero download is measured", prior, [{ ts: 10, down: 0, up: 100 }]);
+  check("duplicate snapshot replaces one point", M.sampleRates(prior, d, 10), prior);
+  check("missing samples leave gaps", M.sampleRates(prior, {}, 70)[1], { ts: 70, down: null, up: null });
+  check("discard readings older than a minute", M.sampleRates(prior, d, 71).length, 1);
+  for (const state of ["private", "offline"])
+    check("forget samples once " + state, M.sampleRates(prior, { ...d, [state]: true }, 11), []);
+
+  const root = { self: true }, garage = { parent: { node: "root" } };
+  const office = { parent: { node: "garage", port: "lan3" } };
+  const nodes = { office, garage, root };
+  check("parent owns the port and router appears only once", M.upstreamAps(office, nodes), [{ node: garage, port: "lan3" }]);
+  check("missing upstream AP", M.upstreamAps(office, {}), []);
+  garage.parent.node = "office";
+  check("ignore AP cycles", M.upstreamAps(office, nodes).length, 1);
+
+  const source = [{ name: "Unmeasured", ts: 3 }, { name: "Host 10", app: "Music", ts: 1, bytes: 0 },
+    { name: "Host 2", ip: "192.0.2.5", port: 443, proto: "TCP", ts: 2, bytes: 8 }];
+  const names = (q, sort) => M.filterRecords(source, q, sort).map(r => r.name);
+  check("sort measured zero above unknown", names("", "bytes"), ["Host 2", "Host 10", "Unmeasured"]);
+  check("case insensitive app search", names(" MUSIC ", "name"), ["Host 10"]);
+  check("natural ordering", names("host", "name"), ["Host 2", "Host 10"]);
+  for (const q of ["443", "tcp", "192.0.2"]) check("search connection " + q, names(q, "name"), ["Host 2"]);
+  check("search event text", M.filterRecords([{ text: "Moved to Office" }], "office", "oldest").length, 1);
+  check("chronological ordering", names("", "oldest"), ["Host 10", "Host 2", "Unmeasured"]);
+  check("paused source order survives sorting", source.map(r => r.ts), [3, 1, 2]);
 }
 
 console.log(failed ? `ui: ${failed} of ${n} failed` : `ui: ${n} passed`);

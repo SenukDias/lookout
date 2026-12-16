@@ -34,10 +34,26 @@ local function sys_step(st, ctot, cidle, mt, ma, up_s)
   local ncl = 0; for _ in pairs(st) do ncl = ncl + 1 end; H.minute.clients = math.max(H.minute.clients, ncl)
   ring(rsys.cpuh, r1(cpu_pct), 60); ring(rsys.memh, mt > 0 and r1((mt - ma) / mt * 100) or 0, 60)
   local dp = data_path()
-  if L.tickn % 30 == 1 then
+  if L.tickn % 5 == 1 then
+    rsys.self_kb = SP.rss("self")
+    local hpid = (readf(RUN .. "/httpd.pid") or ""):match("%d+") or rsys.httpd_pid
+    local httpd_kb = hpid and SP.rss(hpid) or 0
+    if httpd_kb == 0 then
+      hpid = nil
+      for _, p in ipairs(sys.ls("/proc")) do
+        if p:match("^%d+$") then
+          local cmd = readf("/proc/" .. p .. "/cmdline") or ""
+          if cmd:find("uhttpd", 1, true) and cmd:find("lookout", 1, true) then hpid = p; break end
+        end
+      end
+      rsys.httpd_pid = hpid
+      if hpid then httpd_kb = SP.rss(hpid) end
+    end
+    rsys.httpd_kb = httpd_kb
+  end
+  if L.tickn % 15 == 1 then
     local paths = dp == "/tmp" and { "/tmp" } or { dp, "/tmp" }
     rsys.storage = L.probes.system:storage(paths)
-    rsys.self_kb = SP.rss("self"); rsys.httpd_kb = SP.rss((readf(RUN .. "/httpd.pid") or ""):match("%d+"))
   end
   if L.tickn % 150 == 1 then rsys.data_kb = sys.dirkb(dp); rsys.tmp_kb = sys.dirkb(RUN) end
   -- flash writes so far today, per data-dir file (plan 9.3); RAM only, never in replay

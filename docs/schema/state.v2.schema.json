@@ -30,7 +30,7 @@
         "string",
         "null"
       ],
-      "description": "Running lookout release version (X.Y.Z) read from VERSION when installed; absent in dev/replay."
+      "description": "Running lookout version (X.Y.Z or X.Y.Z.N for a test build) read from VERSION when installed; absent in dev/replay."
     },
     "ts": {
       "$ref": "#/$defs/ts"
@@ -554,6 +554,7 @@
             "null"
           ]
         },
+        "deny": { "type": "array", "items": { "type": "string" } },
         "allow": {
           "type": "array",
           "items": {
@@ -1254,6 +1255,7 @@
         {
           "type": "object",
           "properties": {
+            "category": { "type": "integer", "minimum": 1, "maximum": 99 },
             "name": {
               "type": [
                 "string",
@@ -1752,6 +1754,7 @@
         "inactive_ms": {
           "$ref": "#/$defs/bytes"
         },
+        "latency_ms": { "type": "number", "minimum": 0 },
         "connected_s": {
           "$ref": "#/$defs/count"
         },
@@ -1802,9 +1805,13 @@
         }
       }
     },
+    "device_type": {
+      "enum": ["pc", "laptop", "phone", "tablet", "tv", "light", "camera", "speaker", "plug", "climate", "console", "printer", "server", "gw", "iot", "wearable", "vacuum", "appliance", "media", "hub", "sensor", "lock", "network", "storage", "board", "vehicle", "energy", "audio", "reader"]
+    },
     "device": {
       "type": "object",
       "properties": {
+        "device_type": { "$ref": "#/$defs/device_type" },
         "mac": {
           "$ref": "#/$defs/mac"
         },
@@ -2088,6 +2095,7 @@
     "offline": {
       "type": "object",
       "properties": {
+        "device_type": { "$ref": "#/$defs/device_type" },
         "mac": {
           "$ref": "#/$defs/mac"
         },
@@ -2230,7 +2238,7 @@
         },
         "dev": {
           "type": "string",
-          "description": "set up outside lookout: the device it uses (tun0, wg0, tailscale0)"
+          "description": "Network interface for managed or external connections (lkvpn1, tun0, wg0, tailscale0)"
         },
         "why": {
           "enum": ["ts_off", "other_exit", "not_set"],
@@ -2252,6 +2260,10 @@
           "$ref": "#/$defs/ts",
           "description": "when it entered this state (as lookoutd saw it)"
         },
+        "ip4": { "type": "string" },
+        "endpoint": { "type": "string" },
+        "down_bps": { "type": "number", "minimum": 0 },
+        "up_bps": { "type": "number", "minimum": 0 },
         "handshake": {
           "$ref": "#/$defs/ts",
           "description": "WireGuard: the last handshake; absent: none yet"

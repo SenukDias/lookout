@@ -1,6 +1,6 @@
 -- router/ap-listen.lua, the live join/leave feed's helper: against tests/lib/fake-ap-http.lua (a
 -- stock access point's web server as the helper sees it: sign-in, system info, event streams
--- chunked as uhttpd sends them, refusals as HTTP 200 + JSON) and, in the 25.12 image, against the
+-- chunked as uhttpd sends them, refusals as HTTP 200 + JSON) and, in both test images, against the
 -- real ubusd, rpcd and uhttpd-mod-ubus with hostapd objects that notify (tests/lib/fake-ap.uc).
 -- Spool, reconnects and back-off, session renewal, the refusal that means "no permission", the
 -- address check, the caps, a restart of the access point, a clean stop; and what it costs.
@@ -318,12 +318,12 @@ T.test("ap-listen: what it costs (memory and CPU, measured)", function()
   T.ok(rss and rss < 8192)
 end)
 
------------------------------------------------------------------- the real daemons (25.12: hostapd objects that notify)
+------------------------------------------------------------------ the real daemons (hostapd objects that notify)
 T.test("ap-listen: real uhttpd: the stream with ':subscribe', needs_permission without it", function()
   if not T.readf("/.dockerenv") then T.skip("not in a container") end
   if T.sh("id -u"):match("^%d+") ~= "0" then T.skip("not root") end
   for _, c in ipairs({ "ubusd", "rpcd", "uhttpd", "ucode", "uci" }) do if T.sh("command -v " .. c .. " 2>/dev/null") == "" then T.skip(c .. " not installed") end end
-  if os.execute("ucode -e \"require('uloop')\" >/dev/null 2>&1") ~= 0 then T.skip("no ucode uloop (24.10): hostapd objects that notify need it") end
+  if os.execute("ucode -e \"require('uloop')\" >/dev/null 2>&1") ~= 0 then T.skip("the simulated access point needs ucode-mod-uloop to send events") end
   local tmp = T.tmpdir()
   local sock, p = tmp .. "/ubus.sock", port()
   os.execute("mkdir -p " .. tmp .. "/www " .. tmp .. "/run " .. tmp .. "/pass /var/run/ubus /var/lock")
@@ -376,7 +376,14 @@ T.test("ap-listen: real uhttpd: the stream with ':subscribe', needs_permission w
     emit("phy0-ap0", "deauth", { address = "02:00:5e:40:00:12", ifname = "phy0-ap0" })
     T.ok(wait(function() local s = spool(); return s and s.seq >= 2 end, 4), "events arrive")
     local s = spool()
-    T.eq(s.events[1].k, "join"); T.eq(s.events[1].i, "phy1-ap0"); T.eq(s.events[2].r, "left"); T.eq(s.events[2].i, "phy0-ap0")
+    -- Each interface has its own stream. Either socket can become readable first.
+    T.eq(#s.events, 2)
+    local by_iface = {}
+    for _, event in ipairs(s.events) do by_iface[event.i] = event end
+    local join, leave = by_iface["phy1-ap0"], by_iface["phy0-ap0"]
+    T.ok(join and leave, "one event from each interface")
+    T.eq(join.k, "join"); T.eq(join.m, "02:00:5e:40:00:11")
+    T.eq(leave.k, "leave"); T.eq(leave.m, "02:00:5e:40:00:12"); T.eq(leave.r, "left")
     T.ok(not T.readf(tmp .. "/run/ap/attic.live"):find("02:00:5e:40:00:21", 1, true), "the probe was dropped")
   end)
   cleanup()

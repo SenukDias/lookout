@@ -45,9 +45,40 @@ function M.uptime() return tonumber((readf("/proc/uptime") or ""):match("^(%S+)"
 
 function M.loadavg() return (readf("/proc/loadavg") or ""):match("^(%S+)") end
 
+local function parse_temp(raw)
+  local v = tonumber((raw or ""):match("^%s*(%-?%d+%.?%d*)") or "")
+  if not v then return nil end
+  if v >= 200 or v <= -200 then v = math.floor(v / 100 + 0.5) / 10 end
+  if v > -40 and v < 200 and v ~= 0 then return v end
+  return nil
+end
+
 function M.temp()
-  local v = tonumber((readf("/sys/class/thermal/thermal_zone0/temp") or ""):match("^%s*(%-?%d+)") or "")
-  return v and math.floor(v / 100 + 0.5) / 10 or nil
+  local best
+  local zones = sys.ls and sys.ls("/sys/class/thermal") or {}
+  if #zones == 0 then zones = { "thermal_zone0", "thermal_zone1", "thermal_zone2", "thermal_zone3" } end
+  for _, z in ipairs(zones) do
+    if z:match("^thermal_zone%d+$") then
+      local v = parse_temp(readf("/sys/class/thermal/" .. z .. "/temp"))
+      if v and (not best or v > best) then best = v end
+    end
+  end
+  if best then return best end
+  local hwmons = sys.ls and sys.ls("/sys/class/hwmon") or {}
+  if #hwmons == 0 then hwmons = { "hwmon0", "hwmon1", "hwmon2", "hwmon3" } end
+  for _, h in ipairs(hwmons) do
+    if h:match("^hwmon%d+$") then
+      local dir = "/sys/class/hwmon/" .. h
+      local entries = sys.ls and sys.ls(dir) or { "temp1_input", "temp2_input" }
+      for _, f in ipairs(entries) do
+        if f:match("^temp%d+_input$") then
+          local v = parse_temp(readf(dir .. "/" .. f))
+          if v and (not best or v > best) then best = v end
+        end
+      end
+    end
+  end
+  return best
 end
 
 function M.cpus()

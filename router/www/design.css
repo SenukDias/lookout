@@ -37,6 +37,10 @@
 
 /* surfaces: cards are a 1 px border on the card tone, 12 px corners */
 [data-redesign] .card,[data-redesign] :is(#v-clients,#v-topo,#v-flows) .card,[data-redesign] .keycard,[data-redesign] .dlgc{border-radius:12px}
+:root[data-redesign] svg.brand{flex:none}
+:root[data-redesign] img.bimg{object-fit:contain}
+:root[data-redesign][data-theme="dark"] .bimg.wiz{filter:brightness(0) invert(1)}
+:root[data-redesign] #v-clients .dtitle p{margin-top:4px;line-height:1.4;overflow-wrap:anywhere}
 [data-redesign] :is(#v-clients,#v-topo,#v-flows) .card{box-shadow:0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.04)}
 [data-redesign][data-theme="dark"] :is(#v-clients,#v-topo,#v-flows) .card{box-shadow:0 0 0 1px var(--line)}
 [data-redesign] .nv .kv > div,[data-redesign] .nv .hb2 > div{border-top:0}
@@ -95,7 +99,7 @@
 [data-redesign] .nv .xin[aria-invalid="true"]{border-color:var(--red)}
 
 /* badges: 6 px, tinted fill at 8 % (16 % dark) with the stronger text tone */
-[data-redesign] :is(.tag,.nv .beta,#v-logs .tagx,#v-sync .lv){border-radius:6px; font-weight:500}
+[data-redesign] :is(.tag,.nv .beta,#v-logs .tagx){border-radius:6px; font-weight:500}
 [data-redesign] .nv .beta{background:var(--blue-soft); color:var(--blue)}
 [data-redesign] .tag{background:var(--soft); color:var(--t2); box-shadow:inset 0 0 0 1px var(--line)}
 
@@ -139,9 +143,6 @@
 
 /* disabled is one opacity everywhere */
 [data-redesign] .nv .meas .btn2:disabled,[data-redesign] #v-sync .acts .btn2[disabled],[data-redesign] #v-remote .btn2:disabled{opacity:.64}
-
-/* Sync: a chosen destination or level is the selected toggle item (border + quiet fill), not a blue slab */
-[data-redesign] #v-sync :is(.sk,.lvl).on{background:var(--soft); box-shadow:inset 0 0 0 1px var(--line-2)}
 
 /* Devices: secondary actions (Rename, Connections...) are standard outline buttons */
 [data-redesign] #v-clients .btn:not(.pri):not(.dngf){border:1px solid var(--line-2); background:var(--card); box-shadow:0 1px 2px rgba(0,0,0,.05)}
@@ -353,7 +354,7 @@
 :root[data-redesign] #v-clients .icbtn:disabled{opacity:.64; cursor:default}
 :root[data-redesign] #v-clients .listtools :is(.search,.field){height:32px; margin:0}
 :root[data-redesign] #v-clients .listtools .search{flex:1; min-width:0}
-:root[data-redesign] #v-clients .listtools .field{width:auto; max-width:50%; padding-inline:8px; font:inherit}
+:root[data-redesign] #v-clients .listtools .field{width:auto; max-width:50%; padding-inline-start:8px; font:inherit}
 :root[data-redesign] #v-clients .deviceempty:not([hidden]){display:grid; justify-items:center; gap:var(--s2, 8px); text-align:center; color:var(--t2); padding:var(--s8, 32px) var(--s4, 16px)}
 :root[data-redesign] #v-clients .deviceempty b{color:var(--t1)}
 :root[data-redesign] #v-clients .deviceempty .btn{min-height:32px}
@@ -361,7 +362,7 @@
 :root[data-redesign] #v-flows .flowfilters{display:flex; gap:var(--s2, 8px); align-items:center}
 :root[data-redesign] #v-flows .flowfilters :is(.search,.field){height:32px; margin:0}
 :root[data-redesign] #v-flows .flowfilters .search{flex:1; min-width:0; max-width:264px}
-:root[data-redesign] #v-flows .flowfilters .field{width:auto; max-width:45%; padding-inline:8px; font:inherit}
+:root[data-redesign] #v-flows .flowfilters .field{width:auto; max-width:45%; padding-inline-start:8px; font:inherit}
 :root[data-redesign] #v-flows .flowempty{display:grid; justify-items:center; gap:var(--s2, 8px)}
 :root[data-redesign] #v-flows .flowempty b{color:var(--t1)}
 :root[data-redesign] #v-flows .flowempty .btn{min-height:32px}
@@ -425,6 +426,28 @@
 [data-redesign] #updDlg .dlgc > .updn{flex:0 1 auto; max-height:28rem; min-height:4.5rem}
 @media (max-width:600px){ [data-redesign] #updDlg{margin-top:16px} }
 
+/* Keep the arrow inside the field and leave space for the selected value. */
+:root[data-redesign] select:is(.field,.ssel,.vsel,.xsel,#v-sync .xin){
+  appearance:none; -webkit-appearance:none; text-overflow:ellipsis; padding-right:32px;
+  background-repeat:no-repeat; background-position:right 12px center; background-size:10px 6px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23878790' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+[data-redesign] select:enabled{cursor:pointer}
+@media (forced-colors:active){
+  :root[data-redesign] select:is(.field,.ssel,.vsel,.xsel,#v-sync .xin){appearance:auto; -webkit-appearance:auto; background-image:none}
+}
+
+/* Device editor */
+[data-redesign] #dlg.device-edit{margin:auto}
+[data-redesign] #dlg.device-edit .dlgc{grid-template-columns:minmax(0,1fr); max-height:calc(100dvh - 32px); overflow:auto}
+[data-redesign] #dlgIcon{display:grid; gap:6px}
+[data-redesign] #dlgIcon .icon-row{display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+[data-redesign] #iconPreview{display:grid; place-items:center; width:44px; height:44px; background:var(--soft); border-radius:10px}
+[data-redesign] img.user-icon{border-radius:20%; flex:none}
+[data-redesign] #dlg.device-edit .btn{height:36px}
+[data-redesign] #dlgTypeNote:empty,[data-redesign] #iconStatus:empty{display:none}
+[data-redesign] #iconRemove{min-height:36px; color:var(--t2)}
+[data-redesign] #iconRemove:hover{color:var(--red-t)}
+
 /* the confirm dialog's list of what a choice changes (ask({ list })) */
 [data-redesign] .dlgl{display:grid; grid-template-columns:auto 1fr; gap:8px 16px; margin:0; font-size:13px; line-height:1.4}
 [data-redesign] .dlgl[hidden]{display:none}
@@ -467,11 +490,6 @@
 /* Logs: soften redundant Warning/Crash inline pills & keep Settings link clearly blue */
 [data-redesign] #v-logs .tagx{background:none; box-shadow:none; padding:0 4px 0 0; font-weight:600; font-size:12px}
 [data-redesign] #v-logs .nod .linkbtn.blue{color:var(--blue); font-weight:500}
-/* Cloud sync: soften nested card borders & calm strikethrough color on privacy guarantees */
-[data-redesign] #v-sync .sk.on{box-shadow:none; background:var(--soft)}
-[data-redesign] #v-sync .lvl{box-shadow:none; background:var(--inset)}
-[data-redesign] #v-sync .lvl.on{background:var(--soft); box-shadow:inset 0 0 0 1px var(--line-2)}
-[data-redesign] #v-sync .a-prev del{text-decoration-color:var(--t3); color:var(--t2)}
 /* The read-only connection does not depend on the built-in blocker probe. */
 [data-redesign] #sAd #agLink:not([hidden]){display:grid !important; gap:12px; border-top:1px solid var(--hair); padding:14px 0; font-size:13px; line-height:18px; overflow-wrap:anywhere}
 [data-redesign] #agTitle{font-size:13px; line-height:18px; font-weight:500; margin:0 0 4px}
@@ -487,8 +505,7 @@
 [data-redesign] #agLink #agError:empty{display:none}
 
 /* Settings: native select control matching the shared 8px / 32px (36px phone) control tokens */
-:root[data-redesign] #v-settings .ssel{height:32px; min-width:190px; max-width:260px; padding:0 30px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); text-overflow:ellipsis;
-  appearance:none; -webkit-appearance:none; cursor:pointer; background:var(--card) no-repeat right 10px center / 10px 6px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2371717A' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+:root[data-redesign] #v-settings .ssel{height:32px; min-width:190px; max-width:260px; padding:0 32px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); background-color:var(--card)}
 :root[data-redesign][data-theme="dark"] #v-settings .ssel{background-color:rgba(255,255,255,.035)}
 :root[data-redesign] #v-settings .ssel:hover{background-color:var(--soft)}
 :root[data-redesign] #v-settings .ssel:focus-visible{outline:2px solid var(--blue); outline-offset:1px}
@@ -497,3 +514,120 @@
   :root[data-redesign] #v-settings .ssel{height:36px; font-size:16px; width:100%; max-width:100%}
 }
 
+/* Devices: keep the actions in the same place across all four sections. */
+[data-redesign] #detail .devsection:not([hidden]){display:contents}
+[data-redesign] #detail .devsection[hidden]{display:none}
+[data-redesign] #detail .devtabs{display:flex;gap:4px;align-self:flex-start;max-width:100%;flex:none}
+[data-redesign] #detail .devtabs button{background:none;color:var(--t2);border:0;border-radius:8px;font:inherit;font-size:13px;font-weight:500;min-height:32px;padding:0 14px;cursor:pointer}
+[data-redesign] #detail .devtabs button:hover{background:var(--hover);color:var(--t1)}
+[data-redesign] #detail .devtabs button[aria-pressed=true]{background:var(--soft);color:var(--t1);font-weight:600}
+[data-redesign] #detail .records{padding:16px 20px 8px}
+[data-redesign] #detail .recbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:12px}
+[data-redesign] #detail .recbar select{max-width:50%;min-width:0;font-size:13px;padding:0 8px}
+[data-redesign] #detail .records ul{list-style:none;padding:0;margin:0}
+[data-redesign] #detail .records li{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+[data-redesign] #detail .records li>:last-child{flex:none;margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+[data-redesign] #detail .records :is(time,small){color:var(--t2);font-size:12px;display:block}
+[data-redesign] #detail .records p{margin:4px 0 12px;font-size:13px;line-height:1.5}
+@container (max-width:520px){
+  [data-redesign] #detail .devtabs{width:100%}
+  [data-redesign] #detail .devtabs button{flex:1;padding:0 4px;font-size:12px;min-height:36px}
+  [data-redesign] #detail .records{padding:12px 12px 4px}
+  [data-redesign] #detail .recbar select{min-height:36px}
+}
+[data-redesign] #v-clients .clist .clientname{min-width:0;display:grid;gap:4px;line-height:1.35}
+[data-redesign] #v-clients .clientname small{font-size:12px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+[data-redesign] #v-clients .clist li[data-dev]{padding-block:9px}
+[data-redesign] #v-clients .clist li em{color:var(--t2);padding-left:0}
+[data-redesign] #detail .unow{padding-bottom:16px}
+[data-redesign] #detail .unow .unote:last-child{margin-bottom:0}
+[data-redesign] #detail .hop .hx span.mono{display:inline}
+[data-redesign] #v-perf .pfdetails{display:flex;gap:8px;flex-wrap:wrap}
+[data-redesign] #v-perf .pfdetails button[aria-expanded=true] svg{transform:rotate(180deg)}
+[data-redesign] #v-perf #pfReadings:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:16px;width:100%;margin:8px 0 0;padding-block:16px;border-block:1px solid var(--line)}
+[data-redesign] #v-perf #pfReadings dt{font-size:12px;color:var(--t2)}
+[data-redesign] #v-perf #pfReadings dd{font-size:15px;font-variant-numeric:tabular-nums;font-weight:500;margin:4px 0 0}
+[data-redesign] #v-clients .clientname>span{display:flex;align-items:center;gap:4px;min-width:0}
+[data-redesign] #detail .records li small,[data-redesign] #detail .hop .hx>span{margin-top:4px;line-height:1.35}
+:root[data-redesign] #v-perf .pfdetails .btn2{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;padding:0 10px}
+:root[data-redesign] #v-map #mHomeCc{width:auto;max-width:175px;padding:0 8px;cursor:pointer}
+@media(max-width:760px){
+  :root[data-redesign] #v-perf :is(.pfdetails .btn2,.chips .chip),:root[data-redesign] #v-map #mHomeCc{min-height:36px}
+  :root[data-redesign] #v-perf .pfdetails .btn2{flex:1;padding-inline:6px}
+  :root[data-redesign] #v-map .fbar{flex-wrap:wrap}
+}
+@media(max-width:520px){
+  :root[data-redesign] #v-perf .pfnow>div:nth-child(3){grid-column:1/-1;display:flex;align-items:center;gap:8px}
+  :root[data-redesign] #v-perf .pfnow>div:nth-child(3) .note{display:none}
+  :root[data-redesign] #v-perf .pfnow>div:nth-child(3) :is(.xbig,.u){font-size:14px;line-height:1.4;color:var(--t1);letter-spacing:normal}
+}
+[data-redesign] #detail .recordpart{display:inline-block;max-width:100%;overflow-wrap:anywhere}
+
+[data-redesign] #detail .aplocation{display:block;margin-top:4px}
+:root[data-redesign] #detail .dtitle .dtype{line-height:1.4}
+:root[data-redesign].redact :is(#detail #recordSearch,#allowIn,#denyIn):not(:placeholder-shown){color:transparent;text-shadow:0 0 6px var(--t1)}
+/* Live device traffic uses one scale for both directions. */
+[data-redesign] #detail .ratechart{padding:16px 20px;font-size:13px;line-height:1.4}
+[data-redesign] #detail .charttitle{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+[data-redesign] #detail .charttitle b{margin-right:auto}
+[data-redesign] #detail .chartkey{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--t2)}
+[data-redesign] #detail .chartkey:before{content:"";width:12px;height:3px;border-radius:2px;background:var(--series)}
+[data-redesign] #detail .ratechart .down{--series:var(--viz)}
+[data-redesign] #detail .ratechart .up{--series:var(--green)}
+[data-redesign] #detail .ratechart p{margin:16px 0 0;min-height:104px;display:grid;place-items:center}
+[data-redesign] #detail .rateplot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;margin-top:20px;color:var(--t2);font-size:12px;font-variant-numeric:tabular-nums}
+[data-redesign] #detail .rateaxis,[data-redesign] #detail .ratetime{display:flex;justify-content:space-between}
+[data-redesign] #detail .rateaxis{grid-column:2;grid-row:1;flex-direction:column;text-align:right;margin-block:-8px}
+[data-redesign] #detail .rateplot svg{width:100%;height:112px;overflow:visible;grid-area:1/1}
+[data-redesign] #detail .rateplot path{stroke:var(--series);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;fill:none}
+[data-redesign] #detail .rateplot .raterules{stroke:var(--line);stroke-width:1}
+[data-redesign] #detail .rateplot .up{stroke-dasharray:6 4}
+[data-redesign] #detail .chartkey.up:before{background:linear-gradient(to right,var(--series) 40%,transparent 40% 60%,var(--series) 60%)}
+[data-redesign] #detail .ratetime{grid-column:1}
+
+/* Device list controls. Leave room for the longest native select labels. */
+:root[data-redesign] #detail :is(.recbar,.recfilter){display:flex;align-items:center;gap:8px;justify-content:flex-start;padding-bottom:12px}
+:root[data-redesign] #detail .recbar b{margin-right:auto}
+:root[data-redesign] #detail .recbar [data-record-pause]{margin-left:auto;min-width:76px}
+:root[data-redesign] #detail :is(.recbar,.recfilter) .btn{min-width:0;height:32px;padding:0 8px;font-size:13px;border-radius:8px}
+:root[data-redesign] #detail .recfilter select{flex:none}
+:root[data-redesign] #detail #recordSearch{flex:1;min-width:0;width:100%;height:32px;font:inherit;font-size:13px;color:var(--t1);background:var(--card);border:1px solid var(--line-2);padding:0 10px;border-radius:8px}
+:root[data-redesign] #detail #recordSearch::placeholder{color:var(--t3)}
+:root[data-redesign] #detail #recordSearch:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+:root[data-redesign] #detail .records li{min-width:0}
+:root[data-redesign] #detail .records li>span:not(:last-child){min-width:0}
+@container (max-width:520px){
+  [data-redesign] #detail .ratechart{padding:14px 16px}
+  [data-redesign] #detail .charttitle{gap:10px}
+  [data-redesign] #detail .rateplot svg{height:92px}
+  :root[data-redesign] #detail :is(.recbar,.recfilter) :is(.btn,#recordSearch){min-height:36px;padding-inline:6px}
+  :root[data-redesign] #detail .recbar select{flex:1 1 auto}
+  :root[data-redesign] #detail .recbar [data-record-pause]{flex:none;min-width:64px}
+  :root[data-redesign] #detail .recbar:has([data-record="logRange"]) select{flex:0 1 auto}
+}
+@container (max-width:345px){
+  :root[data-redesign] #detail .recbar{flex-wrap:wrap}
+  :root[data-redesign] #detail .recbar:has([data-record-pause]) select{max-width:calc(50% - 4px)}
+}
+
+/* Long paths retain the same device-to-internet order as the short path. */
+[data-redesign] #detail .path.chain .hx b{white-space:normal;overflow-wrap:anywhere;line-height:1.35}
+@container (min-width:621px){
+  [data-redesign] #detail .path.chain .wire{min-width:16px}
+  [data-redesign] #detail .path.chain .hop{flex:1 1 110px}
+  [data-redesign] #detail .path.chain .hx span{white-space:normal;overflow-wrap:anywhere}
+}
+[data-redesign] #detail .path.longchain{flex-direction:column;align-items:stretch;gap:0}
+[data-redesign] #detail .path.longchain .hop{flex:none;flex-direction:row;gap:12px;text-align:left}
+[data-redesign] #detail .path.longchain .wire{flex:none;margin:4px 0 4px 9px;width:0;min-width:0;height:20px;border:0;border-left:1.5px solid var(--green)}
+[data-redesign] #detail .path.longchain .wire.dash{border-left:1.5px dashed var(--line-2)}
+[data-redesign] #detail .path.longchain .wire span{left:22px;bottom:auto;top:50%;transform:translateY(-50%)}
+
+/* Keep VPN connection readings separate from the routing choices. */
+:root[data-redesign] #v-vpn .vdetails{min-width:0;margin-top:-8px}
+:root[data-redesign] #v-vpn .vdetails button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0;color:var(--blue);font-size:13px}
+:root[data-redesign] #v-vpn .vdetails [aria-expanded=true] svg{transform:rotate(180deg)}
+:root[data-redesign] #v-vpn .vdetails dl:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;margin:12px 0 0;line-height:1.4}
+:root[data-redesign] #v-vpn .vdetails dt{font-size:12px;color:var(--t2)}
+:root[data-redesign] #v-vpn .vdetails dd{font-size:13px;font-weight:500;font-variant-numeric:tabular-nums;margin:4px 0 0;overflow-wrap:anywhere}
+@media(max-width:760px){:root[data-redesign] #v-vpn .vdetails button{height:36px}}

@@ -51,7 +51,7 @@ end
 local function adblock_tick(t)
   local s = L.probes.adblock:status() or { on = false, allow = {} }
   -- an install set up before the list was in dnsmasq's config: wire it once, when it is on
-  if not wired and not ONESHOT and s.on and L.probes.adblock.wire then wired = true; pcall(L.probes.adblock.wire, L.probes.adblock) end
+  if not wired and not ONESHOT and (s.on or (s.deny and #s.deny > 0)) and L.probes.adblock.wire then wired = true; pcall(L.probes.adblock.wire, L.probes.adblock) end
   local top = {}
   for d, n in pairs(Days.DAY.blk or {}) do top[#top + 1] = { d, n } end
   table.sort(top, function(a, b) return a[2] > b[2] end); while #top > 10 do table.remove(top) end
@@ -63,7 +63,7 @@ local function adblock_tick(t)
     if ok then M.upstream = u end
   end
   M.ab = { on = s.on, count = s.count or 0, updated = upd, busy = s.busy,
-         msg = s.msg, allow = s.allow, today = P.today.blocked or 0, top = top, adguard = adguard_offer(t, s) }
+         msg = s.msg, allow = s.allow, deny = s.deny, today = P.today.blocked or 0, top = top, adguard = adguard_offer(t, s) }
   -- AdGuard Home keeps its lists in RAM on OpenWrt but their dates in its settings: after a
   -- reboot it has no rules yet looks fresh, and its own retry at boot (before the WAN is up)
   -- fails, then waits a day. Empty lists are asked for again after 5, 15, then every 60 minutes

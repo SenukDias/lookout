@@ -5,6 +5,8 @@ description: Local-first privacy defaults, authentication, privilege separation,
 
 Lookout records network activity on your LAN, including device names, bandwidth, presence, and (when enabled) DNS lookups.
 
+Lookout keeps recently reported device names, models, manufacturers and services in local history for up to 24 hours after each observation. It matches these details by MAC address. Device privacy mode stops remembering them, and erasing device history removes the saved details. Your custom name, type and icon are separate from history. Privacy mode hides the saved type from the dashboard and restores it when you turn privacy mode off. Your browser sends only a 48 × 48 pixel copy of an uploaded icon. Lookout stores it with the device name on the router and excludes it from cloud sync. To delete it, remove the icon in the device editor and save. The local discovery request can include the LAN addresses of unnamed neighbours, so other devices on that LAN can see the request.
+
 <Callout type="warn" title="Inform people on your network">
   Tell household members or guests that network activity on your router is being monitored.
 </Callout>
@@ -12,10 +14,19 @@ Lookout records network activity on your LAN, including device names, bandwidth,
 ## Privacy defaults
 
 - **Nothing is recorded before setup**: Data collection stays off until you complete first-run setup.
-- **Per-device site lists are off by default**: Enable them explicitly in **Settings → Recording** if you want visited sites per device.
+- **Per-device site lists are off by default**: Turn them on in **Settings → Recording** to save DNS lookups and recent traffic samples including remote addresses, hostnames, ports and byte counts. Turning them off stops new samples. Previously saved history remains until it expires or you erase it.
 - **No external uploads**: Packet capture and cloud sync are disabled by default. Nothing leaves your router unless you add a sync destination.
 - **No telemetry**: Router reports are local JSON files you inspect and attach yourself.
+- **Local device recognition**: To keep icons stable when devices go offline, the dashboard tab remembers up to 256 MAC addresses with their automatically identified types and timestamps. The tab uses a remembered type only when an offline device has no other type clues. It stops using entries after 24 hours and clears the cache on sign-out. Devices in privacy mode are not cached. Manual choices stay on the router until you select **Automatic**.
 - **Optional update checks**: Every 6 hours, Lookout fetches the latest version number from `lookout.rohitm.dev` as a plain GET request with no router ID, current version, or network data. Turn this off in **Settings → Updates**. Updates are never installed automatically.
+
+## Erasing local history
+
+For one device, open **Devices → Controls → Erase history**. To start over for the whole network, choose **Settings → Recording → Erase all history**. This removes local activity, pending uploads and custom names, types and icons for offline devices. Connected devices keep their custom details. Network settings and privacy choices stay in place. Recording resumes after a brief collector restart.
+
+Reconnect unavailable history storage before erasing. If an upload is running, wait for it to finish and try again. If Lookout reports an incomplete device erasure, it removed what it could. Some files may still contain the device’s history. Check history storage and repeat the erasure.
+
+Erasure cannot recall copies already delivered to another system or clear logs kept separately by your DNS service.
 
 ## Security model
 

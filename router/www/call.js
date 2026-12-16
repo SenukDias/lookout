@@ -66,6 +66,8 @@ async function once(url, body, opt = {}) {
   if (opt.onMeta) opt.onMeta({ stale: hdr('x-lookout-stale') === '1', rev: rev || null, ev: hdr('x-lookout-ev') || null });
   if (r.status === 204) return { status: 204, j: null };
   const j = await r.json().catch(() => ({}));
+  // Aborting while the body is streaming must not turn a failed read into empty data.
+  if (init.signal?.aborted) throw new Failure('network');
   if (r.status === 401 && opt.signIn !== false) { if (authFn) authFn(); throw new Failure('auth', 'auth', 401, j); }
   if (!r.ok) throw new Failure(r.status === 401 ? 'auth' : 'refused', (j && typeof j.error === 'string' && j.error) || String(r.status), r.status, j);
   return { status: r.status, j: j && typeof j === 'object' ? j : {} };
@@ -76,6 +78,7 @@ async function call(endpoint, op, body, query, o = {}) {
   const q = o.rev ? { ...(query || {}), rev: o.rev } : query;
   const opt = endpoint === 'lt' ? { signIn: false, init: { headers: { accept: 'application/json' }, redirect: 'error' } }
     : { onRev: o.onRev, onMeta: o.onMeta, prefetched: o.prefetched };
+  if (o.signal) opt.init = { ...opt.init, signal: o.signal };
   let r = await once(url(op, q), body, opt);
   if (r.status === 204) return null;
   for (let n = 0; endpoint === 'x' && r.status === 202 && typeof r.j.queued === 'string'; n++) {
@@ -112,7 +115,11 @@ const login = body => once(EP.x('login'), body, { signIn: false }).then(r => r.j
    (Cloud sync explains its own refusals) says that. Pages may pass sentences of their own for codes
    that mean something special where they are. */
 const SAY = {
+  erase_days_incomplete: "Some daily files could not be read or updated. Device history may remain in them. Check history storage and try again.",
+  erase_incomplete: "Some device history may remain. Check history storage and try again.",
   storage_read: "Could not read saved data. Check the storage drive and folder permissions.",
+  device_icon: "Choose a different PNG, JPEG or WebP image.",
+  icons_full: "Icon storage is full. Remove another device’s custom icon and try again.",
   storage_write: "Could not save changes. Check free space and folder permissions.",
   network: "The router isn't answering. Check that this device is on its network and try again.",
   timeout: "lookout didn't get to it. Check that lookout is running on the router (lookout status).",

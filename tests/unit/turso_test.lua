@@ -260,16 +260,17 @@ local function sender(resp)
   os.execute("cp " .. q(REPO .. "/router/turso-send.sh") .. " " .. q(d .. "/b/turso-send.sh"))
   T.writef(d .. "/b/data/turso.env", "TURSO_URL=https://fixture.invalid\nTURSO_TOKEN=fixture-not-a-token\n")
   T.writef(d .. "/resp", resp)
-  T.writef(d .. "/stub/openssl", "#!/bin/sh\necho \"$*\" > " .. q(d .. "/args") .. "\ncat > " .. q(d .. "/req") .. "\ncat " .. q(d .. "/resp") .. "\n")
+  T.writef(d .. "/stub/openssl", "#!/bin/sh\n[ \"$1\" = version ] && { echo 'OpenSSL stub'; exit 0; }\necho \"$*\" > " .. q(d .. "/args") .. "\ncat > " .. q(d .. "/req") .. "\ncat " .. q(d .. "/resp") .. "\n")
   T.writef(d .. "/stub/logger", "#!/bin/sh\necho \"$*\" >> " .. q(d .. "/logger.out") .. "\n")
   os.execute("chmod 755 " .. q(d .. "/stub/openssl") .. " " .. q(d .. "/stub/logger"))
   local bin = MP.dir(nil, { openssl = d .. "/stub/openssl", logger = d .. "/stub/logger" })
-  local function run()
-    return T.sh("cd " .. q(d) .. " && env -i PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
+  os.remove(bin .. "/curl")
+  local function run(mode)
+    return T.sh("cd " .. q(d) .. " && env -i LOOKOUT_HTTPS_CLIENT=" .. q(mode or "auto") .. " PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
       " " .. q(bin .. "/sh") .. " b/turso-send.sh 2>&1; echo rc=$?")
   end
   local function ls(p) return T.sh("ls " .. q(d .. "/" .. p) .. " 2>/dev/null | tr '\\n' ' '") end
-  return d, run, ls
+  return d, run, ls, bin
 end
 local ERR2 = "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"error","error":{"message":"ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint"}}]}'
 
@@ -311,4 +312,45 @@ T.test("turso-send.sh (Airtel-like PATH): the certificate must match the host; a
   T.match(T.readf(d .. "/args"), "%-connect fixture%.invalid:8443 %-servername fixture%.invalid %-verify_hostname fixture%.invalid ")
   T.match(T.readf(d .. "/req"), "\r\nHost: fixture%.invalid:8443\r\n")
   T.ok(not T.readf(d .. "/run/q/401.json"), "sent")
+end)
+
+T.test("turso-send.sh: curl alone, rejected and interrupted transfers stay queued", function()
+  local d, run, _, bin = sender("")
+  os.remove(bin .. "/openssl")
+  T.writef(d .. "/b/data/turso.env", "TURSO_URL=turso://fixture.invalid:8443/db/\nTURSO_TOKEN=fixture-not-a-token\n")
+  T.writef(d .. "/run/q/500.json", '{"requests":[]}')
+  run()
+  T.match(T.readf(d .. "/run/sent.err"), "HTTPS client unavailable")
+  T.writef(bin .. "/curl", [=[#!/bin/sh
+if [ "$2" = "--version" ]; then echo "curl stub"; echo "Protocols: http https"; exit 0; fi
+echo "$*" > args
+cat > req
+cat resp
+[ ! -f fail ]
+]=])
+  os.execute("chmod 755 " .. q(bin .. "/curl"))
+  T.writef(d .. "/resp", '{"results":[]}\n200')
+  run("openssl")
+  T.ok(not T.readf(d .. "/args"), "forced OpenSSL never tries curl")
+  T.writef(d .. "/resp", 'not a database\n200')
+  run()
+  T.match(T.readf(d .. "/run/sent.err"), "Invalid database response")
+  T.writef(d .. "/resp", '{"results":[]}' .. string.rep(" ", 65536) .. '\n200')
+  run()
+  T.match(T.readf(d .. "/run/sent.err"), "Response too large")
+  T.writef(d .. "/resp", 'denied\n401')
+  run()
+  T.match(T.readf(d .. "/run/sent.err"), "HTTP 401")
+  T.ok(T.readf(d .. "/run/q/500.json"))
+  T.writef(d .. "/resp", '{"results":[{"type":"ok"}]}\n200')
+  T.writef(d .. "/fail", "yes")
+  run()
+  T.ok(T.readf(d .. "/run/q/500.json"))
+  os.remove(d .. "/fail")
+  run("curl")
+  T.ok(not T.readf(d .. "/run/q/500.json"))
+  T.match(T.readf(d .. "/args"), "https://fixture.invalid:8443/db/v2/pipeline")
+  T.ok(not T.readf(d .. "/args"):find("fixture-not-a-token", 1, true))
+  T.match(T.readf(d .. "/req"), "Authorization: Bearer fixture%-not%-a%-token")
+  T.ok(T.readf(d .. "/run/sent.ok"))
 end)

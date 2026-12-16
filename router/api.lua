@@ -346,7 +346,7 @@ local function result(req) return res(D.result(req.q("id") or "")) end
 -- (the Worker's answers): the collector's copy of the last answer (an hour) when it may be
 -- served, else the sync_history action (it reads the token).
 local function ADM() return require "lookout.sync.admin" end
-local function sync_view() return res("200 OK", ADM().view(cfg)) end
+local function sync_view(req) return res("200 OK", ADM().view(cfg, req.q("known_client"))) end
 local function history(req)
   local from = req.q("op") == "history" and (req.q("from") or "") or nil
   if from and not from:match("^%d%d%d%d%-%d%d%-%d%d$") then return res("400 Bad Request", { error = "from=YYYY-MM-DD" }) end
@@ -475,6 +475,18 @@ local function feed(req)
   return res("200 OK", FD.answer(f.doc, f.ring, since, boot, up))
 end
 
+-- Load custom icons once per dashboard session, outside the two-second state feed.
+local function device_icons()
+  local names, why = sys.loadjson_checked(DATA .. "/names.json")
+  if not names then return res("503 Service Unavailable", { error = why }) end
+  local icons, check = {}, require("lookout.actions").KINDS.device_icon
+  for key, value in pairs(names) do
+    local mac = type(key) == "string" and validmac(key:match("^icon:(.+)$"))
+    if mac and value ~= "" and check(value) then icons[mac] = value end
+  end
+  return res("200 OK", { icons = icons })
+end
+
 -- The op table: op -> { method (when only one is accepted), auth ("open", "bearer"; default the
 -- key cookie), run(req) -> res | action (commands.lua) with args(req) (default the JSON body) }
 local function features(req) return { set = req.body } end
@@ -484,6 +496,7 @@ local OPS = {
   hello = { method = "GET", why = "GET", auth = "open", run = hello },
   metrics = { auth = "bearer", run = metrics },
   feed = { method = "GET", why = "GET", auth = "bearer", run = feed },
+  device_icons = { method = "GET", why = "GET", run = device_icons },
   state = { run = state }, day = { run = day }, doctor = { run = doctor }, ins = { run = ins },
   wifi = { run = wifi }, channels = { run = channels }, perf = { run = perf }, pcap = { run = pcap }, remote = { run = remote_status }, result = { run = result },
   update = { method = "GET", why = "GET", run = update },
@@ -494,12 +507,13 @@ local OPS = {
   -- names, blocks, capture, the ad blocker, Wi-Fi coverage rooms, a radio's channel (Channels page)
   features = { method = "POST", action = "features", args = features },
   sync_apply = { method = "POST", action = "sync_apply" }, sync_remove = { method = "POST", action = "sync_remove" },
+  sync_client = { method = "POST", action = "sync_client" },
   sync_test = { method = "POST", action = "sync_test" },
   rename = { method = "POST", action = "rename" }, block = { method = "POST", action = "block" },
-  device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" },
+  device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" }, reset_all = { method = "POST", action = "reset_all" },
   unblock = { method = "POST", action = "unblock" }, capture = { method = "POST", action = "capture" },
   adblock = { method = "POST", action = "adblock" }, adblock_update = { method = "POST", action = "adblock_update" },
-  adblock_allow = { method = "POST", action = "adblock_allow" },
+  adblock_allow = { method = "POST", action = "adblock_allow" }, adblock_deny = { method = "POST", action = "adblock_deny" },
   -- the Map page's location table; AdGuard Home in place of the built-in list, back, its sign-in
   geo_update = { method = "POST", action = "geo_update" },
   -- Settings › Updates: check the download site for a newer lookout now

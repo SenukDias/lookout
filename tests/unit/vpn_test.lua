@@ -857,3 +857,33 @@ config vpn 'c1'
   T.same(require("lookout.vpn.handlers").health_items(r.V), {}, "no vpn_down error when intentionally off")
   os.execute("rm -rf " .. r.d)
 end)
+
+T.test("vpn: a single endpoint is meaningful only for one peer", function()
+  local ep = "PUB\t[2001:db8::1]:51820\n"
+  T.eq(VPN.parse_wg("", "", ep).endpoint, "[2001:db8::1]:51820")
+  T.eq(VPN.parse_wg("", "", ep .. "OTHER\t192.0.2.1:443\n").endpoint, nil)
+  T.eq(VPN.parse_wg("", "", "PUB\t(none)\n").endpoint, nil)
+end)
+
+T.test("vpn engine: rate intervals cannot cross counter sources or interface restarts", function()
+  local now = 1765400000
+  local r = rig({ viewing = function() return true end })
+  r.iface("lkvpn1", 7, true)
+  r.sys.wg.lkvpn1 = now - 10
+  r.V:load()
+  r.V:tick(now, 1)
+  T.eq(r.V:doc().conns[1].dev, "lkvpn1")
+  local base = "/sys/class/net/lkvpn1/statistics/"
+  r.files[base .. "rx_bytes"], r.files[base .. "tx_bytes"] = "1000", "500"
+  r.V:tick(now + 2, 2)
+  T.eq(r.V:doc().conns[1].down_bps, nil)
+  r.files[base .. "rx_bytes"] = "1200"
+  r.V:tick(now + 4, 3)
+  T.eq(r.V:doc().conns[1].down_bps, 800)
+  T.eq(r.V:doc().conns[1].up_bps, 0)
+  r.iface("lkvpn1", 8, true)
+  r.files[base .. "rx_bytes"] = "5000"
+  r.V:tick(now + 6, 4)
+  T.eq(r.V:doc().conns[1].down_bps, nil)
+  os.execute("rm -rf " .. r.d)
+end)

@@ -40,6 +40,7 @@ local M = { SCHEMA = 2 }
 -- a profile adds its firmware's own (quirks.hostname_ignore).
 M.JUNK_NAMES = { "^wlan%d+$", "^eth%d+$", "^br%-lan$", "^localhost$", "^localhost%.localdomain$" }
 function M.junk_name(hn, extra)
+  if not U.clean_name(hn) then return true end
   for _, l in ipairs({ M.JUNK_NAMES, extra or {} }) do
     for _, pat in ipairs(l) do if hn:match(pat) then return true end end
   end
@@ -71,7 +72,9 @@ end
 
 local function mdns(md)
   if not md then return nil end
-  return { name = md.n, model = md.m, maker = md.mf, services = md.s }
+  local info = { name = U.clean_name(md.n), model = md.m, maker = md.mf, services = md.s }
+  if md.category then info.category = md.category end
+  return info
 end
 
 -- IPv6 addresses of a device (its key: the IPv4 address, or the MAC of a device with IPv6 only)
@@ -170,6 +173,7 @@ local function wired_port(L, x, mac)
   if require("lookout.probes.hosts_fdb").is_wifi(port) then return nil end
   return port
 end
+M.wired_port = wired_port
 
 -- LAN hosts that are not Wi-Fi stations of this router: from the neighbour table. With a bridge
 -- forwarding table (hosts_fdb) a host behind a wired port is "wired", with that port's rate when
@@ -324,6 +328,7 @@ end
 
 function M.build(L, x)
   local MD = require "lookout.analytics.mdns"
+  local identity = require "lookout.analytics.identity"
   local cfg, P, rsys, live, ct = L.cfg, L.P, L.rsys, L.live, US.ct
   local t = x.t
   local b = L.board or {}
@@ -395,6 +400,9 @@ function M.build(L, x)
     for _, d in ipairs(other_devices(L, x, perdom, MD)) do devices[#devices + 1] = roam_of(d) end
   end
   for _, d in ipairs(devices) do
+    identity.fill(L, d, floor(x.t))
+    local sample = L.devlat and L.devlat[d.mac]
+    if sample and not (L.privacy and L.privacy[d.mac]) and sample.ip == d.ip4 and x.t >= sample.at and x.t - sample.at < 60 then d.link.latency_ms = sample.ms end
     if L.privacy and L.privacy[d.mac] then
       d.private = true
       d.first_seen, d.act, d.sig_hist, d.spark_down_mbps = nil, nil, nil, nil
@@ -419,6 +427,7 @@ function M.build(L, x)
       -- segment: on a router that reads every network it serves (lans.lua), the network it was
       -- last on (analytics/devices.lua keeps it with the device's history, every tick)
       local e = { mac = o.mac, last_seen = o.last, name = o.name, ip4 = o.ip, blocked = o.blocked, mdns = mdns(o.md) }
+      identity.fill(L, e, floor(x.t))
       if L.lans then e.segment = o.seg end   -- (set after: the vendor documents keep their key order)
       if vpn then e.vpn = vpn:device(o.mac) end
       if fwd then e.fwd = fwd[o.mac] end
@@ -430,6 +439,15 @@ function M.build(L, x)
         roam_of(e)
       end
       offline[#offline + 1] = e
+    end
+  end
+
+  if L.names then
+    for _, list in ipairs({ devices, offline }) do
+      for _, d in ipairs(list) do
+        local choice = L.names["type:" .. d.mac]
+        if choice and not d.private then d.device_type = choice end
+      end
     end
   end
 
@@ -468,7 +486,9 @@ function M.build(L, x)
   end
 
   if not sys.replay and L._ver == nil then
-    L._ver = (sys.readf((cfg.base or "") .. "/VERSION") or ""):match("^%s*(%d+%.%d+%.%d+)") or false
+    -- Match the HTML stamp, including a test build number but excluding -rN.
+    local v = sys.readf((cfg.base or "") .. "/VERSION") or ""
+    L._ver = v:match("^%s*(%d+%.%d+%.%d+%.%d+)") or v:match("^%s*(%d+%.%d+%.%d+)") or false
   end
   local health = require("lookout.health").items({ data_free = sd.free, t = math.floor(t), dns_status = ds })
   local doc = {
@@ -490,6 +510,7 @@ function M.build(L, x)
     setup = setup, health = health, vendor = vendor,
   }
   -- (added here, not in the constructor above: a router's document keeps its key order)
+  if st.deny then doc.adblock.deny = st.deny end
   if AB.upstream then doc.dns.upstream = AB.upstream end
   if uplink then doc.uplink = uplink end
   -- the other lookouts found on this network (peers.lua); absent when finding them is off

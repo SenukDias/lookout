@@ -13,7 +13,10 @@ const WN = { today: 1, week: 7, month: 30, year: 365 }, WL = { now: 'Right now',
 // the WAN address (state wan.home_cc, analytics/geo.lua sethome), else the browser's region, else the
 // country most of the data goes to. Never a fixed country.
 const realCC = v => typeof v === 'string' && /^[A-Z]{2}$/.test(v) && !!W.c[v];
+let chosenHome = '';
+try { chosenHome = localStorage.getItem('lookout_map_home') || ''; } catch (_) {}
 const HOME = () => {
+  if (realCC(chosenHome)) return chosenHome;
   const v = (M.data && M.data.home_cc) || (L.homeCC && L.homeCC());
   if (realCC(v)) return v;
   const loc = (navigator.languages || [navigator.language || '']).map(l => (String(l).split('-')[1] || '').toUpperCase()).find(realCC);
@@ -49,6 +52,8 @@ function pick() {
     Object.entries(obj(g.ca)).forEach(([cc, a]) => { ca[cc] = add(ca[cc] || {}, a); }); };
   if (M.when === 'now') { take(X.now); label = 'right now'; }
   else { const n = WN[M.when] || 1, now = new Date();
+    const utcDay = now.toISOString().slice(0, 10);
+    if (!days[dkey(now)] && days[utcDay]) now.setTime(new Date(utcDay + 'T12:00:00').getTime());
     for (let i = 0; i < n; i++) { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i); const x = days[dkey(d)]; if (x) take(x.geo); }
     label = n === 1 ? 'today' : `in the last ${n === 365 ? '12 months' : n + ' days'}`; }
   return { c, o, ca, sr, ai, label, tot: sum(c) };
@@ -108,7 +113,24 @@ function devName(mac) { const D = L.D(), d = D && D.byMac[mac]; return d ? d._c.
 function devIco(mac, s) { const D = L.D(), d = D && D.byMac[mac]; return d ? L.devIcon(d, s) : L.svgI('unknown', s); }
 function paint(force) {
   const body = $('mapBody'); if (!body || !$('v-map').classList.contains('on')) return;
-  const sig = [M.data ? obj(M.data.now).t + '/' + Object.keys(obj(M.data.days)).length : 0, M.when, M.dev, M.err, M.hist ? 1 : 0, M.herr, L.D() && L.D().has('geo') ? 1 : 0, M.geoDl ? 1 : 0].join('|');
+  const cc = HOME(), country = $('mHomeCc');
+  if (country.options.length === 1) {
+    const codes = Object.keys(W.c).filter(realCC).sort((a, b) => cname(a).localeCompare(cname(b)));
+    for (const code of codes) country.add(new Option(cname(code), code));
+    country.value = realCC(chosenHome) ? chosenHome : '';
+    country.onchange = () => {
+      chosenHome = country.value;
+      try { localStorage.setItem('lookout_map_home', chosenHome); } catch (_) {}
+      M.center = null;
+      paint(true);
+    };
+  }
+  if (M.center !== cc) {
+    M.center = cc;
+    const ll = cen(cc);
+    if (ll) { M.G.lam = ll[0]; M.G.phi = Math.max(-35, Math.min(45, ll[1] * .7)); }
+  }
+  const sig = [cc, M.data ? obj(M.data.now).t + '/' + Object.keys(obj(M.data.days)).length : 0, M.when, M.dev, M.err, M.hist ? 1 : 0, M.herr, L.D() && L.D().has('geo') ? 1 : 0, M.geoDl ? 1 : 0].join('|');
   if (!force && sig === M.sig) { fit(); return; }
   M.sig = sig;
   if (M.when === 'year' && M.cloud === false) M.when = 'month';

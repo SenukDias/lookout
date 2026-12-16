@@ -323,6 +323,20 @@ T.test("steps: moving history keeps ad blocking enabled in the new folder", func
   T.same(probe.new({ cfg = cfg }):status().allow, {}, "moving back must not unblock a re-blocked domain")
 end)
 
+T.test("steps: moving storage carries custom rules even with the download off", function()
+  local b = install("complete")
+  local old, data = b .. "/data", b .. "/new"
+  T.writef(old .. "/adblock.deny", "blocked.example\n")
+  local job = SETUP.job_new("0123abcd", { actions = {
+    { id = "data_dir", text = "Create the data folder" },
+  } }, {})
+  SETUP.run_job(job, { base = b, run = b .. "/run", cfg = { data_dir = old },
+    draft = { storage = { data_dir = data } } })
+  T.ok(SETUP.job_public(job).ok)
+  T.eq(T.readf(data .. "/adblock.deny"), "blocked.example\n")
+  T.eq(T.readf(data .. "/adblock.on"), nil)
+end)
+
 T.test("steps: a missing history drive leaves the destination ad blocker allowlist intact", function()
   local b = install("complete")
   local data = b .. "/data"

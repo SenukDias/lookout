@@ -39,7 +39,7 @@
             blocked offline me link('wifi'|'wired'|'unknown') band ssid channel radio sig noise
             tx_bps rx_bps retry inactive_ms connected_s standard port speed_mbps down_bps up_bps
             rate_src spark act sig_hist apps domains(null = site lists off) blocked_today flows
-            using mdns{name model maker services} node age_s held roams[]}: node is the id of the access point a
+            using mdns{name model maker category services} device_type node age_s held roams[]}: node is the id of the access point a
             Wi-Fi device is on, or a wired one is behind (one that runs lookout lists its ports' devices; null: this box); age_s how old that access point's reading is; held: the last
             link of a device on an access point that stopped answering ("link unknown"); roams
             [[ts, from, to, band, dBm, dBm before]] its moves between access points in the last 24 h (from/to: 'self'
@@ -763,7 +763,9 @@ function vpnState(c, now, devs) {
   if (exit && S === 'down') return { k: 'drop', badge: { t: 'Off', k: 'drop' }, line: [c.why === 'other_exit' ? 'Tailscale uses another exit node now.' : 'Tailscale isn’t using this exit node now.', who].filter(Boolean).join(' '), acts: ['restart'] };
   if (outside && S === 'down') return { k: 'drop', badge: { t: 'Down', k: 'drop' }, line: [since ? `Stopped ${agoW(now - since)}.` : 'Stopped.', who, 'Start it again where it was set up.'].filter(Boolean).join(' '), acts: [] };
   if (S === 'up') {
-    const tr = num(c.rx_bytes) != null && num(c.tx_bytes) != null ? `${vbytes(c.rx_bytes)} down, ${vbytes(c.tx_bytes)} up` : '';
+    const rate = n => (n / 1e6).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' Mbps';
+    const tr = num(c.down_bps) != null && num(c.up_bps) != null ? `${rate(c.down_bps)} down, ${rate(c.up_bps)} up`
+      : num(c.rx_bytes) != null && num(c.tx_bytes) != null ? `${vbytes(c.rx_bytes)} down, ${vbytes(c.tx_bytes)} up` : '';
     return { k: 'ok', badge: null, line: `Connected.${hs ? ` Last contact ${agoW(now - hs)}` : ''}${tr ? `${hs ? ' · ' : ' '}${tr}` : ''}`, acts: [] };
   }
   if (S === 'connecting') return { k: 'slow', badge: { t: 'Not connecting', k: 'slow' }, line: exit ? "The exit node hasn't answered yet. Check that it is online in your Tailscale network."
@@ -796,9 +798,9 @@ function vpnOf(x) {
   const ip4s = l => arr(l).filter(a => typeof a === 'string' && V4.test(a)).slice(0, 2);
   const conns = arr(x.conns).map(obj).filter(c => /^c[1-4]$/.test(str(c.id) || '')).slice(0, 4).map(c => ({
     id: c.id, name: str(c.name) || c.id, kind: ['tunnel', 'exit'].includes(c.kind) ? c.kind : 'wireguard', owned: c.owned !== false,
-    enabled: c.enabled !== false && c.state !== 'off', dev: str(c.dev),
+    enabled: c.enabled !== false && c.state !== 'off', dev: str(c.dev), ip4: str(c.ip4), endpoint: str(c.endpoint),
     why: ['ts_off', 'other_exit', 'not_set'].includes(c.why) ? c.why : '',
-    state: VPN_STATES.includes(c.state) ? c.state : 'down', since: num(c.since), handshake: num(c.handshake), rx_bytes: num(c.rx_bytes), tx_bytes: num(c.tx_bytes),
+    state: VPN_STATES.includes(c.state) ? c.state : 'down', since: num(c.since), handshake: num(c.handshake), down_bps: num(c.down_bps), up_bps: num(c.up_bps), rx_bytes: num(c.rx_bytes), tx_bytes: num(c.tx_bytes),
     server: str(c.server), down: c.down === 'direct' ? 'direct' : 'block', dns: c.dns === true, dns4: ip4s(c.dns4), devices: Number.isInteger(c.devices) && c.devices >= 0 ? c.devices : 0 }));
   return { max: Number.isInteger(x.max) && x.max > 0 ? x.max : 4, other: x.other === true, conns: vpnOrder(conns) };
 }
@@ -915,9 +917,9 @@ const roamRuns = (moves, gap = 60, max = 600) => {
 function device(x, online, you) {
   const k = obj(x.link), type = k.type === 'wifi' || k.type === 'wired' ? k.type : 'unknown', wifi = type === 'wifi', dns = obj(x.dns), md = x.mdns && typeof x.mdns === 'object' ? x.mdns : null;
   const d = {
-    mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), segment: str(x.segment),
+    mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), device_type: x.private === true ? null : str(x.device_type), segment: str(x.segment),
     first_seen: num(x.first_seen), last_seen: num(x.last_seen), blocked: !!x.blocked, offline: !online, private: x.private === true,
-    link: online ? type : 'unknown', band: wifi ? band(k.band) : null, ssid: wifi ? str(k.ssid) : null, channel: wifi ? num(k.channel) : null, radio: wifi ? str(k.radio) : null,
+    link: online ? type : 'unknown', band: wifi ? band(k.band) : null, ssid: wifi ? str(k.ssid) : null, channel: wifi ? num(k.channel) : null, width_mhz: wifi ? num(k.width_mhz) : null, radio: wifi ? str(k.radio) : null,
     node: online && type !== 'unknown' && AP_ID.test(str(k.node) || '') ? k.node : null, age_s: wifi ? num(k.age_s) : null, held: wifi && k.held === true,
     roams: arr(x.roams).filter(r => Array.isArray(r) && num(r[0]) != null && NODE_ID.test(str(r[1]) || '') && NODE_ID.test(str(r[2]) || '') && r[1] !== r[2])
       .map(r => [r[0], r[1], r[2], band(r[3]), num(r[4]), num(r[5])]).slice(-50),
@@ -926,18 +928,19 @@ function device(x, online, you) {
     sig: wifi ? num(k.signal_dbm) : null, noise: wifi ? num(k.noise_dbm) : null, tx_bps: num(k.tx_rate_bps), rx_bps: num(k.rx_rate_bps),
     retry: wifi ? num(k.retry_pct) : null, inactive_ms: num(k.inactive_ms), connected_s: num(k.connected_s), standard: str(k.standard),
     port: type === 'wired' ? str(k.port) : null, speed_mbps: type === 'wired' ? num(k.speed_mbps) : null,
+    latency_ms: num(k.latency_ms) ?? num(x.latency_ms),
     // access point: behind the port that leads to the main router, so not connected to this box
     upstream: online && k.via === 'uplink',
     down_bps: num(x.down_bps), up_bps: num(x.up_bps), rate_src: str(x.rate_src),
     spark: nums(x.spark_down_mbps), act: nums(x.act), sig_hist: arr(x.sig_hist),
     apps: arr(dns.apps), domains: 'domains' in dns ? arr(dns.domains) : null, blocked_today: num(dns.blocked_today),
     flows: arr(x.flows), using: x.using && typeof x.using === 'object' ? x.using : null,
-    mdns: md ? { name: str(md.name), model: str(md.model), maker: str(md.maker), services: arr(md.services) } : null,
+    mdns: md ? { name: str(md.name), model: str(md.model), maker: str(md.maker), category: num(md.category), services: arr(md.services) } : null,
     vpn: devVpn(x.vpn), fwd: devFwd(x.fwd)
   };
   if (online && d.rate_src == null && x.rate_src === undefined && (d.down_bps != null || d.up_bps != null)) d.rate_src = 'unknown';
   if (d.rate_src == null) d.down_bps = d.up_bps = null;   // no source: no rate, whatever the numbers say
-  d.me = !!you && ((you.mac && you.mac === d.mac) || (you.ip && you.ip === d.ip));
+  d.me = !!you && (you.mac ? you.mac === d.mac : !!you.ip && you.ip === d.ip);
   return d;
 }
 function syncOf(s) {
@@ -956,12 +959,13 @@ function evText(t, who, ap, bridge) { return ap && who === 'router' ? t.replace(
 function series(x) { x = obj(x); return { d: nums(x.d), u: nums(x.u), w: nums(x.w), c: nums(x.c) }; }
 function filterDevices(devices, query, sort, byTraffic) {
   const q = query.trim().toLowerCase();
-  const name = (a, b) => a._c.label.localeCompare(b._c.label) || a.mac.localeCompare(b.mac);
+  const label = d => d._c?.label || d.name || d.host || d.mac;
+  const name = (a, b) => label(a).localeCompare(label(b)) || a.mac.localeCompare(b.mac);
   const order = sort === 'name' ? name : sort === 'seen'
     ? (a, b) => a.offline ? ((b.last_seen ?? 0) - (a.last_seen ?? 0)) || name(a, b) : byTraffic(a, b)
     : byTraffic;
   return devices.filter(d => !q ||
-    [d._c.label, d.ip, ...d.ip6, d.mac, d._c.kind, d.host, d.port, ...d.apps.map(x => x[0]), ...(d.domains || []).map(x => x[0])]
+    [label(d), d.ip, ...d.ip6, d.mac, d._c?.kind, d._c?.maker, d._c?.model, d._c?.family, d.host, d.port, ...d.apps.map(x => x[0]), ...(d.domains || []).map(x => x[0])]
       .some(v => String(v ?? '').toLowerCase().includes(q)))
     .sort((a, b) => (a.offline - b.offline) || order(a, b));
 }
@@ -1008,11 +1012,11 @@ function load(raw) {
       upstream: (u => u && ['google', 'cloudflare', 'isp', 'custom'].includes(u.provider) ? { provider: u.provider, editable: u.editable === true } : null)(q.upstream && typeof q.upstream === 'object' && !Array.isArray(q.upstream) ? q.upstream : null),
       today: { queries: num(qt.queries) || 0, cached: num(qt.cached) || 0, forwarded: num(qt.forwarded) || 0, failed: num(qt.failed) || 0, blocked: num(qt.blocked) } },
     adblock: ab && { on: !!ab.on, managed: ab.managed !== false, count: num(ab.count) || 0, updated: num(ab.updated), busy: !!ab.busy, msg: str(ab.msg),
-      allow: arr(ab.allow), top: arr(ab.top), blocked_today: num(ab.blocked_today) || 0,
+      allow: arr(ab.allow), deny: arr(ab.deny), top: arr(ab.top), blocked_today: num(ab.blocked_today) || 0,
       engine: str(ab.engine) || 'hosts', lists: arr(ab.lists).filter(x => typeof x === 'string'), link: str(ab.link), extra_list: ab.extra_list === true, rss: num(ab.rss_bytes),
       adguard: ab.adguard && typeof ab.adguard === 'object' ? { can: !!ab.adguard.can, why: str(ab.adguard.why), download: num(ab.adguard.download_bytes), installed: num(ab.adguard.installed_bytes), free: num(ab.adguard.free_bytes), mem: num(ab.adguard.mem_bytes), memFree: num(ab.adguard.mem_free_bytes), memNeed: num(ab.adguard.mem_need_bytes) || 125829120 } : null },
     feed: arr(raw.feed), days: arr(raw.days),
-    events: arr(raw.events).filter(e => Array.isArray(e) && num(e[0]) != null && str(e[1]) && str(e[2])).map(e => ({ ts: e[0], who: e[1], kind: e[2], text: evText(String(e[3] ?? ''), e[1], obj(raw.setup).topology === 'ap', obj(raw.uplink).kind === 'bridge') })),
+    events: arr(raw.events).filter(e => Array.isArray(e) && num(e[0]) != null && str(e[1]) && str(e[2])).map(e => { const who = e[1] === 'router' ? 'router' : str(e[1]).toLowerCase(); return { ts: e[0], who, kind: e[2], text: evText(String(e[3] ?? ''), who, obj(raw.setup).topology === 'ap', obj(raw.uplink).kind === 'bridge') }; }),
     history: { h1: series(h.h1), d1: series(h.d1), w1: series(h.w1), m1: series(h.m1),
       totals: Object.fromEntries(Object.entries(obj(h.totals)).map(([k, t]) => [k, { rx_bytes: num(obj(t).rx_bytes) || 0, tx_bytes: num(obj(t).tx_bytes) || 0, wifi_bytes: num(obj(t).wifi_bytes), span_s: num(obj(t).span_s) || 0 }])) },
     // access point (setup.topology 'ap'): another router has the internet link. wan then holds what
@@ -1221,5 +1225,77 @@ function usingLead(d, opts = {}) {
   return null;
 }
 
-(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
+// Keep one minute of real, paired readings in the open dashboard only.
+function sampleRates(previous, d, ts) {
+  if (d.private || d.offline || !Number.isFinite(ts)) return [];
+  const points = previous.filter(p => p.ts < ts && p.ts >= ts - 60);
+  const valid = n => Number.isFinite(n) && n >= 0 ? n : null;
+  const down = valid(d.down_bps), up = valid(d.up_bps);
+  points.push({ ts, down, up });
+  return points;
+}
+
+// The port belongs to the parent. Stop if a partial snapshot loses a node.
+function upstreamAps(node, byId) {
+  const seen = new Set([node]), hops = [];
+  while (node?.parent) {
+    const { node: id, port } = node.parent;
+    node = byId[id];
+    if (!node || node.self || seen.has(node)) break;
+    seen.add(node);
+    hops.push({ node, port });
+  }
+  return hops;
+}
+
+function filterRecords(records, query, sort) {
+  const term = query.trim().toLowerCase();
+  const rows = term ? records.filter(r => [r.name, r.app, r.ip, r.proto, r.port, r.text]
+    .some(v => v != null && String(v).toLowerCase().includes(term))) : records.slice();
+  const name = r => r.name || r.text || '';
+  const alpha = (a, b) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' });
+  if (sort === 'name') return rows.sort(alpha);
+  if (sort === 'newest' || sort === 'oldest') return rows.sort((a, b) => (a.ts - b.ts) * (sort === 'newest' ? -1 : 1));
+  if (['bytes', 'queries', 'connections'].includes(sort)) {
+    return rows.sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1) || alpha(a, b));
+  }
+  return rows;
+}
+
+// Merge the router event ring with longer-lived moves without inventing a new join.
+function deviceLog(d, events, nodeName) {
+  const rows = events.filter(e => e.who === d.mac);
+  for (const [ts, from, to] of d.roams) {
+    if (!rows.some(e => e.kind === 'roam' && Math.abs(ts - e.ts) <= 45 && !e.move))
+      rows.push({ ts, kind: 'roam', move: true, text: `Moved from ${nodeName(from)} to ${nodeName(to)}.` });
+  }
+  return rows.sort((a, b) => b.ts - a.ts);
+}
+
+// A day may predate site lists or measured app bytes. Missing counts stay unknown.
+function deviceActivity(days, kind) {
+  const groups = new Map(), samples = [];
+  function add(name, field, n) {
+    if (!name || !Number.isFinite(n)) return;
+    if (!groups.has(name)) groups.set(name, { name });
+    const row = groups.get(name);
+    row[field] = (row[field] || 0) + n;
+  }
+  for (const d of days) {
+    if (kind === 'apps' || kind === 'domains') {
+      for (const [name, n] of Object.entries((kind === 'apps' ? d.app : d.dom) || {})) add(name, 'queries', n);
+      if (kind === 'apps') for (const [name, n] of Object.entries(d.ab || {})) add(name, 'bytes', n);
+    } else for (const f of arr(d.flw)) {
+      if (!Array.isArray(f) || f.length < 8) continue;
+      const [ts, app, host, address, proto, port, rx, tx] = f;
+      const ip = d.dst2 && !d.remote_flows ? '' : address;
+      if (kind === 'destinations') add(ip || host, 'bytes', rx + tx);
+      else samples.push({ ts, name: host || ip, ip, app, proto, port, bytes: rx + tx });
+    }
+  }
+  return kind === 'flows' ? samples.sort((a, b) => b.ts - a.ts)
+    : [...groups.values()].sort((a, b) => (b.bytes || 0) - (a.bytes || 0) || (b.queries || 0) - (a.queries || 0));
+}
+
+(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { agoW, sampleRates, upstreamAps, filterRecords, deviceLog, deviceActivity, load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
 })();

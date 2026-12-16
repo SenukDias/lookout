@@ -70,10 +70,10 @@ T.test("switch: pure parsers (arl, mib, delta, board, specs)", function()
   T.eq(pn, 3); T.eq(nm, "lan2")
 end)
 
-T.test("switch: step_lan attributes single-MAC ports, skips multi-MAC AP ports, and supports wan_port + ubus fallback", function()
+T.test("switch: step_lan attributes single-MAC ports, skips multi-MAC AP ports, and uses MIB for ports missing from ubus", function()
   local orig_sh, orig_readf, orig_ubus = sys.sh, sys.readf, sys.ubus
   local mib_p2 = MIB_P2_T1
-  local mib_p1 = "RxGoodByte : 500000\nTxByte : 100000\n"
+  local calls = 0
   sys.readf = function(path)
     if path == "/etc/board.json" then return BOARD_A7 end
     return orig_readf(path)
@@ -86,11 +86,12 @@ T.test("switch: step_lan attributes single-MAC ports, skips multi-MAC AP ports, 
       return "Port 2: MAC aa:bb:cc:dd:ee:01\nPort 3: MAC aa:bb:cc:dd:ee:02\nPort 3: MAC aa:bb:cc:dd:ee:03\n"
     end
     if cmd:find("port 2 get mib", 1, true) then return mib_p2 end
-    if cmd:find("port 1 get mib", 1, true) then return mib_p1 end
+    if cmd:find("port 1 get mib", 1, true) then error("unnecessary WAN MIB read") end
     return ""
   end
   sys.ubus = function(obj, method)
     if obj == "switch" and method == "stats" then
+      calls = calls + 1
       return { port1 = { rx_bytes = 999000, tx_bytes = 111000 } }
     end
     return orig_ubus(obj, method)
@@ -98,19 +99,24 @@ T.test("switch: step_lan attributes single-MAC ports, skips multi-MAC AP ports, 
 
   local ok, err = pcall(function()
     local s = SW.new({ wan_port = "1" })
+    local tick = { t = 0 }
     s:scan_arl()
+    local w = s:sample_wan(tick)
+    T.eq(w.rx, 999000); T.eq(w.tx, 111000); T.eq(w.wrap32, true)
     local stations = { ["aa:bb:cc:dd:ee:03"] = { node = "ap1" } }
     local prates = {}
-    local ports = s:step_lan(2, { ["aa:bb:cc:dd:ee:01"] = "eth0.1", ["aa:bb:cc:dd:ee:02"] = "eth0.1" }, stations, prates)
+    local ports = s:step_lan(2, { ["aa:bb:cc:dd:ee:01"] = "eth0.1", ["aa:bb:cc:dd:ee:02"] = "eth0.1" }, stations, prates, nil, tick)
     T.eq(ports["aa:bb:cc:dd:ee:01"], "lan1", "single-MAC ARL overrides shared eth0.1")
     T.eq(prates["lan1"], nil, "first sample primes counters")
     T.eq(prates["lan2"], nil, "multi-MAC port (AP + client) never attributed")
 
+    T.eq(calls, 1, "WAN and LAN share one stats request")
     -- second tick (dt=2, < 3.5s throttle): still returns cached empty rate without extra fork
     prates = {}
     ports = s:step_lan(2, { ["aa:bb:cc:dd:ee:01"] = "eth0.1", ["aa:bb:cc:dd:ee:02"] = "eth0.1" }, stations, prates)
     T.eq(prates["lan1"], nil, "throttled intermediate tick skips extra swconfig fork")
 
+    T.eq(calls, 1, "throttled LAN tick without a WAN sample does no work")
     -- third tick (accumulated span = 4 s): 2 MB tx (down), 0.5 MB rx (up) over 4 s -> 4 Mbps down, 1 Mbps up
     mib_p2 = MIB_P2_T2
     prates = {}
@@ -124,17 +130,161 @@ T.test("switch: step_lan attributes single-MAC ports, skips multi-MAC AP ports, 
     prates = {}
     ports = s:step_lan(4, { ["aa:bb:cc:dd:ee:01"] = "eth0.1" }, stations, prates, { ["aa:bb:cc:dd:ee:01"] = true })
     T.eq(prates["lan1"], nil, "paired AP MAC excluded from single-MAC port attribution")
-
-    -- WAN switch port via swconfig MIB
-    local w1 = s:sample_wan()
-    T.eq(w1.rx, 500000); T.eq(w1.tx, 100000); T.eq(w1.wrap32, true)
-
-    -- WAN switch port fallback to `ubus call switch stats` when swconfig MIB is empty
-    mib_p1 = ""
-    local w2 = s:sample_wan()
-    T.eq(w2.rx, 999000); T.eq(w2.tx, 111000)
   end)
   sys.sh, sys.readf, sys.ubus = orig_sh, orig_readf, orig_ubus
+  if not ok then error(err, 0) end
+end)
+
+T.test("switch: one fresh snapshot per tick, fallback backoff and safe source changes", function()
+  local orig_sh, orig_ubus = sys.sh, sys.ubus
+  local calls, forks, stats = 0, 0
+  sys.ubus = function(obj, method)
+    T.eq(obj, "switch"); T.eq(method, "stats")
+    calls = calls + 1
+    return stats
+  end
+  sys.sh = function(cmd)
+    if cmd:find("get mib", 1, true) then forks = forks + 1; return MIB_P2_T1 end
+    error(cmd)
+  end
+  local ok, err = pcall(function()
+    local s = SW.new({ wan_port = "switch0:1" })
+    s.probed, s.sw, s.meta = true, "switch0", SW.parse_board_ports(BOARD_A7, "switch0")
+    s.arl = { ["aa:bb:cc:dd:ee:01"] = 2, ["aa:bb:cc:dd:ee:02"] = 3 }
+    local function sample(t)
+      local tick = { t = t }
+      local w, rates = s:sample_wan(tick), {}
+      s:step_lan(15, {}, {}, rates, nil, tick)
+      return w, rates, tick
+    end
+    stats = { port1 = { rx_bytes = "100", tx_bytes = "200" }, port2 = { rx_bytes = 5, tx_bytes = 10 },
+              port3 = { rx_bytes = 30, tx_bytes = 40 } }
+    local w = sample(0)
+    T.eq(w.rx, 100); T.eq(w.tx, 200); T.eq(calls, 1); T.eq(forks, 0)
+    stats.port1.rx_bytes, stats.port2.tx_bytes = 115, 1510
+    local w2, rates = sample(15)
+    T.eq(w2.rx, 115); T.eq(rates.lan1.down, 800); T.eq(calls, 2); T.eq(forks, 0)
+
+    stats = { port1 = { rx_bytes = -1, tx_bytes = 200 }, port2 = { tx_bytes = 999 } }
+    local fallback, changed, tick = sample(30)
+    T.eq(fallback.rx, 1000000); T.ok(fallback.src ~= w.src, "WAN must rebaseline")
+    T.eq(changed.lan1, nil, "no cross-source spike"); T.eq(calls, 3); T.eq(forks, 3)
+    s:sample_wan(tick)
+    T.eq(forks, 3, "MIB read cached within the tick")
+    stats = { port1 = { rx_bytes = 300, tx_bytes = 400 } }
+    T.eq(sample(45).rx, 300, "retry a working service on the next tick")
+    T.eq(calls, 4); T.eq(forks, 5)
+    s.cfg.wan_port = "switch1:1"
+    T.eq(s:sample_wan().rx, 1000000, "never use switch0's ubus for switch1")
+    T.eq(calls, 4)
+    s.mib_poll_off = true
+    s.cfg.wan_port = "switch0:2"
+    T.eq(s:sample_wan(), nil); T.eq(calls, 5); T.eq(forks, 6, "disabled MIB is never read")
+  end)
+  sys.sh, sys.ubus = orig_sh, orig_ubus
+  if not ok then error(err, 0) end
+end)
+
+T.test("switch: retry ubus on the next tick when MIB is also unavailable", function()
+  local orig_sh, orig_ubus = sys.sh, sys.ubus
+  local calls, forks = 0, 0
+  sys.sh = function() forks = forks + 1; return "" end
+  sys.ubus = function()
+    calls = calls + 1
+    if calls > 1 then return { port1 = { rx_bytes = 0, tx_bytes = 50 } } end
+  end
+  local ok, err = pcall(function()
+    local s = SW.new({ wan_port = "switch0:1" })
+    s.probed, s.sw = true, "switch0"
+    local tick = { t = 0 }
+    T.eq(s:sample_wan(tick), nil); T.eq(s:sample_wan(tick), nil)
+    T.eq(calls, 1); T.eq(forks, 1)
+    T.eq(s:sample_wan().tx, 50); T.eq(calls, 2); T.eq(forks, 1)
+    s.multiple = true
+    T.eq(s:sample_wan(), nil); T.eq(calls, 2, "flat stats ambiguous on multiple switches")
+  end)
+  sys.sh, sys.ubus = orig_sh, orig_ubus
+  if not ok then error(err, 0) end
+end)
+
+T.test("switch: empty and malformed first replies retry immediately, independent reads stay fresh", function()
+  local orig_sh, orig_ubus = sys.sh, sys.ubus
+  local ok, err = pcall(function()
+    for _, first in ipairs({ {}, { port1 = { rx_bytes = -1, tx_bytes = 3 } }, { port1 = {} } }) do
+      local s = SW.new({ wan_port = "1" })
+      s.probed, s.sw = true, "switch0"
+      local calls, forks = 0, 0
+      sys.sh = function() forks = forks + 1; return MIB_P2_T1 end
+      sys.ubus = function()
+        calls = calls + 1
+        if calls == 1 then return first end
+        return { port1 = { rx_bytes = calls, tx_bytes = 10 } }
+      end
+      local tick = { t = 0 }
+      T.eq(s:sample_wan(tick).tx, 2000000)
+      T.eq(s:sample_wan(tick).tx, 2000000)
+      T.eq(s:sample_wan({ t = 15 }).rx, 2)
+      T.eq(s:sample_wan().rx, 3, "an independent call cannot reuse the previous snapshot")
+      T.eq(calls, 3); T.eq(forks, 1)
+    end
+  end)
+  sys.sh, sys.ubus = orig_sh, orig_ubus
+  if not ok then error(err, 0) end
+end)
+
+T.test("switch: one unreadable port cannot cancel or extend a switch-wide retry delay", function()
+  local orig_sh, orig_ubus = sys.sh, sys.ubus
+  local ok, err = pcall(function()
+    for _, bad in ipairs({ 1, 2 }) do
+      local s, calls = SW.new({ wan_port = "switch0:1" }), 0
+      s.probed, s.sw = true, "switch0"
+      s.arl = { ["aa:bb:cc:dd:ee:01"] = 2 }
+      sys.sh = function(cmd)
+        if cmd:find("port " .. bad .. " get mib", 1, true) then return "" end
+        return MIB_P2_T1
+      end
+      sys.ubus = function() calls = calls + 1 end
+      local function sample(t)
+        local tick = { t = t }
+        s:sample_wan(tick)
+        s:step_lan(15, {}, {}, {}, nil, tick)
+      end
+      sample(0); sample(15); sample(299)
+      T.eq(calls, 1, "port " .. bad .. " failed")
+      sample(300)
+      T.eq(calls, 2, "retry five minutes after the first probe")
+    end
+  end)
+  sys.sh, sys.ubus = orig_sh, orig_ubus
+  if not ok then error(err, 0) end
+end)
+
+T.test("switch: back off only for an absent service with working MIB counters", function()
+  local orig_sh, orig_ubus = sys.sh, sys.ubus
+  local calls, list = 0, "Found: switch0"
+  sys.sh = function(cmd)
+    if cmd:find("swconfig list", 1, true) then return list end
+    if cmd:find("port 1 get mib", 1, true) then return MIB_P2_T1 end
+    return ""
+  end
+  sys.ubus = function() calls = calls + 1 end
+  local ok, err = pcall(function()
+    local s = SW.new({ wan_port = "1" })
+    for _, t in ipairs({0, 30, 299}) do
+      T.eq(s:sample_wan({ t = t }).tx, 2000000)
+    end
+    T.eq(calls, 1)
+    T.eq(s:sample_wan({ t = 300 }).tx, 2000000); T.eq(calls, 2)
+    list = "Found: switch0\nFound: switch1"
+    s = SW.new({ wan_port = "switch1:1" })
+    T.eq(s:sample_wan().tx, 2000000); T.eq(calls, 2)
+    list = ""
+    s = SW.new({ wan_port = "1" })
+    T.eq(s:sample_wan(), nil)
+    sys.ubus = function() return { port1 = { rx_bytes = 1, tx_bytes = 2 } } end
+    T.eq(s:sample_wan().tx, 2, "ubus-only service can recover immediately")
+  end)
+  sys.sh, sys.ubus = orig_sh, orig_ubus
   if not ok then error(err, 0) end
 end)
 
@@ -162,10 +312,14 @@ T.test("devices: wired devices with port rates accumulate daily bytes, minute hi
     H.minute = { dev = {}, cpu = 0, mem = 0, n = 0, clients = 0 }
     I.q = { bsince = {}, usince = {} }
     BX.init(L)
+    require("lookout.analytics.events").init(L)
     DV.init(L)
     local ports = { [MAC] = "lan1", [PRIV] = "lan2" }
     local prates = { lan1 = { down = 8000000, up = 2000000 }, lan2 = { down = 8000000, up = 2000000 } }
     DV.step(1800000000, 2, {}, ports, prates, false)
+    T.eq(#L.P.events, 1)
+    T.eq(L.P.events[1][2], MAC)
+    T.eq(L.P.events[1][3], "join")
     -- 8 Mbps down + 2 Mbps up over 2 s = (10e6 * 2 / 8) = 2,500,000 bytes
     T.eq(Days.DAY.dev[MAC].b, 2500000, "wired daily bytes accumulated")
     T.eq(H.minute.dev[MAC].d, 2000000, "wired minute down bytes")
@@ -173,9 +327,12 @@ T.test("devices: wired devices with port rates accumulate daily bytes, minute hi
     T.eq(L.live.devspark[MAC][1], 8, "wired sparkline populated")
     T.eq(Days.DAY.dev[PRIV], nil, "private wired device excluded from daily bytes")
     T.eq(L.P.seen[MAC], nil, "wired device does not pollute Wi-Fi offline list")
+    DV.step(1800000002, 2, {}, {}, {}, false)
+    DV.step(1800000004, 2, {}, ports, prates, false)
+    T.eq(#L.P.events, 2, "reconnecting on the same port logs a new join")
     -- wired P.dev entry is pruned after 24 h of inactivity
     L.mac2ip = {}
-    DV.step(1800000000 + 86401, 2, {}, {}, {}, false)
+    DV.step(1800000004 + 86401, 2, {}, {}, {}, false)
     T.eq(L.P.dev[MAC], nil, "stale wired P.dev entry pruned after 24 h")
   end)
   Days.DAY = old_day

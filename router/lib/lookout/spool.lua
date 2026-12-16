@@ -205,7 +205,9 @@ function M.process(run, handlers, o)
   local CMD = require "lookout.commands"
   for _, r in ipairs(reqs) do
     local spec = CMD.spec(r.action)
-    if not (o and o.start and spec and spec.background and o.start(r)) then
+    if o and o.collector and o.collector.reset_restart then
+      record(done, r.id, false, "History is being reset. Retry after the restart.")
+    elseif not (o and o.start and spec and spec.background and o.start(r)) then
       local out = CMD.run(handlers and handlers[r.action], r.args, r)
       record(done, r.id, out.ok, out.error, out.result, r.action)
     end

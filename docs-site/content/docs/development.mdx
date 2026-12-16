@@ -49,7 +49,13 @@ Run the full Lua unit tests, fixture replays, and OpenWrt 24.10 / 25.12 package 
 dev/test.sh
 ```
 
-This requires the `lookout-test:25.12.6` and `lookout-test:24.10.4` Docker images.
+The script builds the `lookout-test:25.12.6` and `lookout-test:24.10.4` Docker images on first use. It also refreshes the default 24.10 image if the module for live access-point events is missing or the web server and its bus plugin have different versions.
+
+To check access-point polling and live events on 24.10, run the following command and check that the summary shows zero skips.
+
+```bash
+LOOKOUT_IMAGES=lookout-test:24.10.4 sh dev/test.sh ap_link_test ap_listen_test ap_poll_test
+```
 
 ## Build packages and bundles
 

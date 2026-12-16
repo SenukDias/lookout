@@ -195,7 +195,11 @@ function M.ls(dir)
   local out = {}
   -- replay: a system directory is the fixture's copy of it (fs/<path>), when it has one
   if not own(dir) then dir = R.fs(dir); if not dir then return out end end
-  local it = fs.dir(dir); if not it then return out end
+  local it, code = fs.dir(dir)
+  if not it then
+    if code == 2 then return out end
+    return out, "storage_read"
+  end
   for n in it do if n:sub(1, 1) ~= "." then out[#out + 1] = n end end
   table.sort(out)
   return out

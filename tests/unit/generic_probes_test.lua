@@ -1226,3 +1226,21 @@ T.test("wifi_hostapd.parse_clients: normalizes unsigned 32-bit signal and drops 
   T.eq(c["02:00:5e:20:00:53"].signal, nil, "0 dBm rejected so iw fills it")
   T.eq(c["02:00:5e:20:00:54"].signal, nil, "positive dBm rejected so iw fills it")
 end)
+
+T.test("domain rules: custom blocks work alone, skip duplicates and respect exceptions", function()
+  local dir = T.tmpdir()
+  local function apply()
+    return os.execute("LOOKOUT_NOHUP=1 LOOKOUT_DATA=" .. dir .. " LOOKOUT_RUN=" .. dir .. " sh " .. T.ROOT .. "/router/adblock.sh apply")
+  end
+  T.writef(dir .. "/adblock.list", "auto.example\ncustom.example\nallowed.example\n")
+  T.writef(dir .. "/adblock.deny", "custom.example\nallowed.example\n")
+  T.writef(dir .. "/adblock.allow", "allowed.example\n")
+  T.eq(apply(), 0)
+  local custom = "0.0.0.0 custom.example\n:: custom.example\n"
+  T.eq(T.readf(dir .. "/adblock.hosts"), custom)
+  T.writef(dir .. "/adblock.on", "1")
+  T.eq(apply(), 0)
+  T.eq(T.readf(dir .. "/adblock.hosts"), custom .. "0.0.0.0 auto.example\n:: auto.example\n")
+  T.eq(T.readf(dir .. "/adblock.count"), "2\n")
+  os.execute("rm -rf " .. dir)
+end)

@@ -81,7 +81,12 @@ lines | while read -r src m p; do
     tree|www)
       mkdir -p "$d"; cp -R "$f/." "$d/"
       find "$d" -name '._*' -exec rm -f {} +
-      if [ $m = www ]; then stamp "$d"; fi ;;
+      if [ $m = www ]; then
+        if [ -n "${LOOKOUT_OUI_FILE:-}" ]; then
+          python3 "$HERE/makers.py" "$LOOKOUT_OUI_FILE" >> "$d/device-rules.js"
+        fi
+        stamp "$d"
+      fi ;;
     644|755)
       case $src in
         *.in) awk -f "$HERE/tarball/render.awk" "$f" > "$d" ;;
