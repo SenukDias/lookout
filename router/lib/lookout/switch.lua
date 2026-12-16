@@ -144,23 +144,29 @@ function M.resolve_port(tok, meta)
   return nil, nil
 end
 
--- The switch stats service returns all ports in one reply. Keep only valid
--- byte pairs so a missing or malformed port can still use its own MIB.
-local function switch_stats()
-  local stats = sys.ubus("switch", "stats")
-  if type(stats) ~= "table" then return nil end
-  local out = {}
-  for key, p in pairs(stats) do
-    local n = type(key) == "string" and tonumber(key:match("^port(%d+)$") or "")
-    if n and type(p) == "table" then
-      local rx, tx = tonumber(p.rx_bytes), tonumber(p.tx_bytes)
-      if rx and tx and rx >= 0 and tx >= 0 then out[n] = { rx = rx, tx = tx, src = "ubus" } end
+-- Read one switch port's byte counters via swconfig MIB, falling back to `ubus call switch stats`.
+local function read_port_mib(sw, port_num, ubus_cache, skip_swconfig)
+  if not skip_swconfig and sw and tostring(sw):match("^[%w_%-]+$") and type(port_num) == "number" then
+    local m = M.parse_mib(sys.sh("swconfig dev " .. sw .. " port " .. math.floor(port_num) .. " get mib 2>/dev/null"))
+    if m then return m end
+  end
+  if type(port_num) == "number" then
+    local st = ubus_cache and ubus_cache.v
+    if ubus_cache and not ubus_cache.done then
+      ubus_cache.done = true
+      st = sys.ubus("switch", "stats")
+      ubus_cache.v = st
+    elseif not ubus_cache then
+      st = sys.ubus("switch", "stats")
+    end
+    local p = type(st) == "table" and st["port" .. math.floor(port_num)]
+    if type(p) == "table" and tonumber(p.rx_bytes) and tonumber(p.tx_bytes) then
+      return { rx = tonumber(p.rx_bytes), tx = tonumber(p.tx_bytes) }
     end
   end
-  -- Even an empty table means the service answered. Fall back for this
-  -- sample and ask again on the next tick.
-  return out
+  return nil
 end
+M.read_port_mib = read_port_mib
 
 function M.new(cfg)
   local o = { cfg = cfg or {}, probed = false, sw = nil, meta = nil, arl = {}, arl_empty = 0, arl_skip = 0,
@@ -173,8 +179,6 @@ function M.new(cfg)
     local sw = list:match("Found:%s*([%w_%-]+)")
     if sw then
       self.sw = sw
-      -- The flat ubus portN keys cannot distinguish two physical switches.
-      self.multiple = list:find("Found:.-Found:") ~= nil
       local help = sys.sh("swconfig dev " .. sw .. " help 2>/dev/null") or ""
       local cpu = tonumber(help:match("cpu @ (%d+)") or "")
       self.meta = M.parse_board_ports(sys.readf("/etc/board.json"), sw, cpu)
@@ -188,39 +192,6 @@ function M.new(cfg)
     end
     self.manual = M.parse_device_ports(self.cfg.device_ports)
     return self.sw ~= nil
-  end
-
-  -- The caller owns this cycle's snapshot. Keep only service availability
-  -- and rate baselines on the long-lived switch object.
-  local function read_port(self, tick, sw, n)
-    if not self.multiple and (not self.sw or self.sw == sw) then
-      if tick.stats == nil then
-        tick.stats = false
-        if not self.retry_at or tick.t >= self.retry_at then
-          tick.stats = switch_stats() or false
-          -- Once the service has answered, retry every tick even after a miss.
-          if tick.stats then
-            self.ubus_ok, self.retry_at = true, nil
-          elseif not self.ubus_ok then
-            tick.ubus_missing = true
-          end
-        end
-      end
-      if tick.stats and tick.stats[n] then return tick.stats[n] end
-    end
-    if not sw or not sw:match("^[%w_%-]+$") or (sw == self.sw and self.mib_poll_off) then return nil end
-    local key = sw .. ":" .. n
-    if tick[key] == nil then
-      local m = M.parse_mib(sys.sh("swconfig dev " .. sw .. " port " .. n .. " get mib 2>/dev/null"))
-      if m then
-        m.src = "mib"
-        -- Back off for five minutes only after a failed probe and a working
-        -- MIB read. Other ports cannot cancel it or move the deadline.
-        if tick.ubus_missing and sw == self.sw then self.retry_at = tick.t + 300 end
-      end
-      tick[key] = m or false
-    end
-    return tick[key] or nil
   end
 
   function o:active()
@@ -247,7 +218,7 @@ function M.new(cfg)
   -- Merge dedicated switch ports into the bridge port map and compute per-port rates for
   -- single-MAC LAN switch ports (plus any manually bound `device_ports`).
   -- `skip_macs` excludes known paired AP MACs so an AP's port traffic isn't attributed to the AP box itself.
-  function o:step_lan(dt, base_ports, stations, prates, skip_macs, tick)
+  function o:step_lan(dt, base_ports, stations, prates, skip_macs)
     if sys.replay then return base_ports end
     if not self.probed then self:init() end
     if not self.sw and not next(self.manual or {}) then return base_ports end
@@ -296,16 +267,15 @@ function M.new(cfg)
       if need_seed or self.lan_dt >= 3.5 or dt >= 3.5 then
         local span = self.lan_dt
         self.lan_dt = 0
-        tick = tick or { t = sys.now() }
+        local uc = {}
         local next_prev, next_rates = {}, {}
         for pnum, pname in pairs(sample_ports) do
-          local m = read_port(self, tick, self.sw, pnum)
+          local m = read_port_mib(self.sw, pnum, uc, self.mib_poll_off)
           if m then
             if m.rx >= WRAP32 or m.tx >= WRAP32 then self.is64 = true end
             next_prev[pnum] = m
             local p = self.prev[pnum]
-            -- A stale rate would add the same traffic to device totals again.
-            if p and p.src == m.src and span > 0 then
+            if p and span > 0 then
               local dtx = M.delta(m.tx, p.tx, span, self.is64)
               local drx = M.delta(m.rx, p.rx, span, self.is64)
               local r = { down = dtx * 8 / span, up = drx * 8 / span }
@@ -325,22 +295,16 @@ function M.new(cfg)
   end
 
   -- Sample configured `wan_port` counters (rx = download from ISP, tx = upload to ISP).
-  function o:sample_wan(tick)
+  function o:sample_wan()
     if sys.replay or not self.cfg.wan_port or self.cfg.wan_port == "" then return nil end
     if not self.probed then self:init() end
     local sw, pnum = M.parse_port_spec(self.cfg.wan_port)
     sw = sw or self.sw
     if not pnum then return nil end
-    local m = read_port(self, tick or { t = sys.now() }, sw, pnum)
-    if not m then
-      if not self.warned_wan then
-        io.stderr:write("lookout: switch: no counters for WAN port " .. self.cfg.wan_port .. ", using interface counters\n")
-        self.warned_wan = true
-      end
-      return nil
-    end
+    local m = read_port_mib(sw, pnum, nil, self.mib_poll_off)
+    if not m then return nil end
     if m.rx >= WRAP32 or m.tx >= WRAP32 then self.is64 = true end
-    return { rx = m.rx, tx = m.tx, src = "switch:" .. m.src .. ":" .. tostring(sw or "default") .. ":" .. pnum, wrap32 = true }
+    return { rx = m.rx, tx = m.tx, src = "switch:" .. tostring(sw or "ubus") .. ":" .. pnum, wrap32 = true }
   end
 
   return o

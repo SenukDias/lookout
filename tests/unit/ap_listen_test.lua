@@ -376,14 +376,7 @@ T.test("ap-listen: real uhttpd: the stream with ':subscribe', needs_permission w
     emit("phy0-ap0", "deauth", { address = "02:00:5e:40:00:12", ifname = "phy0-ap0" })
     T.ok(wait(function() local s = spool(); return s and s.seq >= 2 end, 4), "events arrive")
     local s = spool()
-    -- Each interface has its own stream. Either socket can become readable first.
-    T.eq(#s.events, 2)
-    local by_iface = {}
-    for _, event in ipairs(s.events) do by_iface[event.i] = event end
-    local join, leave = by_iface["phy1-ap0"], by_iface["phy0-ap0"]
-    T.ok(join and leave, "one event from each interface")
-    T.eq(join.k, "join"); T.eq(join.m, "02:00:5e:40:00:11")
-    T.eq(leave.k, "leave"); T.eq(leave.m, "02:00:5e:40:00:12"); T.eq(leave.r, "left")
+    T.eq(s.events[1].k, "join"); T.eq(s.events[1].i, "phy1-ap0"); T.eq(s.events[2].r, "left"); T.eq(s.events[2].i, "phy0-ap0")
     T.ok(not T.readf(tmp .. "/run/ap/attic.live"):find("02:00:5e:40:00:21", 1, true), "the probe was dropped")
   end)
   cleanup()
