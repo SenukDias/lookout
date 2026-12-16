@@ -22,6 +22,9 @@ owner.
   CLI commands, settings, hardware profiles, or architecture must update the relevant pages in
   `docs-site/content/docs/` (and `docs/` or `docs-site/public/screens/` when applicable) in the
   same PR, then verify with `(cd docs-site && bun run build && bun run types:check)`.
+- Before opening any PR, add a short entry to `CHANGELOG.md` describing what changed.
+  Use the top `Unreleased` section unless the PR prepares a named release. Verify that
+  the entry is included in the PR diff.
 - Commit only when asked; the owner says when to push to main or open a PR.
 
 ## UI rulebook
@@ -57,7 +60,7 @@ purple/aurora gradients, or cards nested in cards.
   CC0) and `sync.js` (`SMARK` for sync destinations). Generic icons only where nothing has a brand
   (webhooks, unknown devices).
 - Every view needs a designed empty state: check `python3 dev/mock.py 8781 --empty` too.
-- Settings (New design) is one column of sections with a sticky index; each row's description
+- Settings has a sticky section list on desktop and a separate list on phones. Each row’s description
   comes from its `data-tip` (shown under the label, so `insights.js` suppresses that tooltip).
 
 ## Seeing and checking UI changes

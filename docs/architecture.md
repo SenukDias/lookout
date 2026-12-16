@@ -28,11 +28,11 @@ dashboard open; history is written every 30 minutes and on a clean stop.
 | Data | Kept |
 |---|---|
 | Graphs, 1 hour / 1 day / 1 week / 1 month | 60 × 1 min / 144 × 10 min / 168 × 1 h / 120 × 6 h |
-| Daily usage per device (Logs) | 31 days |
+| Daily usage per device (Logs) | 31 days by default, up to 365 on USB |
 | Per-device 24-hour chart | 24 hours |
 | Events | last 400 |
 | Crash records | last 10 |
-| Insights and data map, per day | 35 days (a year with the cloud log and [history Worker](../worker/README.md)) |
+| Insights and data map, per day | 35 days by default, up to a year on USB or with [cloud sync](cloud-sync.md) |
 | Live connections | last 80, in RAM |
 
 ## Install details

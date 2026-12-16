@@ -14,7 +14,7 @@ const { $, esc, arr, obj, si, ago, toast } = window.LOOKOUT_KIT, { call, say } =
 const Y = { v: null, at: 0, err: '', sel: null, d: null, tok: '', prev: null, est: null, pk: '', test: null, busy: '', msg: null, made: null, rm: false, consent: false, enableConsent: false, install: '', clientError: '', sig: '' };
 
 // [type, kind shown in lists, default label, what it is]
-const TYPES = [['libsql', 'Database', 'Database', 'Keep more than 35 days of history in Turso or your own libSQL database.'],
+const TYPES = [['libsql', 'Database', 'Database', 'Save a copy of your history in a database.'],
   ['webhook', 'Webhook', 'Webhook', 'Sends signed JSON to an HTTPS address you run.'],
   ['metrics', 'Prometheus', 'Prometheus metrics', 'Your Prometheus server reads the router\'s figures. Whole-home totals only.']];
 const TY = t => TYPES.find(x => x[0] === t) || TYPES[0];
@@ -205,15 +205,15 @@ function listCard() {
       <span class="ss" title="${esc(k === 'drop' ? why(s) : LVL(s.level))}">${si(k, 12)}<span>${esc(t)}${q ? ` · ${q.toLocaleString()} queued` : ''}${st.dropped ? ` · ${st.dropped.toLocaleString()} dropped` : ''}</span></span></button>`; }).join('');
   const hs = V.history_source, src = S.find(s => s.type === 'libsql' && s.enabled);
   const im = L.D() && L.D().ap ? 'Insights' : 'Insights and the map';
-  const hist = hs === 'off' ? 'Reading history older than 35 days is off.'
-    : hs === 'worker' ? 'The hosted Worker provides history older than 35 days.'
-    : src ? `${im} use ${esc(name(src))} for history older than 35 days.`
-    : `Enable a database to see more than 35 days in ${im}.`;
+  const hist = hs === 'off' ? 'Reading history from the cloud is off.'
+    : hs === 'worker' ? 'Older history is available through the hosted dashboard.'
+    : src ? `${im} can read older history from ${esc(name(src))}.`
+    : `To keep up to a year on USB, open <a class="blue" href="setup.html#step=storage">Storage and history</a>.`;
   return `<aside class="y-side"><section class="card2 a-list">
     <div class="th"><h2>Destinations</h2><span class="note">${S.length ? `${on} of ${S.length} on` : 'None yet'}</span></div>
     ${S.length ? `<div class="sks">${rows}</div>
     <button class="btn2 ghost add" data-sk="" aria-pressed="${Y.sel === ''}"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6"/></svg>Add destination</button>`
-    : `<div class="nod"><b>Nothing leaves this ${L.box()}</b><span class="sub">Choose a destination to keep longer history or share data with your own tools.</span></div>`}
+    : `<div class="nod"><b>Nothing leaves this ${L.box()}</b><span class="sub">Add a destination to back up history or share data with your own tools.</span></div>`}
     </section>
     ${advanced(V)}
     <div class="facts"><p>${hist}</p><p>Each destination can queue up to ${V.queue_mb || 4} MB. When full, the oldest rows are dropped first.</p></div></aside>`;

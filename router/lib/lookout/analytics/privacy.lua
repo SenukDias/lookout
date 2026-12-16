@@ -157,7 +157,7 @@ function M.erase_all(L)
     if exists then return sys.remove(path) end
     return reason == "missing"
   end
-  for _, dir in ipairs({ data .. "/days", data .. "/crashes" }) do
+  for _, dir in ipairs({ data .. "/days", data .. "/crashes", data .. require("lookout.ins_archive").DIR }) do
     local files, failure = sys.ls(dir)
     if failure then ok = false end
     for _, f in ipairs(files) do ok = remove(dir .. "/" .. f) and ok end

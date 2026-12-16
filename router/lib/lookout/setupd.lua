@@ -167,7 +167,7 @@ function M.handlers(ctx)
   function H.setup_apply(a)
     local settings = S.load(ctx.base)
     local st = S.setup_state(settings)
-    local pl = SETUP.plan(a.draft, ctx.report(), inventory(), { state = st, settings = settings, cfg = cfg })
+    local pl = SETUP.plan(a.draft, ctx.report(), inventory(a.draft.storage.preset == "year"), { state = st, settings = settings, cfg = cfg })
     if not pl.valid then
       prepdir(p)
       JS:save({ id = a.job, kind = "setup", done = true, ok = false, steps = {}, error = "invalid", errors = pl.errors })

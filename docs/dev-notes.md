@@ -810,7 +810,7 @@ come later and can sit on top (the id below is the handle to pair with).
   answering at <address>". Access point rows (and the menu) use the access point icon.
   Home shows one line in the banner (`peerHint`, info level, a count only: nothing a box says
   about itself) while boxes answer and none was ever added to the menu in this browser's sight;
-  Review (to Settings › Other lookouts) or Dismiss ends it for this browser (`lookout_peerhint`
+  Review (to Settings › Network › Other lookouts) or Dismiss ends it for this browser (`lookout_peerhint`
   in localStorage), and so does a confirmed or missing box. The hostile-LAN stance holds: the
   line names no box, and the warning about checking addresses is where it leads.
 - **Under attack** (what a device on the LAN holding many addresses can still do; see "What
@@ -852,17 +852,16 @@ come later and can sit on top (the id below is the handle to pair with).
   The menu is at most `min(640px, 100dvh - 120px)` tall, so a cut-off row shows there is more.
   At 600 px and below, with the switcher shown, the wordmark becomes its first letter so the
   name keeps its room (`.top.hasw`).
-  Settings › Other lookouts lists six (then "Show all N") with "Open ↗" links in a new tab
+  Settings › Network › Other lookouts lists six (then "Show all N") with "Open ↗" links in a new tab
   ("in a new tab" only in their aria-label) and Add to menu/Remove from menu per row (the boxes
   turned away from a full list below, after "The list holds 16. 13 more were found; the latest
   8 are below. Add yours to the menu to give them a place.");
-  it and its index entry are absent when nothing was found or finding is off. Links (and the
+  the list is absent when nothing was found or finding is off. Links (and the
   header menu) only when the page itself was opened by a private IPv4 address
   (`LOOKOUT_MODEL.peerHome(location.hostname)`); elsewhere (a tunnel, a name) the line above
   the rows names the local address to open the dashboard at. The sign-in box asks `op=hello`
-  and names the box when it answers. The Settings index marks a section once its top is within
-  its scroll margin (where a jump puts it) plus 16px; at the bottom of the page, the section
-  just jumped to (its title has the focus), else the last. Mock: `--nodes=N`, `--names=dup|long`, `--same-id[=N]`
+  and names the box when it answers. Settings groups Other lookouts under Network. Review opens
+  `/settings#network` and focuses the Other lookouts heading. Mock: `--nodes=N`, `--names=dup|long`, `--same-id[=N]`
   (192.168.1.66 repeats the first, or the Nth, one's id), `--no-discovery`,
   `--confirmed=mix|all|none` (mix: every other one; Add to menu, "Use this address" and
   Remove from menu work in the mock, with `gone` and `moved` as on a router, made at once),
@@ -1647,7 +1646,7 @@ with any brand; nothing is asked of or changed on the access point. Round C can 
   (`warn`), by name up to three, else "N access points / routers / access points and routers";
   its `since` moves only when one joins the set that was not down in the last 30 min
   (`BANNER_GAP`), so a dismissed banner stays dismissed while one box flaps or one of several
-  comes back. The dashboard's Fix opens Settings › Other lookouts when only router-mode lookouts
+  comes back. The dashboard's Fix opens Settings › Network › Other lookouts when only router-mode lookouts
   are down (`apFix`), else the Access points page (the box's own page when one is down).
 - **`nodes[]`.** `list(t, lookouts)`: this box first (`self`), then each confirmed lookout from
   `peers.lua` (`source: lookout`, kind from its hello's mode, its MAC from the neighbour table),
@@ -2081,7 +2080,13 @@ Config (`config.lua`, UCI section in brackets): `[dns] source` (`dnsmasq`/`adgua
   and a `write_budget` health item. Black-box writes after a disconnect and clean-stop saves are
   never stretched.
 - **Retention** (owner's decision): 31 days of history (35 of insights) on flash or USB, 7 in
-  RAM mode or on the light tier; `history.days` / `insights_days` override.
+  RAM mode or on the light tier. `history.days` and `history.insights_days` override these.
+  Setup's `year` preset sets both to 365 on writable USB when the estimate fits 80% of free space.
+  For USB retention of 90 days or more, `ins_archive.lua` saves completed summaries and outages
+  once under `ins-days/YYYY-MM-DD.json` and keeps 35 recent days in `ins.json`. The first save
+  also archives pre-upgrade days. A missing drive suspends archiving and limits new daily usage
+  files in RAM to seven days. The next save after reconnect resumes archiving and pruning.
+  Device erasure redacts the archive one file at a time. A full reset clears the directory.
 
 ### Turso layout 2 (plan 17.5)
 
@@ -2355,7 +2360,11 @@ test, not a list here. What the examples do not cover, on purpose:
 
 ### What is left of phase 7
 
-- Settings has a Setup card with deep links into the wizard steps, not forms of its own.
+- Settings groups dashboard controls into Network, Recording & history, Blocking, Access & security,
+  System and Appearance. The hash selects a panel. Without a hash, desktop opens Recording & history
+  and phones show the section list. The active drive reports `history_days` via `router.storage`.
+  The history picker reads setup estimates and passes a preset to the storage step. Setup checks
+  availability again before changing the draft. Only Review can apply it.
 - Changing `server.listen`/`port` in the wizard takes effect at the next service restart (the
   web server is not restarted by apply).
 - `lookout setup`'s interactive mode has no automated test (no terminal in the test images).
@@ -3097,7 +3106,7 @@ world.js map.js wifi.js channels.js perf.js sync.js remote.js update.js`, `setup
 |---|---|
 | `kit.js` (`LOOKOUT_KIT`) | `$ esc arr obj plural dkey ago` (one rounding rule: whole minutes, hours, days), `SI`/`si(k, px)` (the one status glyph set), `pcols` (pill-column chart), `toast copyText`, `ui saveUI setTheme` (the `lookout_ui` setting), `redact(text, names)` -> `[plain, hidden, plain, ...]` and `redaction()` -> `{ names(list), set(on) }`. Redaction hides IPv4 (with `/prefix`), IPv6 (checked, so times like `12:30:45` stay), MACs, domain names (not file names like `lookout.conf`) and the given names as whole words; `<code>` and `.sen` are skipped, SVG text gets `.sen`. |
 | `call.js` (`LOOKOUT_CALL`) | `call(endpoint, op, body, query)` with endpoint `x`, `remote`, `setup` or `lt` -> the reply, or a `Failure` `{ kind: auth\|network\|refused\|timeout, code, status, detail, body }`; `follow({ endpoint, id }, onStep, { live })` for remote and setup jobs; `login(body)`; `onAuth(fn)` (the page's sign-in, called on any 401); `say(failure, ownSentences)`: the one table of what an error code means ('' for auth). The three "still running" protocols (`api/x` 202 `{queued}` -> `op=result`, `api/remote` `{job}` -> `job?id=`, setup `apply?job=`) live only here. A job id the router does not know yet (404 before the job was ever seen) counts as starting for `GONE_GRACE` (60 s); the remote API itself answers `{ id, done: false, queued: true }` while the spool request is waiting and the collector's refusal (409/400) once it refused it. |
-| `model.js` (`LOOKOUT_MODEL`) | `load(raw)` (state v2, upgrades v1): events are objects `{ts, who, kind, text}`; the vendor SSH guard is `D.ssh_guard` (no raw `vendor` pass-through). `ins`: the one `op=ins` loader and cache for Insights and the map (`ins.load({ map, maxAge })`, `ins.data/err/at`), and the cloud copy's older days (`ins.hello/days/merge/off`). |
+| `model.js` (`LOOKOUT_MODEL`) | `load(raw)` (state v2, upgrades v1): events are objects `{ts, who, kind, text}`; the vendor SSH guard is `D.ssh_guard` (no raw `vendor` pass-through). `ins`: the one `op=ins` loader and cache for Insights and the map (`ins.load({ map, maxAge })`, `ins.data/err/at`), and local or remote older days (`ins.hello/days/merge/refresh`). |
 
 Pages use these directly; `window.LK` (app.js) carries only page-level things (dialog, device icons,
 the current view model, menus); `window.LK_INS/LK_MAP/LK_WIFI/LK_CHAN/LK_PERF/LK_SYNC/LK_REMOTE` are each page's own

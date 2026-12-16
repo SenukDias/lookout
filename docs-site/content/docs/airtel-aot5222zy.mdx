@@ -16,7 +16,7 @@ The Airtel Xstream Fiber **AOT5222ZY** runs a vendor OpenWrt 22.03 build on a Re
 ## Firmware differences
 
 - **Hardware fast path**: Connection-tracking byte counters stay stale for offloaded flows, so per-app usage is estimated from open connections and DNS queries.
-- **DNS watcher**: Because the vendor firmware rewrites `dnsmasq.conf`, Lookout installs `/etc/cf-dns.sh` to keep `dnsmasq` on your chosen DNS provider (Cloudflare by default, or Google / ISP automatic via **Settings → Router → DNS provider**) with query logging and the ad-block hosts file. Any pre-existing watcher is preserved at `/etc/cf-dns.sh.pre-lookout`.
+- **DNS watcher**: Because the vendor firmware rewrites `dnsmasq.conf`, Lookout installs `/etc/cf-dns.sh` to keep `dnsmasq` on your chosen DNS provider (Cloudflare by default, or Google / ISP automatic via **Settings → Network → DNS provider**) with query logging and the ad-block hosts file. Any pre-existing watcher is preserved at `/etc/cf-dns.sh.pre-lookout`.
 - **SSH guard**: Checks every minute that root SSH answers on the LAN and restores it if the firmware disables it.
 - **Reboot causes**: Read from the vendor reboot log (`vendor/airtel/rebootlog.lua`).
 
@@ -69,5 +69,5 @@ Run CLI commands with `lua /tmp/app/lookout/cli.lua <command>`.
 
 ## Remote access and cloud sync
 
-- **Cloud sync**: Create a Turso database, apply `router/schema.sql`, and configure it via **Settings → Recording → Cloud sync** or `/tmp/app/lookout/data/turso.env` (`chmod 600`).
+- **Cloud sync**: Create a Turso database, apply `router/schema.sql`, and configure it via **Settings → Recording & history → Cloud sync → Destinations** or `/tmp/app/lookout/data/turso.env` (`chmod 600`).
 - **Remote access**: Tailscale is unavailable because the vendor kernel lacks a TUN device. Run an official static `cloudflared` binary from its own block in `/etc/rc.local` pointing to `http://192.168.1.1:8080` behind Cloudflare Access. Lookout's install and upgrade scripts leave your custom `cloudflared` block untouched.

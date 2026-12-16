@@ -11,7 +11,7 @@ at the top of setup.js. The setup code for every scenario is SETUP_CODE below. M
 makes the map download fail during apply, to show the partial-failure screen. MOCK_INSTALL=fail makes
 the first package install fail. MOCK_PKG=offline or MOCK_PKG=full turns the Install button off (no
 internet, or too little free flash). MOCK_USB=unmounted: the stick has no mount entry (offers block-mount)."""
-import json, os, random, re, time, secrets
+import json, math, os, random, re, time, secrets
 
 SETUP_CODE = '7KQ2M9XD4WFPR3TZH8CNV6JEP2'      # 128 bits as 26 Crockford base32 characters
 PRETTY_CODE = '7kq2m-9xd4w-fpr3t-zh8cn-v6jep2'
@@ -259,7 +259,7 @@ def draft_refusal(d):
     st = d.get('storage') if isinstance(d.get('storage'), dict) else {}
     if not s(st.get('data_dir'), 128, r'/[\w.\-/]+') or '..' in st['data_dir'] or '//' in st['data_dir']: return 'storage.data_dir'
     if st.get('mode') is not None and st['mode'] not in MODES: return 'storage.mode'
-    if st.get('preset') is not None and st['preset'] not in ('short', 'standard', 'long'): return 'storage.preset'
+    if st.get('preset') is not None and st['preset'] not in ('short', 'standard', 'long', 'year'): return 'storage.preset'
     dns = d.get('dns') if isinstance(d.get('dns'), dict) else {}
     if dns.get('source') not in (None, 'dnsmasq', 'adguard', 'none'): return 'dns.source'
     for k, v in (d.get('features') if isinstance(d.get('features'), dict) else {}).items():
@@ -412,7 +412,7 @@ class Setup:
     def estimate_ok(self, draft):
         st = draft.get('storage') or {}; f = draft.get('features') or {}; geo = 5 if 'geo' in (draft.get('downloads') or []) else 0
         per_day = 2.6 + (1.4 if draft.get('tier') != 'light' else 0) + (2.2 if f.get('per_device_domains') else 0) + (1.5 if f.get('adblock') else 0)
-        size = {'short': 7, 'standard': 31, 'long': 90}
+        size = {'short': 7, 'standard': 31, 'long': 90, 'year': 365}
         space = lambda p: round(1.3 * size[p] * (1.8 if f.get('per_device_domains') else 1) + geo, 1)
         cands = []
         for c in self.sc['storage']:
@@ -422,6 +422,8 @@ class Setup:
             for p in size:
                 ok, why = True, None
                 if not c['persistent'] and p != 'short': ok, why = False, 'Memory only keeps 7 days.'
+                elif p == 'year' and (c['kind'] not in ('usb', 'usb_fat') or not c['offered'] or not c['writable']): ok, why = False, 'Choose a writable USB drive.'
+                elif p == 'year' and space(p) > free * .8: ok, why = False, f'Needs {math.ceil(space(p) / .8)} MB free.'
                 elif p == 'standard' and free < 30: ok, why = False, 'Needs 30 MB free.'
                 elif p == 'long' and c['kind'] != 'usb' and free < 150: ok, why = False, 'Needs a USB stick or 150 MB free.'
                 elif space(p) > free * .8: ok, why = False, f'Needs about {space(p)} MB.'
@@ -441,6 +443,10 @@ class Setup:
         if s['topology'] != 'ap' and not any(i.get('role') == 'wan' for i in draft.get('interfaces', [])): errs.append({'field': 'interfaces', 'step': 'interfaces', 'why': 'Choose which interface connects to the internet.'})
         if not any(i.get('role') in ('lan', 'guest') for i in draft.get('interfaces', [])): errs.append({'field': 'interfaces', 'step': 'interfaces', 'why': 'Keep at least one local network.'})
         st = draft.get('storage') or {}
+        if st.get('preset') == 'year':
+            choice = next((c['presets']['year'] for c in self.estimate_ok(draft)['candidates'] if c['path'] == st.get('data_dir')), None)
+            if not choice or not choice['ok'] or st.get('mode', 'usb') not in ('usb', 'usb_fat'):
+                errs.append({'field': 'storage.preset', 'step': 'storage', 'why': (choice and choice['why']) or 'Choose a writable USB drive for 12 months of history.'})
         offers = {c['install']['pkg']: c['install'] for c in self.checks() if c.get('install')}
         inst = []
         for pkg in dict.fromkeys(draft.get('installs') or []):

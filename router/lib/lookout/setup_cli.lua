@@ -115,7 +115,11 @@ function M.run(a, env)
       if not n or not cands[n] then err("no such choice"); return 2 end
       d.storage = { mode = cands[n].kind, data_dir = cands[n].path, preset = d.storage.preset }
     end
-    local pr = ask(say, "Keep history for: short (7 days), standard (31), long (90)", d.storage.preset)
+    local choices = "Keep history for: short (7 days), standard (31), long (90)"
+    for _, c in ipairs(SETUP.estimate(d, inv).candidates) do
+      if c.path == d.storage.data_dir and c.presets.year.ok then choices = choices .. ", year (365)" end
+    end
+    local pr = ask(say, choices, d.storage.preset)
     if pr == nil then return 2 end
     d.storage.preset = pr
     for _, f in ipairs(SETUP.FEATURES) do

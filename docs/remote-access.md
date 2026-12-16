@@ -2,7 +2,7 @@
 
 lookout listens on your LAN only, and nothing in it opens a port to the internet. To see the
 dashboard from elsewhere, put one of these in front of it. On OpenWrt with a package manager,
-**Settings → Remote access** sets either one up for you (below). You can also set them up by hand
+**Settings → Access & security → Remote access** sets either one up for you (below). You can also set them up by hand
 (the sections after that); lookout then shows them as "Set up outside lookout" and only reads their
 status.
 
@@ -29,7 +29,7 @@ Rules that hold for both:
 
 ## Set up from the dashboard
 
-Open **Settings → Remote access** and choose **Set up** on a card. lookout checks the router first
+Open **Settings → Access & security → Remote access** and choose **Set up** on a card. lookout checks the router first
 (free memory, flash space, the package feed, the TUN driver, the clock) and refuses with a reason
 when something is missing: under 64 MB of RAM it won't install anything. Before it changes
 anything it lists each step, with the download and installed size from your package manager, and
@@ -123,7 +123,7 @@ its usual address.
 4. On a phone or laptop signed in to the same tailnet, with mobile data instead of your Wi-Fi,
    open `http://192.168.1.1:8080/`. lookout asks for its key as usual.
 
-Settings → Remote access then shows Tailscale as **Set up outside lookout**, with its state,
+Settings → Access & security → Remote access then shows Tailscale as **Set up outside lookout**, with its state,
 address and memory use.
 
 To undo: `tailscale down`, `/etc/init.d/tailscale disable`, delete the `tailscale` zone,
@@ -172,7 +172,7 @@ domain whose DNS is on Cloudflare (a free plan is enough) and a Cloudflare Zero 
    lookout's key prompt straight away, Access is **not** protecting the hostname and anyone on the
    internet can reach the login page: fix step 3 before going further.
 
-After signing in to Access, lookout asks for its key as usual. Settings → Remote access shows the
+After signing in to Access, lookout asks for its key as usual. Settings → Access & security → Remote access shows the
 tunnel as **Set up outside lookout** with its connections to Cloudflare, and can run the Access
 check for a hostname you type in.
 
@@ -194,6 +194,6 @@ then delete the tunnel and the Access application in the Zero Trust dashboard.
 ## Vendor firmware without packages
 
 Routers that run lookout as a standalone install (no package manager, such as the Airtel AOT5222ZY) cannot
-install either package, and Settings → Remote access only shows what is already there, read only.
+install either package, and Settings → Access & security → Remote access only shows what is already there, read only.
 A static cloudflared binary can work there; [docs/airtel.md](airtel.md) describes the setup used on
 that router.

@@ -674,8 +674,7 @@
   #v-map .a-who .waf .dots{--wd:6px}
 }
 
-/* ---------- Settings: three columns of cards, each card as tall as its content ---------- */
-#v-settings .col{grid-template-columns:repeat(3,minmax(0,1fr))}
+/* ---------- Settings: controls and lists ---------- */
 #v-settings h1{grid-column:1 / -1}
 #v-settings .scol{display:flex; flex-direction:column; gap:var(--s4); min-width:0}
 #v-settings .scol > .card2{flex:none}
@@ -717,17 +716,7 @@
 #v-settings .seg2 button{height:28px; padding:0 14px; border:0; border-radius:var(--r-pill); background:none; color:var(--t2); font:inherit; font-weight:500; cursor:pointer}
 #v-settings .seg2 button[aria-pressed="true"]{background:var(--tile); color:var(--t1); box-shadow:0 0 0 1px var(--hair-2)}
 #v-settings .seg2 button:focus-visible{outline:2px solid var(--pin); outline-offset:1px}
-@media (max-width:1100px){
-  #v-settings .col{grid-template-columns:repeat(2,minmax(0,1fr))}
-  #v-settings .scol.c3{display:grid; grid-column:1 / -1; grid-template-columns:repeat(2,minmax(0,1fr))}
-  #v-settings #sBrowser{grid-column:1 / -1}
-  #v-settings #sBrowser .kv{grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:var(--s8)} #v-settings #sBrowser .kv > div{border-top:0}
-}
 @media (max-width:760px){
-  #v-settings .col{grid-template-columns:minmax(0,1fr)}
-  #v-settings .scol,#v-settings .scol.c3{display:flex; grid-column:auto}
-  #v-settings .scol > .card2.grow{flex:none}
-  #v-settings #sBrowser .kv{grid-template-columns:minmax(0,1fr)} #v-settings #sBrowser .kv > div + div{border-top:1px solid var(--hair)}
   #v-settings .kv .btn2.ghost,#v-settings .rows .btn2.ghost{height:36px}
   #v-settings .seg2 button{height:32px}
   #v-settings .xin{font-size:16px}

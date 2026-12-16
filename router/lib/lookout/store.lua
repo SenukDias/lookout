@@ -66,6 +66,7 @@ local function on_removable(path)
   local m = M.mount_of(path, mounts())
   return m ~= nil and not ROOTISH[m.point] and not RAMFS[m.fstype] and not m.ro, m
 end
+M.on_removable = on_removable
 local function meant_removable(path) return path:match("^/mnt/") ~= nil or path:match("^/media/") ~= nil end
 
 ------------------------------------------------------------------ setup
@@ -160,7 +161,8 @@ function M.attach(c)
   if st.mode == "ram" and type(st.snapshot_dir) == "string" and st.snapshot_dir == c.data_dir and type(st.path) == "string" then
     c.snapshot_dir, c.data_dir = st.snapshot_dir, st.path   -- ram mode: history lives in the run dir
   end
-  if st.redirect_from and st.redirect_to then sys.redirect(st.redirect_from, st.redirect_to) end
+  if st.redirect_from and st.redirect_to then sys.redirect(st.redirect_from, st.redirect_to)
+  elseif st.mode == "usb" then sys.redirect(nil) end
   return st
 end
 
@@ -197,8 +199,18 @@ function M.budget_tick(t, event)
 end
 
 ------------------------------------------------------------------ retention
+-- Inclusive local calendar window. Midnight minus whole 24-hour periods
+-- skips dates when a daylight saving change falls inside a long range.
+function M.first_day(t, days)
+  local d = sys.date("*t", t)
+  d.day, d.hour, d.min, d.sec, d.isdst = d.day - days + 1, 12, 0, 0, nil
+  return sys.date("%Y-%m-%d", sys.mktime(d))
+end
 local function short() return S.mode == "ram" or S.tier == "light" end
-function M.days() return tonumber(cfg and cfg.history_days) or (short() and 7 or 31) end
+function M.days()
+  local n = tonumber(cfg and cfg.history_days) or (short() and 7 or 31)
+  return S.fallback and math.min(n, 7) or n
+end
 function M.insights_days() return tonumber(cfg and cfg.insights_days) or (short() and 7 or 35) end
 
 ------------------------------------------------------------------ permissions

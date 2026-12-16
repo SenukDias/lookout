@@ -9,6 +9,8 @@
 --   up(t) ping(t, cf, g, isp) boot() pick(...) screen(t) cloud(t) save(t, live, force)
 --   tick(t, netdev) pingevery(live)
 local sys = require "lookout.sys"
+local store = require "lookout.store"
+local archive = require "lookout.ins_archive"
 local U = require "lookout.util"
 local Q = require "lookout.sync.queue"
 local E = require "lookout.analytics.events"
@@ -24,7 +26,7 @@ local dns, ct = DNS.dns, US.ct
 
 local L, P, RUN, DATA, WAN, ONESHOT, AP
 local INS, insq
--- Small daily rollups for the Insights page, kept 35 days in data/ins.json. The API reads a
+-- Small daily rollups for the Insights page, normally kept 35 days in data/ins.json. The API reads a
 -- copy in /tmp, refreshed every minute while someone is looking (every 10 min otherwise).
 -- Per day:  p/pn/pl  ping to 1.1.1.1 per hour (sum of ms, answered, lost)
 --           i/ia     ping to the ISP's gateway (WAN peer) per hour (sum of ms, answered)
@@ -75,8 +77,10 @@ function insx.day(ts)
   if not d then
     local z = insx.z24
     d = { p = z(), pn = z(), pl = z(), i = z(), ia = z(), dev = {}, rx = 0, tx = 0 }; INS.days[k] = d
-    local keep = {}; for j = 0, require("lookout.store").insights_days() do keep[sys.date("%Y-%m-%d", ts - j * 86400)] = true end
-    for kk, dd in pairs(INS.days) do if not keep[kk] then INS.days[kk] = nil elseif dd.geo then dd.geo.w = nil end end
+    local first = store.first_day(ts, store.insights_days())
+    for kk, dd in pairs(INS.days) do
+      if kk < first or kk > k then INS.days[kk] = nil elseif dd.geo then dd.geo.w = nil end
+    end
     while #INS.out > 300 do table.remove(INS.out, 1) end
   end
   return d, tonumber(sys.date("%H", ts)) + 1
@@ -215,13 +219,24 @@ function insx.erase(mac, day)
   if INS.now then day({ geo = INS.now }, mac) end
   local data = json.stringify(INS)
   local ram = writef(insq.fr, data)
-  return writef(insq.fd, data) and ram
+  local archived = archive.erase(DATA, mac, day)
+  return writef(insq.fd, data) and ram and archived
 end
 function insx.save(t, live_, force)
   if ONESHOT then return end
   if Q.SYNC and t - (insq.cst or 0) >= 600 then insq.cst = t; pcall(insx.cloud, t) end
-  if force or t - insq.saved_r >= (live_ and 60 or 600) then writef(insq.fr, json.stringify(INS)); insq.saved_r = t end
-  if force or t - insq.saved_d >= require("lookout.store").every(1800) then writef(insq.fd, json.stringify(INS)); insq.saved_d = t end
+  if force or t - insq.saved_r >= (live_ and 60 or 600) then
+    if store.state.mode == "usb" then
+      local today = sys.date("%Y-%m-%d", t)
+      if insq.archived ~= today or insq.fallback ~= store.state.fallback then
+        if archive.roll(DATA, INS, t, store.insights_days()) then
+          insq.archived, insq.fallback = today, store.state.fallback
+        end
+      end
+    end
+    writef(insq.fr, json.stringify(INS)); insq.saved_r = t
+  end
+  if force or t - insq.saved_d >= store.every(1800) then writef(insq.fd, json.stringify(INS)); insq.saved_d = t end
 end
 function insx.tick(t, nd)
   -- the PPP interface disappears when the line drops (only trusted once it has been seen)

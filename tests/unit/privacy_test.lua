@@ -358,10 +358,10 @@ end)
 T.test("full reset: refuse fallback, clear unsent uploads and keep only active device overrides", function()
   local L = start(T.tmpdir())
   local run, data = L.cfg.run_dir, L.cfg.data_dir
-  sys.exec("mkdir -p " .. run .. "/q " .. data .. "/outbox/q-test/bad")
+  sys.exec("mkdir -p " .. run .. "/q " .. data .. "/ins-days " .. data .. "/outbox/q-test/bad")
   sys.writef(run .. "/state.json", sys.json.stringify({ devices = { { mac = A } } }))
   sys.writef(data .. "/names.json", sys.json.stringify({ [A] = "Phone", ["icon:" .. A] = "icon", [B] = "Laptop" }))
-  local paths = { run .. "/q/1.json", data .. "/outbox/q-test/bad/2.json", data .. "/days/2026-12-01.json" }
+  local paths = { run .. "/q/1.json", data .. "/outbox/q-test/bad/2.json", data .. "/days/2026-12-01.json", data .. "/ins-days/2026-01-01.json" }
   for _, p in ipairs(paths) do sys.writef(p, "{}") end
   S.state.fallback = true
   T.eq(Privacy.erase_all(L), nil)
