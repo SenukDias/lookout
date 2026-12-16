@@ -5,7 +5,7 @@ contract examples (tests/contract/api.json, dev/contract_test.py).
   validate(action, args) -> (clean, None) | (None, why)
   submit(answer) -> id      --queue: the write is answered 202 { queued: id }; op=result&id= gives
   result(id) -> (status, body) | None     the answer, as the collector would have written it"""
-import re, time, itertools
+import re, time, itertools, ipaddress
 
 CTL = re.compile(r'[\x00-\x1f\x7f]')
 
@@ -229,7 +229,39 @@ ACTIONS = {
     'vpn_keygen': {'forget?': boolean},
 }
 
+def adguard_url(url):
+    """Synthetic LAN DNS only. Never resolve a name or contact the submitted address."""
+    m = isinstance(url, str) and re.fullmatch(r'(https?)://([a-zA-Z0-9.-]{1,253})(?::([0-9]{1,5}))?/?', url)
+    if not m: return False
+    scheme, host, port = m.groups()
+    host = host.lower()
+    if port and not 1 <= int(port) <= 65535: return False
+    if scheme == 'http': return bool(port) and host in ('127.0.0.1', 'localhost')
+    if re.fullmatch(r'[0-9.]+', host):
+        try: ip = ipaddress.IPv4Address(host)
+        except ValueError: return False
+        return any(ip in ipaddress.IPv4Network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8'))
+    return (('.' not in host or host.endswith(('.lan', '.local', '.home.arpa'))) and
+            all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in host.split('.')))
+
+def adguard_connection(args):
+    invalid = None, 'adguard_invalid'
+    if not isinstance(args, dict): return invalid
+    action = args.get('action')
+    if action in ('status', 'disconnect') and len(args) == 1: return {'action': action}, None
+    if action != 'connect' or not adguard_url(args.get('url')): return invalid
+    user, password = args.get('user'), args.get('password')
+    for value, limit in ((user, 128), (password, 512)):
+        if not isinstance(value, str) or CTL.search(value): return invalid
+        try:
+            if len(value.encode()) > limit: return invalid
+        except UnicodeEncodeError: return invalid
+    if ':' in user or bool(user) != bool(password) or len(args) != 4: return invalid
+    if not user and not args['url'].startswith('http://'): return invalid
+    return {'action': action, 'url': args['url'].rstrip('/'), 'wrong': password == 'wrong'}, None
+
 def validate(action, args):
+    if action == 'adguard_connection': return adguard_connection(args)
     spec = ACTIONS.get(action)
     if spec is None: return None, 'action'
     if not isinstance(args, dict): return None, 'args'

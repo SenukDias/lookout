@@ -798,6 +798,28 @@ dialog::backdrop{background:var(--shade)}
               <div id="sAdTop"></div>
               <div class="kv" id="sAdKv"></div>
               <p class="red2" id="sAdMsg" role="alert"></p>
+              <div role="region" id="agLink" hidden aria-labelledby="agTitle">
+                <div class="agLine">
+                  <div id="agInfo"><h3 id="agTitle">Existing DNS blocker</h3><div class="note" id="agSummary" role="status"></div></div>
+                  <div class="agActions" id="agActions">
+                    <button class="btn2 ghost" id="agRefresh">Refresh</button>
+                    <button class="btn2 ghost" id="agEdit" aria-controls="agForm" aria-expanded="false">Connect</button>
+                    <button class="btn2 ghost" id="agForget">Disconnect</button>
+                  </div>
+                </div>
+                <form id="agForm" hidden autocomplete="off" novalidate>
+                  <label>Server address<input class="xin sen" id="agUrl" type="url" autocapitalize="off" spellcheck="false" placeholder="http://127.0.0.1:3000" aria-describedby="agHint"></label>
+                  <div class="note" id="agHint">On this router, use http://127.0.0.1 and the web port. For another device, use HTTPS with a trusted certificate.</div>
+                  <div class="agFields">
+                    <label>Username<input class="xin sen" id="agUser" autocapitalize="off" spellcheck="false" maxlength="128"></label>
+                    <label>Password<input class="xin sen" id="agPassword" type="password" maxlength="512" autocomplete="new-password"></label>
+                  </div>
+                  <div class="note">Leave both blank only for a local server without sign-in. The router saves the password after verification.</div>
+                  <div id="agHttp" hidden>HTTP sends your password to the router without encryption. Use a trusted network.</div>
+                  <div class="agActions"><button class="btn2 ghost" id="agSave" type="submit">Verify and connect</button><button class="btn2 ghost" id="agCancel" type="button">Cancel</button></div>
+                </form>
+                <p class="red2" id="agError" role="alert"></p>
+              </div>
               <p class="note" style="margin:0">Not covered: devices using Private DNS (Android), iCloud Private Relay, or secure DNS in the browser look up names themselves, so their ads aren't blocked.</p>
             </div>
             <div class="card2 grow" id="sAllow">

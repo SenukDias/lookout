@@ -145,6 +145,31 @@ With the built-in blocker, **Blocked domains** applies to exact names even when 
 
 ![Settings page](/screens/settings.png)
 
+#### Connect an existing AdGuard Home
+
+In **Settings → Blocking → Ad blocker**, choose **Connect existing DNS blocker**. If Lookout detects an installation on the router, choose **Connect** and check the suggested web address. When no address is configured, Lookout checks the default local port without sending a username or password. Enter the address yourself if Lookout can't confirm it. Lookout doesn't scan other devices. If the dashboard already reads this server, you don't need to sign in again.
+
+- For a server listening on the router's loopback interface, use its local web address, such as `http://127.0.0.1:3000`. Leave both fields blank only if that service allows access without a sign-in.
+- For a server listening only on a LAN address, use HTTPS, for example `https://dns.home.arpa:8443`. Use a private IPv4 address or a hostname that resolves to one. The router needs `curl` and must trust the server certificate. Enter both the username and password. Leave paths and sign-in details out of the address.
+
+Choose **Verify and connect** to see the version, protection and filtering status, enabled lists and rule count. **Refresh** checks again. **Reconnect** replaces the saved connection only after verification. **Disconnect** forgets it without stopping or uninstalling the server.
+
+If the server rejects a saved password, Lookout pauses automatic checks. Choose **Reconnect** to enter the current password. After three failed attempts at the same address, wait 15 minutes before trying again. A server rate limit also pauses checks for 15 minutes. You can then refresh without re-entering your password. The server may have its own limits across different addresses.
+
+[Connection form on a phone](/screens/adguard-connect.png) · [Connected status](/screens/adguard-status.png)
+
+This connection is read-only. It doesn't change which DNS server devices use, enable query logging or replace the built-in blocker. If Lookout installed AdGuard Home for you, use the existing controls instead. See [how the sign-in is stored](/docs/privacy-and-security#security-model).
+
+#### Recover an interrupted installation
+
+Choose **Retry installation** if it appears. Lookout can finish an unconfigured package that it installed itself. It leaves a preinstalled package or an existing server configuration alone.
+
+If you see **Setup files remain**, use SSH as root on the router. Keep the sign-in files private.
+
+1. Check `uci -q get lookout.adblock.adguard_managed`, `uci -q get adguardhome.config.config_file` and `uci changes dhcp`. If the first command prints `1`, use the managed controls in Settings. If the switch stopped with pending DNS changes, review them before restarting services. A reboot discards uncommitted changes, including unrelated edits.
+2. If the server already has a configuration, keep it. For an installation you started in Lookout, the generated username is `lookout`. Read the password privately with `cat /etc/lookout/adguard.pass`. Verify it in the server’s own web interface. Choose **Connect** for read-only status. This leaves DNS and ownership unchanged.
+3. If the install was abandoned, confirm that the package and service are gone, no server configuration remains and no DNS probe uses the password. Move only the leftover `/etc/lookout/adguard.pass` and `/etc/lookout/adguard-install.pending` files that exist into a private backup directory under `/root` with permissions `0700`. Restart Lookout with `/etc/init.d/lookout restart`, then reopen Settings. Keep the backup until you have verified DNS and the installation.
+
 ## What depends on your router
 
 Run `lookout doctor` over SSH to check which capabilities your router supports and see the command to fix missing items.

@@ -145,17 +145,26 @@ function M.writef(p, d)
   if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
   account(p, #d); return true
 end
--- a file only its owner may read (keys, the setup code): created empty with umask 077 first, so
--- the content is never readable by others, not even briefly; then written and renamed in place
+-- Open exclusively with mode 0600 from the first byte, without a shell or a reopen.
 function M.writef_private(p, d)
   p = rd(p)
   if not own(p) then R.note("write-refused", p); return false end
-  local t = p .. ".tmp"
-  os_execute("umask 077 && rm -f '" .. t:gsub("'", "'\\''") .. "' && : > '" .. t:gsub("'", "'\\''") .. "'")
-  local f = io_open(t, "w"); if not f then return false end
-  local wrote = f:write(d)
+  -- Never unlink another writer's work. Each process uses its own sibling;
+  -- exclusive creation also refuses an occupied path after PID reuse.
+  local t = p .. "." .. M.getpid() .. ".tmp"
+  local flags = nixio.open_flags("wronly", "creat", "excl")
+  local f, err = nixio.open(t, flags, "rw-------")
+  if not f and err == nixio.const.EEXIST then
+    -- PID reuse after a crash. Leave the occupied path alone, even if it is a symlink.
+    local uuid = (M.readf("/proc/sys/kernel/random/uuid") or ""):match("^([%x%-]+)")
+    if not uuid then return false end
+    t = p .. "." .. uuid .. ".tmp"
+    f = nixio.open(t, flags, "rw-------")
+  end
+  if not f then return false end
+  local wrote = f:write(d) == #d
   local closed = f:close()
-  if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
+  if not wrote or not closed or not os.rename(t, p) then fs.unlink(t); return false end
   account(p, #d); return true
 end
 function M.appendf(p, d)
@@ -243,20 +252,49 @@ function M.run(c)
   if R then return R.sh(c) end
   local p = io_popen(c); local out = p and p:read("*a") or ""; if p then p:close() end; return out
 end
+-- libc resolution can block. Bound it like other external calls, including on
+-- firmware without a timeout utility. Only pass a DNS name to the Lua process.
+function M.resolve4(host, secs)
+  if type(host) ~= "string" or #host > 253 or not host:match("^[a-zA-Z0-9.%-]+$") then return nil end
+  local cmd = [[lua -lnixio -e 'local a=package.loaded.nixio.getaddrinfo("]] .. host .. [[","inet"); if a and a[1] then print(a[1].address) end' 2>/dev/null]]
+  local out, why = M.run_for(cmd, secs or 2)
+  return not why and out:match("^([%d.]+)%s*$") or nil
+end
+
 -- command output like run(c), but the command (and whatever it started) is killed after
 -- `secs` seconds; returns the output so far and "timeout". No `timeout` binary: vendor busybox
 -- builds lack it. Used for network commands that could otherwise hang the caller.
-function M.run_for(c, secs)
+function M.run_for(c, secs, input)
   if R then return R.sh(c) end
+  -- Pre-fill a small anonymous pipe before forking. Stay below Linux PIPE_BUF
+  -- so this never waits for a reader. Never fall back to a command without its input.
+  local stdin
+  if input then
+    if #input > 1024 then return "", "input" end
+    local writer
+    stdin, writer = nixio.pipe()
+    if not stdin then return "", "pipe" end
+    local n = writer:write(input)
+    writer:close()
+    if n ~= #input then stdin:close(); return "", "input" end
+  end
   local r, w = nixio.pipe()
-  if not r then return M.run(c) end
+  if not r then
+    if stdin then stdin:close(); return "", "pipe" end
+    return M.run(c)
+  end
   local pid = nixio.fork()
   if pid == 0 then
     nixio.setsid()   -- its own process group: the kill below reaches the command's children
+    if stdin then
+      if not nixio.dup(stdin, nixio.stdin) then os.exit(127) end
+      stdin:close()
+    end
     r:close(); nixio.dup(w, nixio.stdout); w:close()
     nixio.exec("/bin/sh", "-c", c)
     os.exit(127)
   end
+  if stdin then stdin:close() end
   w:close()
   if not pid then r:close(); return "", "fork" end
   local parts, why, deadline = {}, nil, M.now() + secs

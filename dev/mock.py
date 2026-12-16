@@ -13,11 +13,15 @@ plus synthetic history, DNS stats, events and flows.
     --no-flows       no conntrack: no live connections, no per-device connections
     --no-flow-bytes  conntrack bytes unusable (hardware offload); airtel already reports this. Devices that are
                      neither on this router's Wi-Fi nor on an access point that shares its devices get no speed
-    --no-adblock     ad blocker not installed      --adguard   ad blocker read-only (AdGuard Home)
+    --no-adblock     ad blocker not installed
     --no-block       device blocking unavailable   --no-capture  packet capture unavailable
     --no-geo         geo database missing (Map)
+    --adguard        read-only ad blocker; detects an existing AdGuard Home. Accepts paired credentials
+                     or both blank; "wrong" password fails. HTTPS names: single label, .lan, .local,
+                     .home.arpa; offline.lan goes offline after connecting, untrusted.lan fails TLS.
     --adguard-mine   the ad blocker is an AdGuard Home lookout installed (writable)
     --adguard-extra  ... that still has the list lookout added before 0.9.10 (with --adguard-mine)
+    --adguard-interrupted an unfinished installation eligible for retry
     --adguard-lowmem the offer to switch, with too little free memory
     --no-adguard     no offer to switch to AdGuard Home (vendor firmware, no room)
     --remote[=state] Settings → Remote access (dev/mock_remote.py): bare --remote is both set up outside
@@ -157,7 +161,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WWW = os.path.join(HERE, '..', 'router', 'www')
 KEY = 'devkey'
 FX = json.load(open(os.path.join(HERE, 'fixture.json')))
-SWITCHES = ['ap-slow', 'ubus', 'no-wifi', 'wired-only', 'no-dns', 'no-flows', 'no-flow-bytes', 'no-adblock', 'adguard', 'adguard-mine', 'adguard-extra', 'adguard-lowmem', 'no-adguard', 'no-block', 'no-capture', 'no-geo', 'remote', 'sites', 'health', 'sync', 'empty', 'queue', 'ap', 'read-only-channels', 'unread-busy', 'no-discovery', 'same-id', 'vlans', 'roams', 'feeder', 'live', 'ap-sibling', 'ap-quiet', 'ap-nearby', 'no-hostapd', 'you-on-ap', 'bridge', 'ap-chain', 'ap-http', 'update', 'vpn']
+SWITCHES = ['ap-slow', 'ubus', 'no-wifi', 'wired-only', 'no-dns', 'no-flows', 'no-flow-bytes', 'no-adblock', 'adguard', 'adguard-mine', 'adguard-extra', 'adguard-lowmem', 'adguard-interrupted', 'no-adguard', 'no-block', 'no-capture', 'no-geo', 'remote', 'sites', 'health', 'sync', 'empty', 'queue', 'ap', 'read-only-channels', 'unread-busy', 'no-discovery', 'same-id', 'vlans', 'roams', 'feeder', 'live', 'ap-sibling', 'ap-quiet', 'ap-nearby', 'no-hostapd', 'you-on-ap', 'bridge', 'ap-chain', 'ap-http', 'update', 'vpn']
 SWITCHES.append('dns-silent')
 OPT = {'device': 'airtel'}
 def configure(argv):
@@ -1251,12 +1255,43 @@ def adstate():
     if mine:
         s['lists'] = ['AdGuard DNS filter'] + (['StevenBlack Unified'] if OPT.get('adguard-extra') else [])
         s['extra_list'] = bool(OPT.get('adguard-extra')); s['rss_bytes'] = (131 if OPT.get('adguard-extra') else 82) * 1048576
-    if not mine and managed and not OPT.get('no-adguard'):
+    if not mine and managed and not OPT.get('no-adguard') and not OPT.get('adguard-url'):
         low = bool(OPT.get('adguard-lowmem'))
         s['adguard'] = {'can': not low, 'why': 'memory' if low else None, 'download_bytes': 11706936, 'installed_bytes': 33761293, 'free_bytes': 106325606,
                         'mem_bytes': 80 * 1048576, 'mem_free_bytes': (71 if low else 178) * 1048576, 'mem_need_bytes': 120 * 1048576}
     return s
-WRITES = ('rename', 'block', 'unblock', 'device_privacy', 'erase_history', 'capture', 'adblock', 'adblock_update', 'adblock_allow', 'adblock_deny', 'reset_all', 'wifi_save', 'wifi_del',
+def adguard_connection(a):
+    action = a['action']
+    if OPT.get('ap') or OPT.get('adguard-mine'):
+        if action != 'status': return 400, {'error': 'adguard_unsupported'}
+        return 200, {'ok': True, 'state': 'unsupported' if OPT.get('ap') else 'managed'}
+    if action == 'connect':
+        failed = {k: v for k, v in OPT.get('adguard-failed', {}).items() if v['until'] > time.time()}
+        count = failed.get(a['url'], {}).get('count', 0)
+        if count >= 3 or (not count and len(failed) >= 8): return 400, {'error': 'adguard_wait'}
+        if a['wrong']:
+            failed[a['url']] = dict(count=count + 1, until=time.time() + 900)
+            OPT['adguard-failed'] = failed
+            return 400, {'error': 'adguard_wait' if count >= 2 else 'adguard_auth'}
+        if urlparse(a['url']).hostname == 'untrusted.lan': return 400, {'error': 'adguard_tls'}
+        OPT.pop('adguard-failed', None)
+        OPT['adguard-url'] = a['url']
+    elif action == 'disconnect':
+        OPT.pop('adguard-failed', None)
+        OPT.pop('adguard-url', None)
+    url = OPT.get('adguard-url')
+    if url:
+        if action == 'status' and urlparse(url).hostname == 'expired.lan':
+            return 200, {'ok': True, 'state': 'unavailable', 'url': url, 'reason': 'adguard_auth'}
+        if action == 'status' and urlparse(url).hostname == 'offline.lan':
+            return 200, {'ok': True, 'state': 'unavailable', 'url': url, 'reason': 'adguard_unreachable'}
+        return 200, {'ok': True, 'state': 'connected', 'url': url, 'version': 'v0.107.60',
+                     'protection': True, 'filtering': True, 'rules': adstate()['count'] if OPT.get('adguard') else 202849, 'lists': 1}
+    if OPT.get('adguard-interrupted'): return 200, {'ok': True, 'state': 'interrupted', 'retry': True}
+    if OPT.get('adguard'): return 200, {'ok': True, 'state': 'detected', 'url': 'http://127.0.0.1:3000'}
+    return 200, {'ok': True, 'state': 'absent'}
+
+WRITES = ('adguard_connection', 'rename', 'block', 'unblock', 'device_privacy', 'erase_history', 'capture', 'adblock', 'adblock_update', 'adblock_allow', 'adblock_deny', 'reset_all', 'wifi_save', 'wifi_del',
           'features', 'sync_client', 'sync_apply', 'sync_remove', 'sync_test', 'chan_set', 'peer_confirm', 'ap_add', 'ap_rename', 'ap_addr', 'ap_remove',
           'ap_setup', 'ap_check', 'ap_probe', 'ap_unlink', 'ap_pair', 'feed_pair', 'feed_unpair',
           'geo_update', 'adguard_install', 'adguard_remove', 'adguard_login', 'update_check', 'update_install', 'adguard_drop_list', 'dns_provider',
@@ -1279,8 +1314,11 @@ def write(op, a):
     if op == 'geo_update': OPT['no-geo'] = None; return 200, {'ok': True}
     if op == 'update_check': return mock_update.check()   # dev/mock_update.py
     if op == 'update_install': return mock_update.install()
+    if op == 'adguard_connection': return adguard_connection(a)
     if op == 'adguard_install':
-        if OPT.get('no-adguard') or OPT.get('adguard'): return 400, {'error': 'adguard_flash'}
+        if OPT.get('adguard-url') or OPT.get('adguard'): return 400, {'error': 'adguard_configured'}
+        if OPT.get('no-adguard'): return 400, {'error': 'adguard_flash'}
+        OPT.pop('adguard-interrupted', None)
         time.sleep(2); OPT['adguard-mine'] = True; AB['on'] = True; return 200, {'ok': True, 'user': 'lookout', 'link': 'http://192.168.1.1:3000'}
     if op == 'adguard_remove':
         if not OPT.get('adguard-mine'): return 400, {'error': 'adguard_not_managed'}
