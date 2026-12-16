@@ -104,7 +104,9 @@ local function discover(ctx)
   if setup.leftover(cfg) or (known and setup.pending(cfg)) then
     return { ok = true, state = "interrupted", retry = setup.can_resume(cfg), url = url }
   end
-  if not known and not url then
+  -- A package can be present even when no web address was configured.
+  -- Only try the default without a YAML binding or a custom address.
+  if not yaml and not url and ((cfg.adguard_url or "") == "" or cfg.adguard_url == default) then
     local s = http.get(ctx, { url = default, user = "", password = "" }, "/control/status")
     if valid_status(s) then url = default end
   end

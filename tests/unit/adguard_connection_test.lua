@@ -65,6 +65,7 @@ local function rig(fn)
   stub("remove",function(p) if p==auth then x.auth=nil; return true end; T.eq(p,file); x.file=nil; return true end)
   http.get=function(_,a,path)
     x.requests=x.requests+1
+    x.last=a
     if x.crash then error(a.password) end
     if x.wait then return nil, "adguard_wait" end
     if x.fail then return nil, "adguard_auth" end
@@ -87,10 +88,22 @@ T.test("adguard_connection: discovery is not permission to manage an installatio
   rig(function(x,run,cfg)
     x.fail=true; T.eq(run().state,"absent") -- an unrelated HTTP auth challenge
     x.legacy=true; T.same(run(),{ok=true,state="interrupted",retry=false}); x.legacy=false
-    x.installed=true; T.same(run(),{ok=true,state="detected"}); T.eq(x.requests,1)
+    x.installed=true; T.same(run(),{ok=true,state="detected"}); T.eq(x.requests,2)
     cfg.adguard_managed=true; T.eq(run().state,"managed"); T.eq(select(2,run(link)),"adguard_unsupported")
     cfg.adguard_managed=nil; cfg.topology="ap"; T.eq(run().state,"unsupported"); T.eq(select(2,run(link)),"adguard_unsupported")
-    T.eq(x.writes,0); T.eq(x.requests,1)
+    T.eq(x.writes,0); T.eq(x.requests,2)
+  end)
+end)
+T.test("adguard_connection: an installed service with an empty address needs a verified default",function()
+  rig(function(x,run,cfg)
+    x.installed=true
+    cfg.adguard_url=""
+    local url="http://127.0.0.1:3000"
+    T.same(run(),{ok=true,state="detected",url=url})
+    T.same(x.last,{url=url,user="",password=""})
+    x.fail=true
+    T.same(run(),{ok=true,state="detected"})
+    T.eq(x.writes,0)
   end)
 end)
 T.test("adguard_connection: create a restricted directory but never take over an unsafe one",function()

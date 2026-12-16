@@ -122,7 +122,7 @@ Configure router details, upstream DNS provider (Google, Cloudflare, or your ISP
 
 #### Connect an existing AdGuard Home
 
-In **Settings → Ad blocker**, choose **Connect existing DNS blocker**. If Lookout detects an installation on the router, choose **Connect** and check the suggested web address. Enter it yourself if Lookout can't determine the port. Lookout doesn't scan other devices. If the dashboard already reads this server, you don't need to sign in again.
+In **Settings → Ad blocker**, choose **Connect existing DNS blocker**. If Lookout detects an installation on the router, choose **Connect** and check the suggested web address. When no address is configured, Lookout checks the default local port without sending a username or password. Enter the address yourself if Lookout can't confirm it. Lookout doesn't scan other devices. If the dashboard already reads this server, you don't need to sign in again.
 
 - For a server listening on the router's loopback interface, use its local web address, such as `http://127.0.0.1:3000`. Leave both fields blank only if that service allows access without a sign-in.
 - For a server listening only on a LAN address, use HTTPS, for example `https://dns.home.arpa:8443`. Use a private IPv4 address or a hostname that resolves to one. The router needs `curl` and must trust the server certificate. Enter both the username and password. Leave paths and sign-in details out of the address.

@@ -2071,7 +2071,9 @@ there for 15 minutes. A 429 alone never invalidates the saved password.
 The runtime state resets at reboot.
 Only a summary goes to the web process, not the raw responses or rules. The
 connection does not import query logs. Discovery reads local configuration and
-service evidence, not LAN scans. A bare auth challenge is not proof of identity.
+service evidence, not LAN scans. With no YAML or custom address, discovery
+checks the default loopback port without credentials even if the package
+is already installed. Only a valid status response confirms that address.
 `adguard_http.lua` uses bounded loopback HTTP or certificate-verified HTTPS via
 curl with a private IPv4 address pinned for each request. The authorization header
 goes through a bounded anonymous stdin pipe, never a temporary file or argument.
