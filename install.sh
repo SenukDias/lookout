@@ -46,8 +46,6 @@
 main() {
 set -eu
 
-# Only the installer built by dev/staging.sh has a test version here.
-STAGING=
 V=
 REPO=https://github.com/TheRohit/lookout
 SITE=${LOOKOUT_SITE:-https://lookout.rohitm.dev}                              # every release
@@ -76,14 +74,8 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-if [ -n "$STAGING" ]; then
-  [ -z "$V" ] || [ "$V" = "$STAGING" ] || die "this test installer only installs $STAGING"
-  V=$STAGING
-  RAW=${LOOKOUT_RAW:-https://raw.githubusercontent.com/TheRohit/lookout/staging-dist}
-elif [ -n "$V" ]; then
-  printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "--version wants X.Y.Z, not $V"
-fi
 PINNED=$V
+[ -z "$V" ] || printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || die "--version wants X.Y.Z, not $V"
 if [ -n "$DLTO" ]; then
   [ -n "$V" ] || die "--download-to needs --version"
   case "$DLTO" in /*) ;; *) die "--download-to wants an absolute path" ;; esac
@@ -182,7 +174,6 @@ size=0
 for f in $files; do
   fetch "$f"
   want=$(awk -v f="$f" '$2 == f || $2 == "*" f {print $1}' "$tmp/SHA256SUMS")
-  if [ -z "$want" ] && [ -n "$STAGING" ]; then die "test build $V may have been replaced. Download the test installer again."; fi
   [ -n "$want" ] || die "$f is not listed in SHA256SUMS; nothing was changed"
   got=$(sha_of "$tmp/$f")
   [ "$got" = "$want" ] || die "$f does not match SHA256SUMS (damaged or changed download); nothing was changed"
@@ -209,22 +200,6 @@ free=$(kfree "$where")
 
 # ---- install ----
 lock
-# The staging URL may still point at an older build after a stable release.
-if [ -n "$STAGING" ]; then
-  current=${dir:-/usr/lib/lookout}/VERSION
-  if [ -f "$current" ] && awk -v v="$V" '
-    NR == 1 {
-      sub(/-r[0-9]+$/, "")
-      split($0, old, /[.]/); split(v, new, /[.]/)
-      for (i = 1; i <= 4; i++) {
-        if (old[i]+0 > new[i]+0) exit 0
-        if (old[i]+0 < new[i]+0) exit 1
-      }
-      exit 1
-    }' "$current"; then
-    die "a newer lookout is installed. Refusing to downgrade to test build $V."
-  fi
-fi
 set --; for f in $files; do set -- "$@" "$tmp/$f"; done
 case $kind in
   apk)
@@ -238,7 +213,7 @@ $other"
     : > "$QUIET" 2>/dev/null || true; apk add --allow-untrusted "$@" ;;
   ipk)
     lists=new; refresh opkg update || lists=old
-    down=; [ -n "$PINNED" ] && [ -z "$STAGING" ] && down=--force-downgrade   # --version may go back to an older release
+    down=; [ -n "$PINNED" ] && down=--force-downgrade   # --version may go back to an older release
     plan=$(opkg install $down --noaction "$@" 2>&1) || cannot opkg "$plan"
     [ $lists = new ] || say "  note: opkg update failed; using the package lists already on the router"
     other=$(printf '%s\n' "$plan" | grep -Ei 'removing|replac|conflict|downgrad|upgrading' | grep -vi lookout || true)
@@ -307,10 +282,6 @@ which_release() {
   if [ -n "${LOOKOUT_FROM:-}" ]; then
     [ -n "$V" ] || V=$(ls "$LOOKOUT_FROM" | sed -n 's/^lookout-\([0-9][0-9.]*[0-9]\)-generic\.tgz$/\1/p' | head -n 1)
     [ -n "$V" ] || die "no lookout-X.Y.Z-generic.tgz in $LOOKOUT_FROM to take the version from"
-    return 0
-  fi
-  if [ -n "$STAGING" ]; then
-    src=raw; rawv=$STAGING
     return 0
   fi
   src=; rawv=
@@ -389,7 +360,6 @@ push() {
           ${LOOKOUT_SSH_OPTS--o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa} "$TO" "$@"; }
   # this script, to run on the router (when piped in, $0 is the shell: download it again)
   if [ -f "$0" ] && grep -q '^# lookout: install or upgrade' "$0" 2>/dev/null; then cp "$0" "$tmp/install.sh"
-  elif [ -n "$STAGING" ]; then dl "$RAW/install.sh" "$tmp/install.sh" || die "could not download the test installer"
   else dl "$SITE/install.sh" "$tmp/install.sh" 2 || dl "$RAW/install.sh" "$tmp/install.sh" || die "could not download install.sh from $SITE or GitHub"; fi
   nl=; [ $LUCI = 1 ] || nl=--no-luci
   if [ $UNINSTALL = 1 ]; then r "sh -s -- --uninstall" < "$tmp/install.sh"; return 0; fi
@@ -467,7 +437,6 @@ fetch() {
     if latest_of "$RAW/VERSION"; then rawv=$latest; else rawv=unknown; fi
   fi
   if [ "$rawv" = "$V" ] && dl "$RAW/$1" "$tmp/$1"; then return 0; fi
-  [ -z "$STAGING" ] || die "could not download $1 for test build $V. A newer build may have replaced it. Download the test installer again."
   die "could not download $1 of release $V from $SITE or GitHub; nothing was changed.
   Is there a release $V? $REPO/releases
   The router needs internet access over HTTPS (on OpenWrt: the ca-bundle package).

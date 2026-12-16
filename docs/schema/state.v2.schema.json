@@ -30,7 +30,7 @@
         "string",
         "null"
       ],
-      "description": "Running lookout version (X.Y.Z or X.Y.Z.N for a test build) read from VERSION when installed; absent in dev/replay."
+      "description": "Running lookout release version (X.Y.Z) read from VERSION when installed; absent in dev/replay."
     },
     "ts": {
       "$ref": "#/$defs/ts"

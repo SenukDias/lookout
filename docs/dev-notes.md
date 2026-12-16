@@ -3251,37 +3251,6 @@ purpose (public resolver addresses, the word "OpenWrt"). The raw capture never e
 - Lookout writes nothing in replay that the pre-refactor collector did not: `doctor.json` is
   skipped in one-shot and replay runs, like `config.json`.
 
-## Switch counters and test builds
-
-`lookoutd.lua` passes a local snapshot to both WAN and LAN readers in each router
-cycle. Access points skip both readers. The first port read requests `switch.stats`
-through `sys.ubus`. Independent calls start fresh. A service that has never answered
-backs off for five minutes if at least one port on the switch returns MIB counters
-on the probe tick. A failed port cannot cancel that delay. If all reads fail on
-that tick, Lookout retries on the next tick. Even an empty reply counts as an
-answer. Each missing port needs at most one MIB command per tick. The flat
-`portN` keys cannot identify a second switch, so multiple switches use named MIB reads.
-A change of source starts a new baseline for both WAN and LAN.
-
-The **Staging** workflow builds a trusted branch using the release SDKs. Run it
-manually in Actions or push a branch under `staging/`. Each push to that prefix
-starts a build. The publish job checks that all tests passed and that the
-repository owner triggered both the original run and any rerun. This prevents
-accidental publication. A push uses the workflow from that commit, so anyone
-who can edit it or write to `staging-dist` must be trusted to publish. Before
-granting other contributors write access, restrict updates to `staging-dist`
-with repository rules if they should not be able to publish test builds.
-
-The fourth version component is the workflow run number times 100 plus the attempt.
-`dev/staging.sh` pins a copy of the installer to that version. It fetches only from
-`staging-dist` and verifies downloads with the same checks as the regular installer.
-The workflow tests both OpenWrt series, including an upgrade from `dist` and a return
-to stable. The publish job copies only expected regular files into a clean directory
-and recomputes their checksums before creating a new Git repository. Only the push
-step receives the write token in its environment. It replaces `staging-dist` and
-prints the install command in the run summary. Stable releases, tags and R2 are
-untouched. Use the [test build instructions](../README.md#test-builds) after publication.
-
 ### Device activity and erasure
 
 Activity and Daily usage abort a stalled daily read after 15 seconds. Changing the device or activity range cancels the previous read. An incomplete device erase still invalidates cached days and refreshes device state. The collector returns `erase_days_incomplete` for failures confined to daily files and `erase_incomplete` for other failures after cleanup has started.
@@ -3291,3 +3260,16 @@ The live device view uses state. Historical activity loads one daily file at a t
 The dashboard keeps a rolling minute of device rates in memory, keyed by MAC and router timestamp. Missing readings break the line. Pausing a list holds its source rows locally so search and sorting still work. The device path follows parent IDs until the router, a missing node or a cycle. Each uplink port belongs to the parent. VPN rate deltas require matching interface indices and counter sources.
 
 A full local reset checks storage and active senders before clearing the queue and saved history. It keeps settings and active device overrides. The reset time prevents importing old restart and Wi-Fi events. Remaining commands in the same spool batch get a retry response and the collector restarts without the normal history flush. Check both RAM and persistent queues when testing a reset.
+
+## Staging and stable releases
+
+Keep the Staging workflow on both `main` and `staging` so it appears in Actions.
+Select `staging` for manual runs. Only pushes to that exact branch trigger test
+builds. Both OpenWrt suites and both install and rollback checks must pass before
+the publish job updates `staging-dist`. The job checks that the repository owner
+started the run and any rerun. Trust anyone who can change the workflow or write
+to the download branch.
+
+Bring changes from `main` into `staging` by merging. Keep the branch history so
+the tested changes can be merged back after hardware verification. The manual
+Release workflow only publishes from `main`. Its stable downloads use `dist`.

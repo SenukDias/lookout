@@ -139,14 +139,13 @@ when phases 3, 4 and 5 were integrated (see "Integration notes" in `docs/dev-not
 
 Emitted by the collector, in no particular order:
 
-`schema`, `version`, `ts`, `interval_s`, `caps`, `router`, `wan`, `lan`, `radios`, `devices`, `offline`,
+`schema`, `ts`, `interval_s`, `caps`, `router`, `wan`, `lan`, `radios`, `devices`, `offline`,
 `wifi_health`, `dns`, `adblock`, `feed`, `history`, `days`, `events`, `sync`, `setup`,
 `health`, `vendor`, `features`, and `wans` when there is more than one WAN. `api.lua` adds `you`.
 
 | Field | Type | Meaning | v1 name |
 |---|---|---|---|
 | `schema` | int | 2. | `v` (1) |
-| `version` | string | Installed release (`X.Y.Z`) or test build (`X.Y.Z.N`), without the package revision. Optional in development and replay. | new |
 | `ts` | int | When the document was built. | `ts` |
 | `interval_s` | number | Sampling interval in effect (2 with a viewer, 10 idle by default). | new |
 | `you` | object | `{ ip, mac }` of the requesting client; added by `api.lua`, `mac` absent when not in the ARP table. | `you` (IP string) |
