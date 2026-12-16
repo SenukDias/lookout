@@ -47,7 +47,8 @@ function M.newid()
   local r = 0
   local f = sys.open("/dev/urandom", "rb")
   if f then local b = f:read(3) or ""; f:close(); for i = 1, #b do r = r * 256 + b:byte(i) end end
-  return string.format("%d-%d-%d-%06x", sys.time(), sys.getpid(), seq, r % 0x1000000)
+  -- sys.ls sorts names lexically. Keep request 10 after 9 in the same second.
+  return string.format("%d-%d-%010d-%06x", sys.time(), sys.getpid(), seq, r % 0x1000000)
 end
 local function validid(id) return type(id) == "string" and #id <= 64 and id:match("^[%w%-]+$") ~= nil end
 
@@ -172,8 +173,7 @@ function M.claim(run, id)
     if owner ~= "start " .. id or not sys.writef(p, "pid " .. sys.getpid()) then
       -- A delayed job can lose its startup reservation after START_S.
       local err = r.lock == "adguard" and "adguard_storage" or "spool"
-      if r.action == "adguard_connection" and owner and owner ~= "start " .. id
-          and (owner:match("^start [%w%-]+$") or owner:match("^pid %d+$")) then err = "adguard_busy" end
+      if owner ~= "start " .. id then err = r.action == "adguard_connection" and "adguard_busy" or "busy" end
       M.record(run, id, { ok = false, error = err }, r.action)
       return nil
     end

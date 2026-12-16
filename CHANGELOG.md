@@ -5,6 +5,7 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ## Unreleased
 
+- Retry an interrupted ad blocker installation before setup finishes. Settings leaves preinstalled packages and existing configurations alone.
 - Connect an existing ad blocker in Settings to check protection, filtering and list counts without changing DNS or reinstalling it.
 
 ## 1.0.5

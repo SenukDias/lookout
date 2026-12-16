@@ -55,7 +55,8 @@ local function local_get(host, port, path, auth)
   local req = "GET " .. path .. " HTTP/1.0\r\nHost: " .. host .. ":" .. port .. "\r\nConnection: close\r\n"
       .. (auth and auth .. "\r\n" or "") .. "\r\n"
   local raw = sys.ask(host, port, req, {wait=2, max=LIMIT+1})
-  if not raw or #raw > LIMIT then return nil, DOWN end
+  if not raw then return nil, DOWN end
+  if #raw > LIMIT then return nil, "adguard_large" end
   local head, body = raw:match("^(.-)\r\n\r\n(.*)$")
   if not head then return nil, DOWN end
   local length = head:lower():match("\ncontent%-length:%s*(%d+)")
@@ -67,11 +68,7 @@ end
 
 local function resolve(host)
   if private(host) then return host end
-  -- libc resolution is blocking; isolate it under the same watchdog as
-  -- other external commands. Only a validated DNS name enters this script.
-  local cmd = [[lua -lnixio -e 'local a=package.loaded.nixio.getaddrinfo("]] .. host .. [[","inet"); if a and a[1] then print(a[1].address) end' 2>/dev/null]]
-  local out, why = sys.run_for(cmd, 2)
-  local ip = not why and out:match("^([%d.]+)%s*$")
+  local ip = sys.resolve4(host, 2)
   if not ip then return nil, DOWN end
   if not private(ip) then return nil, INVALID end
   return ip
@@ -91,10 +88,12 @@ local function https(base, host, port, path, auth)
       .. " --resolve '" .. host .. ":" .. port .. ":" .. ip .. "' -w '\\n%{http_code}'"
       .. config .. " '" .. base .. path .. "'; echo :$?; } 2>/dev/null | head -c " .. (LIMIT+16)
     local out, err = sys.run_for(cmd, 5, input)
-    if err or #out >= LIMIT+16 then return nil, DOWN end
+    if err then return nil, DOWN end
+    if #out >= LIMIT+16 then return nil, "adguard_large" end
     local at, _, status, exit = out:find("\n(%d%d%d):(%d+)\n$", math.max(1, #out-15))
     if exit == "35" or exit == "51" or exit == "60" or exit == "77" then return nil, "adguard_tls" end
-    if exit ~= "0" or at-1 > LIMIT then return nil, DOWN end
+    if exit == "63" or (at and at-1 > LIMIT) then return nil, "adguard_large" end
+    if exit ~= "0" then return nil, DOWN end
     return tonumber(status), out:sub(1, at-1)
   end
   local ok, code, body = pcall(request)
@@ -114,14 +113,34 @@ function M.get(ctx, connection, path)
   else code, body = https(base, host, port, path, auth) end
   if not code then return nil, body end
   if code == 401 or code == 403 then return nil, "adguard_auth" end
-  if code ~= 200 or not body:match("^%s*{") then return nil, DOWN end
+  if code == 429 then return nil, "adguard_wait" end
+  if code >= 300 and code < 400 then return nil, "adguard_redirect" end
+  if code ~= 200 or not body:match("^%s*{") then return nil, INVALID end
   local ok, parsed = pcall(sys.json.parse, body)
   if not ok or type(parsed) ~= "table" then return nil, DOWN end
-  -- With no subscriptions the upstream Go slice is nil (JSON null).
-  -- jsonc drops null keys. Require the other filtering fields so a random
-  -- JSON object cannot masquerade as an empty installation.
-  if path == "/control/filtering/status" and parsed.filters == nil and type(parsed.interval) == "number"
-    and type(parsed.enabled) == "boolean" then parsed.filters = {} end
+  -- jsonc drops null keys and represents both [] and {} as an empty table.
+  -- Accept the server's explicit null or [] only at the top level. Replace
+  -- escapes and skip strings so a rule or nested key cannot stand in for it.
+  if path == "/control/filtering/status" and
+      (parsed.filters == nil or (type(parsed.filters) == "table" and not next(parsed.filters))) then
+    local text = body:gsub("\\.", "_")
+    local depth, quoted, found = 0, false, false
+    for i, ch in text:gmatch('()([%[%]{}"])') do
+      if ch == '"' then
+        if not quoted and depth == 1 and text:match('^"filters"%s*:', i) then
+          if found then return nil, INVALID end
+          found = text:match('^"filters"%s*:%s*%[%s*%]', i)
+            or (type(parsed.interval) == "number" and text:match('^"filters"%s*:%s*null%s*[,}]', i))
+          if not found then return nil, INVALID end
+        end
+        quoted = not quoted
+      elseif not quoted then
+        depth = depth + ((ch == "{" or ch == "[") and 1 or -1)
+      end
+    end
+    if not found then return nil, INVALID end
+    parsed.filters = {}
+  end
   return parsed
 end
 return M

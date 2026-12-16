@@ -20,7 +20,7 @@
 -- Public:
 --   offer(cfg[, o]) -> { ok, why?, download_bytes?, installed_bytes?, free_bytes?, estimated? }
 --       why: ap | vendor | no_pkg_manager | settings_file | dnsmasq_many | running |
---            installed | dns_port | firewall | port_3000 | ram | flash.
+--            installed | configured | dns_port | firewall | port_3000 | ram | flash | memory.
 --       o.probe_sizes: ask the package manager for the sizes (it may fetch its index)
 --   install(ctx) -> { ok, user, link } | nil, why, detail
 --       why: (offer's) | install_failed | configured | no_answer | api | random
@@ -140,6 +140,33 @@ function M.existing_yaml()
   end
 end
 
+-- Only a new install writes this private file. The generated password ties
+-- an interrupted first run to its own passfile. An old passfile alone, or
+-- *any* existing server configuration, is never permission to resume.
+local PENDING = "/etc/lookout/adguard-install.pending"
+function M.pending(cfg)
+  if cfg.adguard_managed then return nil end
+  local st = sys.lstat(PENDING)
+  if not st or st.type ~= "reg" or st.uid ~= 0 or st.modestr ~= "rw-------" or st.size ~= 25 then return nil end
+  return (sys.readf(PENDING) or ""):match("^(%w+)\n$")
+end
+
+-- Older versions had only a password file. It is a reason to explain why
+-- install is blocked, never evidence that we own a server.
+function M.leftover(cfg)
+  return not cfg.adguard_managed and (cfg.adguard_user or "") == ""
+    and passfile(cfg) == A.PASS_FILE and sys.exists(A.PASS_FILE)
+end
+
+function M.can_resume(cfg)
+  local password = M.pending(cfg)
+  if not password or #password ~= 24 or M.existing_yaml() or require("lookout.adguard_connection").saved(cfg)
+    or (cfg.adguard_user or "") ~= "" or (cfg.adguard_url and cfg.adguard_url ~= "" and cfg.adguard_url ~= M.URL)
+    or passfile(cfg) ~= A.PASS_FILE then return false end
+  if sys.lstat(passfile(cfg)) and sys.readf(passfile(cfg)) ~= password .. "\n" then return false end
+  return PL.open({sys=sys, cfg=cfg}):installed(M.PKG) == true
+end
+
 function M.disable_querylog_file(yaml)
   if type(yaml) ~= "string" then return nil end
   local out, in_ql, changed = {}, false, false
@@ -166,18 +193,22 @@ function M.offer(cfg, o)
   if not sys.exists("/etc/config/lookout") then return { ok = false, why = "settings_file" } end
   local mine = cfg.adguard_managed == true
   if mine then return { ok = false, why = "installed" } end
-  -- an AdGuard Home that answers, or asks for a sign-in lookout does not have
+  local resume = M.can_resume(cfg)
+  -- An interrupted install may be serving its initial setup wizard. A
+  -- configured server, even with a leftover marker, is always left alone.
   local st, why = A.status(cfg)
   if st or why == "auth" then return { ok = false, why = "running" } end
-  if sys.exists(passfile(cfg)) or require("lookout.adguard_connection").present(cfg) or pl:installed(M.PKG) then
+  if not resume and (sys.exists(passfile(cfg)) or require("lookout.adguard_connection").present(cfg) or pl:installed(M.PKG)) then
     return { ok = false, why = "configured" }
   end
   local inst, secs = dnsmasq_secs()
   if #inst ~= 1 then return { ok = false, why = "dnsmasq_many" } end
   if (tonumber(secs[inst[1]].port or "53") or 53) ~= 53 then return { ok = false, why = "dns_port" } end
   if not M.firewall_closed(sh("uci -q show firewall")) then return { ok = false, why = "firewall" } end
-  if M.listening(M.WEB_PORT, { sys.readf("/proc/net/tcp"), sys.readf("/proc/net/tcp6") }) and not pl:installed(M.PKG) then
-    return { ok = false, why = "port_3000" }
+  if M.listening(M.WEB_PORT, { sys.readf("/proc/net/tcp"), sys.readf("/proc/net/tcp6") }) then
+    if not resume or sys.http(M.URL .. "/control/install/get_addresses", {timeout=2}) ~= 200 then
+      return { ok = false, why = "port_3000" }
+    end
   end
   local mi = sys.readf("/proc/meminfo") or ""
   local mem = tonumber(mi:match("MemTotal:%s*(%d+)") or "")
@@ -190,6 +221,7 @@ function M.offer(cfg, o)
     elseif d then size_cache = { download_bytes = d.download_bytes, installed_bytes = d.installed_bytes, estimated = d.estimated } end
   end
   if size_cache then r.download_bytes, r.installed_bytes, r.estimated = size_cache.download_bytes, size_cache.installed_bytes, size_cache.estimated or nil end
+  if resume then r.download_bytes, r.installed_bytes, r.resume = 0, 0, true end
   local fs = sys.statvfs(sys.exists("/overlay") and "/overlay" or "/")
   r.free_bytes = fs and fs.free or nil
   if fs and fs.free < r.installed_bytes + M.SPARE_BYTES then r.ok = false; r.why = "flash" end
@@ -326,11 +358,10 @@ local function svc(cmd) sys.exec("/etc/init.d/adguardhome " .. cmd .. " >/dev/nu
 local function undo(pl, st)
   svc("stop"); svc("disable")
   if st.staged then sys.exec("uci revert dhcp"); dnsmasq_restart() end
-  if st.fresh_yaml then sys.remove(st.yaml); sys.remove(st.pf) end
-  if st.fresh_pkg then
-    pl:remove(M.PKG)
-    if st.fresh_yaml then sys.exec("rm -rf " .. q(st.work)) end
-  end
+  sys.remove(st.yaml); sys.remove(st.pf)
+  pl:remove(M.PKG)
+  if not pl:installed(M.PKG) then sys.remove(PENDING) end
+  sys.exec("rm -rf " .. q(st.work))
 end
 
 function M.install(ctx)
@@ -339,28 +370,31 @@ function M.install(ctx)
   if not off.ok then return nil, off.why end
   local pl = PL.open({ sys = sys, cfg = cfg })
   local pf = passfile(cfg)
-  local st = { pf = pf, fresh_pkg = true }
-  local out = pl:install(M.PKG, { update = true, timeout = M.INSTALL_S }) or ""
-  if not pl:installed(M.PKG) then
-    local last = (out:match("([^\n]+)\n*$") or ""):sub(1, 160)
-    return nil, "install_failed", last
+  local st = { pf = pf }
+  local pass
+  if off.resume then
+    pass = M.pending(cfg)
+    if not pass or not M.can_resume(cfg) then return nil, "configured" end
+  else
+    pass = M.newpass()
+    if not pass then return nil, "random" end
+    if not sys.writef_private(PENDING, pass .. "\n") then return nil, "api", "pending" end
+    local out = pl:install(M.PKG, { update = true, timeout = M.INSTALL_S }) or ""
+    if not pl:installed(M.PKG) then
+      sys.remove(PENDING)
+      local last = (out:match("([^\n]+)\n*$") or ""):sub(1, 160)
+      return nil, "install_failed", last
+    end
   end
-  -- the package starts itself at install: not at boot until the switch is done
+  -- Recheck after package installation, before any service or DNS change.
+  if M.existing_yaml() then return nil, "configured" end
   svc("disable")
   st.yaml, st.work = yaml_path(), work_dir()
-  st.fresh_yaml = not sys.exists(st.yaml)
-  local pass = (sys.readf(pf) or ""):gsub("%s+$", "")
-  if pass == "" then
-    pass = M.newpass()
-    if not pass then undo(pl, st); return nil, "random" end
-    if not sys.writef_private(pf, pass .. "\n") then undo(pl, st); return nil, "api", "password" end
-  end
+  if not sys.writef_private(pf, pass .. "\n") then undo(pl, st); return nil, "api", "password" end
   local acfg = { adguard_url = M.URL, adguard_user = M.USER, adguard_pass_file = pf }
-  if st.fresh_yaml then
-    sys.exec("uci -q get adguardhome.config >/dev/null && uci set adguardhome.config.gc='" .. M.GC .. "' && uci commit adguardhome")
-  end
+  sys.exec("uci -q get adguardhome.config >/dev/null && uci set adguardhome.config.gc='" .. M.GC .. "' && uci commit adguardhome")
   svc("restart")
-  if st.fresh_yaml and not wait_for(function() return (sys.http(M.URL .. "/control/install/get_addresses", { timeout = 2 })) == 200 end, M.WAIT_S) then
+  if not wait_for(function() return (sys.http(M.URL .. "/control/install/get_addresses", { timeout = 2 })) == 200 end, M.WAIT_S) then
     undo(pl, st); return nil, "no_answer"
   end
   -- detect dnsmasq's current upstream before moving it off port 53
@@ -373,13 +407,9 @@ function M.install(ctx)
   if not ok_exec(table.concat(cmds, " && ")) then undo(pl, st); return nil, "api", "dhcp" end
   dnsmasq_restart()
   wait_for(port53_free, 5)
-  if st.fresh_yaml then
-    local okc = api({ adguard_url = M.URL }, "POST", "/control/install/configure",
-      { web = { ip = "0.0.0.0", port = M.WEB_PORT }, dns = { ip = "0.0.0.0", port = 53 }, username = M.USER, password = pass }, 20)
-    if not okc then undo(pl, st); return nil, "api", "configure" end
-  else
-    svc("restart")
-  end
+  local okc = api({ adguard_url = M.URL }, "POST", "/control/install/configure",
+    { web = { ip = "0.0.0.0", port = M.WEB_PORT }, dns = { ip = "0.0.0.0", port = 53 }, username = M.USER, password = pass }, 20)
+  if not okc then undo(pl, st); return nil, "api", "configure" end
   if not wait_for(answers, M.WAIT_S) then undo(pl, st); return nil, "no_answer" end
   A.reset()
   -- set LAN-safe defaults (no 20 qps /24 ratelimit, optimistic cache, ECS, no redundant DNSSEC)
@@ -391,26 +421,25 @@ function M.install(ctx)
   -- best effort from here: AdGuard works without them, and the card shows what it has
   -- the query log stays a day (it is in memory)
   api(acfg, "PUT", "/control/querylog/config/update", { enabled = true, interval = 86400000, anonymize_client_ip = false, ignored = {} })
-  if st.fresh_yaml then
-    -- the domains allowed in the built-in blocker stay allowed
-    local rules = {}
-    for d in (sys.readf((ctx.data or cfg.data_dir or "") .. "/adblock.allow") or ""):gmatch("[^\n]+") do
-      if d:match("^[%w%.%-_]+$") then rules[#rules + 1] = "@@||" .. d .. "^" end
-    end
-    if #rules > 0 then api(acfg, "POST", "/control/filtering/set_rules", { rules = rules }) end
-    local patched = M.disable_querylog_file(sys.readf(st.yaml))
-    if patched then
-      svc("stop")
-      wait_for(port53_free, 5)
-      sys.writef_private(st.yaml, patched)
-      sys.exec("rm -f " .. q(st.work .. "/data/querylog.json") .. " " .. q(st.work .. "/data/querylog.json.1"))
-      svc("start")
-      if not wait_for(answers, M.WAIT_S) then undo(pl, st); return nil, "no_answer" end
-    end
+  -- the domains allowed in the built-in blocker stay allowed
+  local rules = {}
+  for d in (sys.readf((ctx.data or cfg.data_dir or "") .. "/adblock.allow") or ""):gmatch("[^\n]+") do
+    if d:match("^[%w%.%-_]+$") then rules[#rules + 1] = "@@||" .. d .. "^" end
+  end
+  if #rules > 0 then api(acfg, "POST", "/control/filtering/set_rules", { rules = rules }) end
+  local patched = M.disable_querylog_file(sys.readf(st.yaml))
+  if patched then
+    svc("stop")
+    wait_for(port53_free, 5)
+    sys.writef_private(st.yaml, patched)
+    sys.exec("rm -f " .. q(st.work .. "/data/querylog.json") .. " " .. q(st.work .. "/data/querylog.json.1"))
+    svc("start")
+    if not wait_for(answers, M.WAIT_S) then undo(pl, st); return nil, "no_answer" end
   end
   if not lookout_uci(true, opt6, dnslog) then undo(pl, st); return nil, "api", "lookout settings" end
   -- it answers: the switch is kept from now on, at boot too
   sys.exec("uci commit dhcp"); svc("enable")
+  sys.remove(PENDING)
   -- the built-in list stops (dnsmasq no longer answers the devices)
   builtin(ctx, "off")
   restart_lookout(cfg)
@@ -460,6 +489,7 @@ function M.remove(ctx)
   sys.exec("rm -rf " .. q(yaml) .. " " .. q(work))
   if yaml:match("^/etc/adguardhome/") then sys.exec("rmdir /etc/adguardhome 2>/dev/null") end
   sys.remove(passfile(cfg))
+  sys.remove(PENDING)
   lookout_uci(false)
   -- the built-in list back on
   builtin(ctx, "on")

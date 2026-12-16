@@ -152,7 +152,15 @@ function M.writef_private(p, d)
   -- Never unlink another writer's work. Each process uses its own sibling;
   -- exclusive creation also refuses an occupied path after PID reuse.
   local t = p .. "." .. M.getpid() .. ".tmp"
-  local f = nixio.open(t, nixio.open_flags("wronly", "creat", "excl"), "rw-------")
+  local flags = nixio.open_flags("wronly", "creat", "excl")
+  local f, err = nixio.open(t, flags, "rw-------")
+  if not f and err == nixio.const.EEXIST then
+    -- PID reuse after a crash. Leave the occupied path alone, even if it is a symlink.
+    local uuid = (M.readf("/proc/sys/kernel/random/uuid") or ""):match("^([%x%-]+)")
+    if not uuid then return false end
+    t = p .. "." .. uuid .. ".tmp"
+    f = nixio.open(t, flags, "rw-------")
+  end
   if not f then return false end
   local wrote = f:write(d) == #d
   local closed = f:close()
@@ -240,6 +248,15 @@ function M.run(c)
   if R then return R.sh(c) end
   local p = io_popen(c); local out = p and p:read("*a") or ""; if p then p:close() end; return out
 end
+-- libc resolution can block. Bound it like other external calls, including on
+-- firmware without a timeout utility. Only pass a DNS name to the Lua process.
+function M.resolve4(host, secs)
+  if type(host) ~= "string" or #host > 253 or not host:match("^[a-zA-Z0-9.%-]+$") then return nil end
+  local cmd = [[lua -lnixio -e 'local a=package.loaded.nixio.getaddrinfo("]] .. host .. [[","inet"); if a and a[1] then print(a[1].address) end' 2>/dev/null]]
+  local out, why = M.run_for(cmd, secs or 2)
+  return not why and out:match("^([%d.]+)%s*$") or nil
+end
+
 -- command output like run(c), but the command (and whatever it started) is killed after
 -- `secs` seconds; returns the output so far and "timeout". No `timeout` binary: vendor busybox
 -- builds lack it. Used for network commands that could otherwise hang the caller.

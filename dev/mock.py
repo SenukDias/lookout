@@ -21,6 +21,7 @@ plus synthetic history, DNS stats, events and flows.
                      .home.arpa; offline.lan goes offline after connecting, untrusted.lan fails TLS.
     --adguard-mine   the ad blocker is an AdGuard Home lookout installed (writable)
     --adguard-extra  ... that still has the list lookout added before 0.9.10 (with --adguard-mine)
+    --adguard-interrupted an unfinished installation eligible for retry
     --adguard-lowmem the offer to switch, with too little free memory
     --no-adguard     no offer to switch to AdGuard Home (vendor firmware, no room)
     --remote[=state] Settings → Remote access (dev/mock_remote.py): bare --remote is both set up outside
@@ -160,7 +161,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WWW = os.path.join(HERE, '..', 'router', 'www')
 KEY = 'devkey'
 FX = json.load(open(os.path.join(HERE, 'fixture.json')))
-SWITCHES = ['ap-slow', 'ubus', 'no-wifi', 'wired-only', 'no-dns', 'no-flows', 'no-flow-bytes', 'no-adblock', 'adguard', 'adguard-mine', 'adguard-extra', 'adguard-lowmem', 'no-adguard', 'no-block', 'no-capture', 'no-geo', 'remote', 'sites', 'health', 'sync', 'empty', 'queue', 'ap', 'read-only-channels', 'unread-busy', 'no-discovery', 'same-id', 'vlans', 'roams', 'feeder', 'live', 'ap-sibling', 'ap-quiet', 'ap-nearby', 'no-hostapd', 'you-on-ap', 'bridge', 'ap-chain', 'ap-http', 'update', 'vpn']
+SWITCHES = ['ap-slow', 'ubus', 'no-wifi', 'wired-only', 'no-dns', 'no-flows', 'no-flow-bytes', 'no-adblock', 'adguard', 'adguard-mine', 'adguard-extra', 'adguard-lowmem', 'adguard-interrupted', 'no-adguard', 'no-block', 'no-capture', 'no-geo', 'remote', 'sites', 'health', 'sync', 'empty', 'queue', 'ap', 'read-only-channels', 'unread-busy', 'no-discovery', 'same-id', 'vlans', 'roams', 'feeder', 'live', 'ap-sibling', 'ap-quiet', 'ap-nearby', 'no-hostapd', 'you-on-ap', 'bridge', 'ap-chain', 'ap-http', 'update', 'vpn']
 SWITCHES.append('dns-silent')
 OPT = {'device': 'airtel'}
 def configure(argv):
@@ -1253,17 +1254,28 @@ def adguard_connection(a):
         if action != 'status': return 400, {'error': 'adguard_unsupported'}
         return 200, {'ok': True, 'state': 'unsupported' if OPT.get('ap') else 'managed'}
     if action == 'connect':
-        if a['wrong']: return 400, {'error': 'adguard_auth'}
+        failed = {k: v for k, v in OPT.get('adguard-failed', {}).items() if v['until'] > time.time()}
+        count = failed.get(a['url'], {}).get('count', 0)
+        if count >= 3 or (not count and len(failed) >= 8): return 400, {'error': 'adguard_wait'}
+        if a['wrong']:
+            failed[a['url']] = dict(count=count + 1, until=time.time() + 900)
+            OPT['adguard-failed'] = failed
+            return 400, {'error': 'adguard_wait' if count >= 2 else 'adguard_auth'}
         if urlparse(a['url']).hostname == 'untrusted.lan': return 400, {'error': 'adguard_tls'}
+        OPT.pop('adguard-failed', None)
         OPT['adguard-url'] = a['url']
     elif action == 'disconnect':
+        OPT.pop('adguard-failed', None)
         OPT.pop('adguard-url', None)
     url = OPT.get('adguard-url')
     if url:
+        if action == 'status' and urlparse(url).hostname == 'expired.lan':
+            return 200, {'ok': True, 'state': 'unavailable', 'url': url, 'reason': 'adguard_auth'}
         if action == 'status' and urlparse(url).hostname == 'offline.lan':
             return 200, {'ok': True, 'state': 'unavailable', 'url': url, 'reason': 'adguard_unreachable'}
         return 200, {'ok': True, 'state': 'connected', 'url': url, 'version': 'v0.107.60',
                      'protection': True, 'filtering': True, 'rules': adstate()['count'] if OPT.get('adguard') else 202849, 'lists': 1}
+    if OPT.get('adguard-interrupted'): return 200, {'ok': True, 'state': 'interrupted', 'retry': True}
     if OPT.get('adguard'): return 200, {'ok': True, 'state': 'detected', 'url': 'http://127.0.0.1:3000'}
     return 200, {'ok': True, 'state': 'absent'}
 
@@ -1294,6 +1306,7 @@ def write(op, a):
     if op == 'adguard_install':
         if OPT.get('adguard-url') or OPT.get('adguard'): return 400, {'error': 'adguard_configured'}
         if OPT.get('no-adguard'): return 400, {'error': 'adguard_flash'}
+        OPT.pop('adguard-interrupted', None)
         time.sleep(2); OPT['adguard-mine'] = True; AB['on'] = True; return 200, {'ok': True, 'user': 'lookout', 'link': 'http://192.168.1.1:3000'}
     if op == 'adguard_remove':
         if not OPT.get('adguard-mine'): return 400, {'error': 'adguard_not_managed'}

@@ -7,7 +7,7 @@ local sys = require "lookout.sys"
 local function rig(o)
   o = o or {}
   local R = { exec = {}, http = {}, files = o.files or {}, installed = o.installed or false, removed = false }
-  local real = { run = sys.run, run_for = sys.run_for, exec = sys.exec, http = sys.http, readf = sys.readf, writef = sys.writef,
+  local real = { lstat = sys.lstat, run = sys.run, run_for = sys.run_for, exec = sys.exec, http = sys.http, readf = sys.readf, writef = sys.writef,
                  writef_private = sys.writef_private, exists = sys.exists, statvfs = sys.statvfs, remove = sys.remove, time = sys.time }
   local clock = 1000
   sys.time = function() clock = clock + 1; return clock end
@@ -47,11 +47,16 @@ local function rig(o)
     if o.http and o.http[path] then return 200, o.http[path] end
     return 200, "{}"
   end
-  sys.readf = function(p) if R.files[p] ~= nil then return R.files[p] or nil end; if p == "/proc/meminfo" then return "MemTotal: 495728 kB\n" .. (o.avail ~= false and ("MemAvailable: " .. (o.avail or 182272) .. " kB\n") or "") end; return real.readf(p) end
+  sys.readf = function(p) if p == "/etc/config/lookout" and o.uci ~= false then return "config lookout" end; if R.files[p] ~= nil then return R.files[p] or nil end; if p == "/proc/meminfo" then return "MemTotal: 495728 kB\n" .. (o.avail ~= false and ("MemAvailable: " .. (o.avail or 182272) .. " kB\n") or "") end; return real.readf(p) end
   sys.writef = function(p, s) if p:match("^/etc/") then R.files[p] = s; return true end; return real.writef(p, s) end
   sys.writef_private = function(p, s) if p:match("^/etc/") then R.files[p] = s; R.private = p; return true end; return real.writef_private(p, s) end
   sys.remove = function(p) if p:match("^/etc/") then R.files[p] = false; return true end; return real.remove(p) end
+  sys.lstat = function(p)
+    if R.files[p] then return {type="reg",size=#R.files[p],uid=0,modestr="rw-------"} end
+    return real.lstat(p)
+  end
   sys.exists = function(p)
+    if R.files[p] then return true end
     if p == "/etc/adguardhome/adguardhome.yaml" then return o.yaml or false end
     if p == "/etc/adguardhome.yaml" then return false end
     if p == "/overlay" then return true end
@@ -200,6 +205,27 @@ T.test("adguard_setup: when AdGuard Home does not answer, everything goes back",
     T.same({ R.M.install({ cfg = R.cfg }) }, { nil, "random" }, "no weak password when the kernel gives no random bytes")
     T.eq(R.ran("dnsmasq"), nil)
   end)
+end)
+
+T.test("adguard_setup: only retry our own unfinished first run", function()
+  local pending,pass="/etc/lookout/adguard-install.pending","/etc/lookout/adguard.pass"
+  local own=string.rep("a",24).."\n"
+  with({installed=true,files={[pending]=own,[pass]=own}},function(R)
+    T.ok(R.M.offer(R.cfg).resume)
+    T.ok(R.M.install({cfg=R.cfg}))
+    T.eq(R.pkg,nil); T.eq(R.files[pending],false); T.eq(R.files[pass],own)
+  end)
+  for _,o in ipairs({
+    {installed=true,yaml=true,files={[pending]=own,[pass]=own}},
+    {installed=true,files={[pending]=own,[pass]="someone else"}},
+    {installed=true,files={[pending]=own,["/etc/lookout/adguard-connection.json"]="saved"}},
+    {installed=true,files={[pending]="bad"}}
+  }) do
+    with(o,function(R)
+      T.eq(select(2,R.M.install({cfg=R.cfg})),"configured")
+      T.eq(#R.exec,0); T.eq(R.removed,false)
+    end)
+  end
 end)
 
 T.test("adguard_setup: the list an earlier lookout added on top of AdGuard's own comes off", function()

@@ -962,7 +962,9 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   check('connection: failed status is not polled and blocks installation', [calls, ctx.install(), $('agError').textContent.includes('secret')],
     [[['x', 'adguard_connection', { action: 'status' }]], false, false]);
   check('connection: unknown status allows manual verification, not removal', [$('agEdit').hidden, $('agForget').hidden], [false, true]);
+  $('agPassword').value = 'autofilled'; $('agUser').value = 'old account';
   $('agEdit').onclick();
+  check('connection: reopening clears stale sign-in fields', [$('agUser').value, $('agPassword').value], ['', '']);
   check('connection: manual entry starts blank and warns about replacement',
     [$('agForm').hidden, $('agUrl').value, $('agSummary').html.includes('replace'), ctx.install()], [false, '', true, false]);
   answer = () => { throw { code: 'adguard_auth' }; };
@@ -993,8 +995,27 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
     $('agSummary').html.includes('Previous connection still saved') && $('agSummary').html.includes('localhost:3000') && !$('agSummary').html.includes('rules'));
   $('agCancel').onclick(); await $('agForget').onclick();
   check('connection: cancelled disconnect does not send', calls.at(-1)[2].action, 'connect');
+  $('agEdit').onclick(); $('agUser').value = 'changed'; $('agPassword').value = 'secret';
+  answer = () => { throw { kind: 'network' }; };
+  $('agForm').onsubmit({ preventDefault() {} }); await tick();
+  check('connection: lost reply checks once and keeps the form without resending credentials',
+    [calls.slice(-2).map(c => c[2].action), $('agUser').value, $('agPassword').value, $('agForm').hidden, ctx.install()],
+    [['connect','status'], 'changed', '', false, false]);
+  $('agCancel').onclick();
+  check('connection: uncertain state keeps Disconnect and hides unconfirmed totals',
+    [$('agForget').hidden, $('agSummary').html.includes('interrupted'), $('agSummary').html.includes('rules')], [false, true, false]);
+  answer = () => ({ ok: true, state: 'unavailable', reason: 'adguard_auth' });
+  $('agRefresh').onclick(); await tick();
+  check('connection: rejected credentials need a new sign-in', [$('agRefresh').hidden, $('agEdit').textContent], [true, 'Reconnect']);
   confirm = true; answer = () => ({ ok: true, state: 'absent' }); await $('agForget').onclick(); await tick();
   check('connection: confirmed disconnect sends no credentials', calls.at(-1)[2], { action: 'disconnect' });
+  ctx.drawAgLink({ engine: 'adguard' });
+  check('connection: working read-only probe needs no second login', $('agLink').hidden, true);
+  for (const retry of [false, true]) {
+    answer = () => ({ ok: true, state: 'interrupted', retry });
+    $('agRefresh').onclick(); await tick();
+    check('connection: only resume a verified unfinished installation', [ctx.install(), $('agEdit').hidden], [retry, retry]);
+  }
   $('agRefresh').onclick(); ctx.resetAgLink(); await tick();
   check('connection: stale reply cannot restore state after sign-out', [ctx.install(), $('agLink').hidden], [false,true]);
 }

@@ -38,6 +38,15 @@ class Connection(unittest.TestCase):
         self.assertEqual(self.request('disconnect')['state'], 'absent')
         self.assertEqual(mock.adstate()['adguard'], before['adguard'])
 
+    def test_recovery(self):
+        mock.configure(['--adguard-interrupted'])
+        self.assertEqual(self.request(), {'ok': True, 'state': 'interrupted', 'retry': True})
+        self.assertEqual(self.connect('https://expired.lan')['state'], 'connected')
+        self.assertEqual(self.request()['reason'], 'adguard_auth')
+        for error in ['adguard_auth', 'adguard_auth', 'adguard_wait']:
+            self.assertEqual(self.connect(password='wrong'), {'error': error})
+        self.assertEqual(self.connect(), {'error': 'adguard_wait'})
+
     def test_modes(self):
         mock.configure(['--adguard'])
         self.assertEqual(self.request()['state'], 'detected')

@@ -297,7 +297,7 @@ T.test("api: distinguish missing history, unreadable history and failed room wri
   local private = S.data .. "/secret"
   local tmp = private .. "." .. sys.getpid() .. ".tmp"
   os.execute("mkdir -p " .. tmp)
-  T.eq(sys.writef_private(private, "x"), false)
+  T.ok(sys.writef_private(private, "x"))
   T.eq(sys.lstat(tmp).type, "dir")
   os.execute("rmdir " .. tmp)
   local other = private .. "." .. (sys.getpid() + 1) .. ".tmp"
@@ -306,9 +306,10 @@ T.test("api: distinguish missing history, unreadable history and failed room wri
   T.eq(sys.readf(other), "in flight")
   T.eq(sys.lstat(private).modestr, "rw-------")
   T.writef(tmp, "occupied")
-  T.eq(sys.writef_private(private, "replacement"), false)
+  T.ok(sys.writef_private(private, "replacement"))
   T.eq(sys.readf(tmp), "occupied")
-  T.eq(sys.readf(private), "complete")
+  T.eq(sys.readf(private), "replacement")
+  T.eq(sys.lstat(private).modestr, "rw-------")
   -- setup_api.firstdata reports unreadable hist.json distinctly from waiting for first save
   local SA = require "lookout.setup_api"
   local fd1 = SA.firstdata({ run_dir = S.run, data_dir = S.data }, {}, nil, nil)

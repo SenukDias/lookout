@@ -482,7 +482,9 @@
 [data-redesign] #agForm label{display:grid; gap:4px; min-width:0}
 [data-redesign] #agForm .xin{width:100%; height:var(--ctl,32px)}
 [data-redesign] #agForm .agFields{display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:12px}
-[data-redesign] #agHttp{color:var(--red)}
+[data-redesign] #agHttp{color:var(--yellow-t)}
+[data-redesign] #agLink #agError{margin:0}
+[data-redesign] #agLink #agError:empty{display:none}
 
 /* Settings: native select control matching the shared 8px / 32px (36px phone) control tokens */
 :root[data-redesign] #v-settings .ssel{height:32px; min-width:190px; max-width:260px; padding:0 30px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); text-overflow:ellipsis;

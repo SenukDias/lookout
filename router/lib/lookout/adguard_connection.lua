@@ -4,8 +4,13 @@
 local sys = require "lookout.sys"
 local http = require "lookout.adguard_http"
 local M = {}
-local dir = "/etc/lookout"
-local file = dir .. "/adguard-connection.json"
+-- Use the same settings backend as the setup token. Creating /etc/lookout
+-- on a standalone install changes where ident.lua looks for both IDs.
+local function paths(cfg)
+  local package = require("lookout.settings").where(cfg.base) == "uci"
+  local dir = package and "/etc/lookout" or (cfg.base or ".") .. "/data"
+  return dir .. "/adguard-connection.json", dir, package
+end
 local default = "http://127.0.0.1:3000"
 
 local function validate(a)
@@ -40,21 +45,27 @@ function M.local_url(text)
       if line:match("^%s+") == indent then
         local host, port = line:match([[^%s+address:%s*['"]?([^'"]*):(%d+)['"]?$]])
         if port then
-          if host ~= "" and host ~= "0.0.0.0" and host ~= "127.0.0.1" and host ~= "localhost" then return nil end
+          if host == "[::]" then return nil, "adguard_binding", http.normalize("http://127.0.0.1:" .. port) end
+          if host ~= "" and host ~= "0.0.0.0" and host ~= "127.0.0.1" and host ~= "localhost" then return nil, "adguard_binding" end
           return http.normalize("http://127.0.0.1:" .. port)
         end
       end
     end
   end
-  if legacy and (bind == "0.0.0.0" or bind == "127.0.0.1" or bind == "localhost") then
+  if legacy and (not bind or bind == "0.0.0.0" or bind == "127.0.0.1" or bind == "localhost") then
     return http.normalize("http://127.0.0.1:" .. legacy)
   end
 end
 
 -- Evidence independent of a working API: even an offline installation must
 -- not be replaced. The caller also checks the package and the default API.
+function M.saved(cfg)
+  local file = paths(cfg)
+  return sys.lstat(file) ~= nil
+end
+
 function M.present(cfg)
-  return sys.exists(file) or sys.exists("/etc/init.d/adguardhome") or sys.exists("/usr/bin/AdGuardHome")
+  return M.saved(cfg) or sys.exists("/etc/init.d/adguardhome") or sys.exists("/usr/bin/AdGuardHome")
     or (cfg.adguard_user or "") ~= "" or (cfg.adguard_url and cfg.adguard_url ~= default and cfg.adguard_url ~= "")
     or require("lookout.adguard_setup").existing_yaml() ~= nil
     or (sys.run("pidof AdGuardHome 2>/dev/null") or ""):match("^%s*%d+") ~= nil
@@ -68,25 +79,38 @@ end
 
 local function discover(ctx)
   local cfg = ctx.cfg
-  local yaml = require("lookout.adguard_setup").existing_yaml()
-  local url = http.normalize(cfg.adguard_url or default)
-  if yaml and (not url or url == default) then
-    url = nil
+  local setup = require "lookout.adguard_setup"
+  local yaml = setup.existing_yaml()
+  local url, reason = http.normalize(cfg.adguard_url)
+  if url == default then url = nil end -- shipped default is not evidence
+  if yaml and not url then
     local st = sys.stat(yaml)
     local f = st and st.type == "reg" and sys.open(yaml, "rb")
     if f then
       local prefix = f:read(65536) or ""
       f:close()
-      url = M.local_url(prefix)
+      local candidate
+      url, reason, candidate = M.local_url(prefix)
+      -- A wildcard IPv6 listener may also accept IPv4. Verify that before
+      -- suggesting a loopback address, without sending any login details.
+      if candidate and valid_status(http.get(ctx, {url=candidate, user="", password=""}, "/control/status")) then
+        url, reason = candidate, nil
+      end
     end
   end
-  -- Never use a bare HTTP challenge as proof of product identity.
-  local known = yaml or M.present(cfg)
-  if not known then
-    local s = http.get(ctx, { url = default, user = "", password = "" }, "/control/status")
-    known = valid_status(s)
+  -- A service file, package or process can identify an installation without
+  -- identifying its web port. Never suggest a guessed destination for a login.
+  local known = yaml or M.present(cfg) or require("lookout.platform").open({sys=sys, cfg=cfg}):installed(setup.PKG)
+  if setup.leftover(cfg) or (known and setup.pending(cfg)) then
+    return { ok = true, state = "interrupted", retry = setup.can_resume(cfg), url = url }
   end
-  if known then return { ok = true, state = "detected", url = url } end
+  if not known and not url then
+    local s = http.get(ctx, { url = default, user = "", password = "" }, "/control/status")
+    if valid_status(s) then url = default end
+  end
+  if known or url then
+    return { ok = true, state = "detected", url = url, reason = reason == "adguard_binding" and reason or nil }
+  end
   return { ok = true, state = "absent" }
 end
 
@@ -108,7 +132,39 @@ local function inspect(ctx, c)
            protection = s.running and s.protection_enabled, filtering = f.enabled, lists = lists, rules = rules }
 end
 
-local function safe_dir()
+-- The command lock serializes checks from every tab. A rejected saved login
+-- must not get retried every time Settings opens. Remember failures in RAM
+-- only, in the command worker's existing root-only directory.
+local function check(ctx, c, saved)
+  local path = ctx.run .. "/cmd-done/private/adguard-auth"
+  local failed = sys.loadjson(path, {})
+  local now = sys.time()
+  local attempts, active = failed.attempts or {}, 0
+  for url, entry in pairs(attempts) do
+    if now >= entry.until_s then attempts[url] = nil else active = active + 1 end
+  end
+  local entry = attempts[c.url]
+  -- Keep a bounded set across tabs. A different endpoint must not reset a
+  -- previous failure count. A server-requested wait expires automatically.
+  if (entry and entry.count >= 3) or (not entry and active >= 8) then return nil, "adguard_wait" end
+  if saved and failed.paused then return nil, "adguard_auth" end
+  local view, why = inspect(ctx, c)
+  if why == "adguard_auth" or why == "adguard_wait" then
+    local count = why == "adguard_wait" and 3 or (entry and entry.count or 0) + 1
+    attempts[c.url] = {count=count, until_s=now + 900}
+    failed.attempts = attempts
+    if saved and why == "adguard_auth" then failed.paused = true end
+    if not sys.writef_private(path, sys.json.stringify(failed)) then return nil, "adguard_storage" end
+    if count >= 3 then why = "adguard_wait" end
+  elseif view and saved and entry then
+    attempts[c.url] = nil
+    if not next(attempts) then sys.remove(path)
+    else sys.writef_private(path, sys.json.stringify(failed)) end
+  end
+  return view, why
+end
+
+local function safe_dir(dir)
   local st = sys.lstat(dir)
   return st and st.type == "dir" and st.uid == 0 and st.modestr and not st.modestr:sub(4):find("w")
 end
@@ -118,33 +174,37 @@ local function run(ctx, a)
     if a.action ~= "status" then return nil, "adguard_unsupported" end
     return { ok = true, state = cfg.adguard_managed and "managed" or "unsupported" }
   end
+  local file, dir, package = paths(cfg)
+  local auth = ctx.run .. "/cmd-done/private/adguard-auth"
   if a.action == "connect" then
-    local view, err = inspect(ctx, a)
+    local view, err = check(ctx, a, false)
     if not view then return nil, err end
     -- Match the package's 0750 directory even under a permissive inherited umask.
     -- Do not change permissions or ownership on an existing path.
-    if not sys.lstat(dir) then sys.exec("umask 027 && mkdir " .. dir) end
-    if not safe_dir() or not sys.writef_private(file, sys.json.stringify(a)) then return nil, "adguard_storage" end
+    if package and not sys.lstat(dir) then sys.exec("umask 027 && mkdir /etc/lookout") end
+    if not safe_dir(dir) or not sys.writef_private(file, sys.json.stringify(a)) then return nil, "adguard_storage" end
+    sys.remove(auth)
     return view
   end
   local st = sys.lstat(file)
   -- Disconnect never invokes the managed installer or removes its password.
   if a.action == "disconnect" then
-    if st and (not safe_dir() or not sys.remove(file)) then return nil, "adguard_storage" end
+    if st and (not safe_dir(dir) or not sys.remove(file)) then return nil, "adguard_storage" end
+    sys.remove(auth)
     return discover(ctx)
   end
   if not st then return discover(ctx) end
-  local c = safe_dir() and st.type == "reg" and st.uid == 0 and st.modestr == "rw-------" and st.size <= 8192
+  local c = safe_dir(dir) and st.type == "reg" and st.uid == 0 and st.modestr == "rw-------" and st.size <= 8192
             and validate(sys.loadjson(file))
   if not c or c.action ~= "connect" then return { ok = true, state = "unavailable", reason = "adguard_storage" } end
-  local view, why = inspect(ctx, c)
+  local view, why = check(ctx, c, true)
   return view or { ok = true, state = "unavailable", url = c.url, reason = why }
 end
 function M.handlers(ctx)
   return { adguard_connection = function(args)
     -- Never pass exception text (potentially a request or response) to the spool.
     local ok, view, why = pcall(run, ctx, args.connection)
-    if not ok then return nil, "adguard_unreachable" end
+    if not ok then return nil, "adguard_internal" end
     return view, why
   end }
 end
