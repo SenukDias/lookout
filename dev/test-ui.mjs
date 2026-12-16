@@ -192,7 +192,7 @@ function page(files, extra = {}) {
   const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
   const handlers = {}, timers = new Set();
   const listen = (name, fn) => { handlers[name] = fn; };
-  const P = page(["call.js"], {
+  const P = page(["call.js", "model.js"], {
     addEventListener: listen, $: () => ({ addEventListener: listen, hidden: true, querySelector: () => null }),
     setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn),
     AbortController, S: {}, D: { byMac: {} }, DAYC: {}, deviceRates: new Map()
@@ -249,7 +249,9 @@ function page(files, extra = {}) {
     fetch: async () => ({ ok: false, status: 400, json: async () => ({ error: "erase_days_incomplete" }) })
   });
   vm.runInContext(part("const privacyPending =", "async function act("), P);
+  P.LOOKOUT_MODEL.ins.data = { days: { old: {} } };
   await P.devicePrivacy({ mac: "a", _c: { label: "Device" } });
+  check("erase: discard the cached Insights and map data", P.LOOKOUT_MODEL.ins.data, null);
   check("erase: partial erasure invalidates cached days and refreshes state", [P.DAYC, polls], [{}, 1]);
   ok("erase: only the incomplete erasure warning appears", notices.length === 1 && notices[0].includes("daily files"));
 }
@@ -361,6 +363,19 @@ function wizard(routes, hash, saved, state = null, tag = null) {
   fresh = true;
   await r.timers.shift()(); await new Promise(setImmediate);
   check("setup: completed recheck reloads both inventories", [r.W.ifaces.fresh, r.W.storage.candidates[0].path], [true, "/usb"]);
+  const savedYear = wizard([], "#step=storage");
+  Object.assign(savedYear.W, { status, report: structuredClone(report), storage: structuredClone(r.W.storage), draft: structuredClone(proposal) });
+  const usb = { data_dir: "/usb", mode: "usb", preset: "year", days: 365, insights_days: 365 };
+  Object.assign(savedYear.W.storage.candidates[0], { writable: true, offered: true, free_bytes: 100 * 2 ** 20 });
+  savedYear.W.est = { candidates: [{ path: "/usb", presets: { year: { ok: false, why: "Needs 594 MB free.", space_mb: 474.5 } } }] };
+  savedYear.W.draft.storage = { ...usb };
+  check("setup: a new year on a small drive is disabled with the required space",
+    [/value="year"[^>]*disabled/.test(savedYear.vStorage()), savedYear.vStorage().includes("Needs 594 MB free.")], [true, true]);
+  savedYear.W.report.proposal.storage = { ...usb };
+  check("setup: the saved year still works when the history has used part of the drive",
+    [/value="year"[^>]*disabled/.test(savedYear.vStorage()), savedYear.vStorage().includes("Current setting")], [false, true]);
+  savedYear.W.storage.candidates[0].writable = false;
+  check("setup: the saved year still requires a writable drive", /value="year"[^>]*disabled/.test(savedYear.vStorage()), true);
   r.W.step = "review";
   const failed = { id: "data_dir", text: "Create folder", status: "failed", detail: "Not writable" };
   r.W.run = { done: true, ok: false, steps: [{ ...failed, required: true }] };
@@ -1188,6 +1203,59 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   const P2 = page(["call.js", "model.js"], { fetch: async () => ({ status: 404, ok: false, json: async () => ({ error: "no insights yet" }) }) });
   await P2.LOOKOUT_MODEL.ins.load({});
   check("ins: before the first rollup", [P2.LOOKOUT_MODEL.ins.err, P2.LOOKOUT_MODEL.ins.data], ["none", null]);
+}
+
+{ // Long ranges use local data first. A year on USB never probes either cloud endpoint.
+  const log = [], fresh = { local_days: 365, archive: true, days: { today: { rx: 4 } }, out: [] };
+  let broken = false;
+  const P = page(["call.js", "model.js"], { fetch: async url => {
+    log.push(url);
+    if (url === "api/x?op=ins") return { status: 200, ok: true, json: async () => fresh };
+    if (url.includes("op=ins_archive") && !broken) return { status: 200, ok: true, json: async () =>
+      url.endsWith("from=2099-01-01") ? { days: { later: { rx: 2 } }, out: [[1, 2, "drop"]] }
+        : { days: { earlier: { rx: 1 } }, next: "2099-01-01" } };
+    return { status: 503, ok: false, json: async () => ({ error: "storage_read" }) };
+  } });
+  const I = P.LOOKOUT_MODEL.ins, view = {};
+  await I.refresh(view, {}, () => 30);
+  check("ins: no archive or cloud request for 30 days on USB", log, ["api/x?op=ins"]);
+  check("ins: both local ranges available", [90, 365].map(n => I.available(n, view.source)), [true, true]);
+  await I.refresh(view, { maxAge: 60000 }, () => 365);
+  check("ins: paged USB history and outages", I.merge(view.data, view.hist).days,
+    { earlier: { rx: 1 }, later: { rx: 2 }, today: { rx: 4 } });
+  check("ins: older outages retained", view.hist.out, [[1, 2, "drop"]]);
+  await I.days(90);
+  check("ins: share the larger local range, no cloud calls", [log.length, log.slice(1).every(u => u.startsWith("api/x?op=ins_archive&from="))], [3, true]);
+  const now = new Date(2026, 2, 31, 15), start = new Date(2026, 0, 1).getTime() / 1000;
+  const full = { data: { days: { "2026-03-31": { rx: 2 } } }, hist: {
+    days: { "2025-12-31": { rx: 10 }, "2026-01-01": { rx: 4 } },
+    out: [[start - 120, start, "power"], [start - 30, start + 90, "drop"]]
+  }, hn: 365 };
+  const quarter = I.range(full, 90, now);
+  check("ins: after viewing a year, the 90-day picker and download include only matching days and overlapping outages",
+    [Object.keys(quarter.days).sort(), quarter.out, Object.keys(I.range(full, 365, now).days).length],
+    [["2026-01-01", "2026-03-31"], [[start - 30, start + 90, "drop"]], 3]);
+  check("ins: loading and errors are specific to the range, including a map without recent traffic",
+    [I.status(full, 365), I.status({ hn: 90, hist: {} }, 365), I.status({ herr: "Unavailable." }, 90), I.status({ herr: "Unavailable." }, 30)],
+    ["", "Loading older days…", "Unavailable. Showing recent days only.", ""]);
+  I.clear(); I.clearView(view); broken = true;
+  await I.refresh(view, {}, () => 365);
+  check("ins: failed USB read keeps recent data and reports the error", [view.data.days.today.rx, view.hist, view.herr.includes("storage")], [4, null, true]);
+  broken = false; fresh.local_days = 90;
+  await I.refresh(view, {}, () => 90);
+  check("ins: 90 days on USB, no remote history", [I.available(90, view.source), I.available(365, view.source), view.hist.days.earlier.rx], [true, false, 1]);
+}
+{
+  const calls = [];
+  const P = page(["call.js", "model.js"], { fetch: async url => {
+    calls.push(url);
+    return { status: 200, ok: true, json: async () => url.endsWith("op=ins") ? { days: {} } :
+      url.endsWith("history_hello") ? { n: 120 } : { days: { old: { rx: 5 } } } };
+  } });
+  const I = P.LOOKOUT_MODEL.ins, view = {};
+  await I.refresh(view, {}, () => 365);
+  check("ins: shorter local retention preserves database read-back", [calls.map(u => u.split("&")[0]), view.hist.days.old.rx],
+    [["api/x?op=ins", "api/x?op=history_hello", "api/x?op=history"], 5]);
 }
 
 /* ---------- updates: model.js update() (api/x?op=update and this browser's choices) ---------- */

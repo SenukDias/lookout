@@ -671,3 +671,31 @@ T.test("api: op=wifi reads local station from collector wifi-live.json in spoole
   T.ok(j2.sta ~= nil and j2.sta.sig == -58, "falls back to state.json on first poll")
   os.execute("rm -rf " .. S.tmp)
 end)
+
+T.test("api: authenticated USB history pages follow the drive across reconnects", function()
+  local sys = require "lookout.sys"
+  local S = site()
+  local conf = S.base .. "/lookout.conf"
+  T.writef(conf, T.readf(conf) .. "config history 'history'\n\toption insights_days '365'\n")
+  T.writef(S.run .. "/ins.json", '{"days":{},"out":[]}')
+  sys.mkdir(S.data .. "/ins-days")
+  local day = sys.date("%Y-%m-%d", sys.time() - 100 * 86400)
+  local path = S.data .. "/ins-days/" .. day .. ".json"
+  T.writef(path, '{"day":{"rx":123},"out":[]}')
+  local call = inproc(S.base)
+  local function get(op) return call({ QUERY_STRING = "op=" .. op, HTTP_COOKIE = "lookout_key=k3y" }) end
+  local op = "ins_archive&from=" .. day
+  T.eq(call({ QUERY_STRING = "op=" .. op }), "401 Unauthorized")
+  T.eq(get("ins_archive&from=bad"), "400 Bad Request")
+  T.writef(S.run .. "/store.json", '{"mode":"usb","fallback":true}')
+  T.eq(get(op), "503 Service Unavailable")
+  local _, j, r = get("ins")
+  T.eq(j.local_days, nil)
+  T.writef(S.run .. "/store.json", '{"mode":"usb","fallback":false}')
+  local status, current = get("ins&rev=" .. r.headers.ETag:gsub('"', ''))
+  T.eq(status, "200 OK"); T.eq(current.local_days, 365); T.eq(current.archive, true)
+  local st, page = get(op)
+  T.eq(st, "200 OK"); T.eq(page.days[day].rx, 123); T.eq(S.pending(), 0)
+  T.writef(path, "{broken")
+  T.eq(get(op), "503 Service Unavailable")
+end)

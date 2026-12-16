@@ -864,7 +864,8 @@ use. `POST op=login {"handoff":"<code>"}` signs in with it. While setup is unfin
 | `doctor` | GET | the doctor report (below) |
 | `remote` | GET | remote access found on the router (below) |
 | `day&date=YYYY-MM-DD` | GET | one stored day (`days/<date>.json`) |
-| `ins` | GET | insights rollups (`&map=1` from the map page) |
+| `ins` | GET | Recent insights rollups (`&map=1` from the map page). `local_days` announces local retention of 90 or more days. `archive: true` enables paged USB reads. |
+| `ins_archive` | GET | `&from=YYYY-MM-DD` inclusive. Returns `{ days, out, next? }` with up to 31 completed days within retention. Pass `next` as the next `from`. Requires sign-in and the USB archive. |
 | `wifi` | GET | saved coverage rooms and the asking device's link |
 | `pcap&mac=` | GET | the last capture, as a `.pcap` file |
 | `login`, `logout` | POST | see above |

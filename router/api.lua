@@ -213,8 +213,28 @@ local function doctor(req)
   return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
 end
 
+-- The active store, including auto-detected USB, comes from the collector.
+local retention = math.min(365, tonumber(cfg.insights_days) or 0)
+local function ins_store()
+  -- The standalone server can reuse this handler across disconnects.
+  local storage = require("lookout.store").attach(cfg)
+  local archived = storage and storage.mode == "usb" and retention >= 90
+  if archived and storage.fallback then return 35, false end
+  return retention, archived
+end
+local function ins_archive(req)
+  local from = req.q("from") or ""
+  if not from:match("^%d%d%d%d%-%d%d%-%d%d$") then return res("400 Bad Request", { error = "from=YYYY-MM-DD" }) end
+  local _, archived = ins_store()
+  if not archived then return res("503 Service Unavailable", { error = "storage_read" }) end
+  local page = require("lookout.ins_archive").page(DATA, from, retention)
+  if not page then return res("503 Service Unavailable", { error = "storage_read" }) end
+  return res("200 OK", page)
+end
+
 -- Insights rollups (see "insights" in lookoutd.lua): the /tmp copy is the freshest
 local function ins(req)
+  local local_days, archived = ins_store()
   local map = req.q("map") == "1"
   local pqst
   if map then
@@ -226,7 +246,8 @@ local function ins(req)
   local st = sys.stat(p)
   local from_data = false
   if not st then p = DATA .. "/ins.json"; st = sys.stat(p); from_data = true end
-  local rev = rev_of(st, (pqst and (":p" .. pqst.mtime .. "-" .. pqst.size) or "") .. (hcc and (":" .. hcc) or ""))
+  local extra = local_days >= 90 and (":d" .. local_days .. (archived and "u" or "")) or ""
+  local rev = rev_of(st, extra .. (pqst and (":p" .. pqst.mtime .. "-" .. pqst.size) or "") .. (hcc and (":" .. hcc) or ""))
   if rev_match(req, rev) then return unchanged(rev) end
   local s, why
   if from_data then
@@ -240,6 +261,9 @@ local function ins(req)
     end
   end
   if not s then return res("404 Not Found", { error = "no insights yet" }) end
+  if local_days >= 90 then
+    s = s:gsub("^{", '{"local_days":' .. local_days .. ',' .. (archived and '"archive":true,' or ''), 1)
+  end
   -- the map page asks with map=1: the collector measures server locations only while it's open
   if map then
     local pq = readf(RUN .. "/probe.json")
@@ -497,7 +521,7 @@ local OPS = {
   metrics = { auth = "bearer", run = metrics },
   feed = { method = "GET", why = "GET", auth = "bearer", run = feed },
   device_icons = { method = "GET", why = "GET", run = device_icons },
-  state = { run = state }, day = { run = day }, doctor = { run = doctor }, ins = { run = ins },
+  state = { run = state }, day = { run = day }, doctor = { run = doctor }, ins = { run = ins }, ins_archive = { run = ins_archive },
   wifi = { run = wifi }, channels = { run = channels }, perf = { run = perf }, pcap = { run = pcap }, remote = { run = remote_status }, result = { run = result },
   update = { method = "GET", why = "GET", run = update },
   sync = { run = sync_view }, history = { run = history }, history_hello = { run = history },

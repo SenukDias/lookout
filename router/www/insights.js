@@ -5,7 +5,7 @@
 (() => {
 const L = window.LK; if (!L) return;
 const { $, esc, arr, obj, plural, dkey, SI, si, pcols, copyText } = window.LOOKOUT_KIT, INS = window.LOOKOUT_MODEL.ins;
-const I = { data: null, at: 0, busy: false, err: '', range: 30, dev: null, sig: '', cloud: null, hist: null, herr: '' };
+const I = { data: null, at: 0, busy: false, err: '', range: 30, dev: null, sig: '', source: null, hist: null, herr: '' };
 const RANGES = [7, 30, 90, 365];
 try { const s = JSON.parse(localStorage.getItem('lookout_ins') || '{}'); if (RANGES.includes(s.range)) I.range = s.range; } catch (e) {}
 const SLOW = 20;          // an evening peak above this many ms makes a "slow evening"
@@ -30,8 +30,9 @@ const clock = d => { const h = d.getHours(), m = String(d.getMinutes()).padStart
 const sum = a => a.reduce((x, y) => x + (y || 0), 0);
 const rlong = n => n === 90 ? '3 months' : n === 365 ? '12 months' : n + ' days';
 
-/* older than 35 days: the cloud copy (LOOKOUT_MODEL.ins.hello / days / merge) */
-const rng = () => I.range > 35 && I.cloud === false ? 30 : I.range;
+const enabled = n => INS.available(n, I.source);
+const rng = () => enabled(I.range) ? I.range : 30;
+const current = () => INS.range(I, rng());
 
 const SC = { ok: 'var(--ok)', slow: 'var(--slow)', drop: 'var(--drop)', off: 'var(--off)' };
 
@@ -56,7 +57,7 @@ const OUTK = {
   crash: (o, d) => `${Box()} crashed, ${dur(d)} offline`,
 };
 function model() {
-  const N = rng(), X = N > 35 && I.hist ? INS.merge(I.data, I.hist) : I.data, days = obj(X.days), now = new Date(), nowS = Date.now() / 1000;
+  const N = rng(), X = current(), days = obj(X.days), now = new Date(), nowS = Date.now() / 1000;
   const D = Array.from({ length: N }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (N - 1 - i)); return { d, k: dkey(d), x: days[dkey(d)] }; });
   // when data starts: the first hour that has a ping answer or a timeout
   let first = null;
@@ -99,7 +100,7 @@ function devIco(mac, s) { const D = L.D(), d = D && D.byMac[mac]; return d ? L.d
 
 function paint(force) {
   const body = $('insBody'); if (!body || !$('v-ins').classList.contains('on')) return;
-  const sig = [I.at, I.range, I.dev, I.err, I.cloud ? 1 : 0, I.hist ? 1 : 0, I.herr].join('|');
+  const sig = [I.at, I.range, I.dev, I.err, I.source ? 1 : 0, I.hist ? 1 : 0, I.herr].join('|');
   if (!force && sig === I.sig) return;
   I.sig = sig;
   $('insRange').querySelector('span').textContent = `Last ${rlong(rng())}`;
@@ -124,13 +125,14 @@ function paint(force) {
     : bad ? `Evenings are the weak spot: ping ${E.ms >= R.ms * 2 ? 'more than doubles' : `rises ${Math.round((E.ms / R.ms - 1) * 100)}%`} from 8 to 11 pm`
     : 'Ping holds steady through the evening';
   const tally = [['ok', 'Clean'], ['slow', 'Slow evening'], ['drop', AP() ? 'Connection dropped' : 'Internet dropped'], ['off', 'Power cut']].map(([k, l]) => [k, l, D.filter(d => d.st === k).length]);
-  const daysNote = N > 35 ? (I.herr ? esc(I.herr) + ` Showing the 35 days on the ${BOX()}.` : !I.hist ? 'Loading older days from the cloud copy…' : `each bar is coloured by its worst day${M.first && M.first > D[0].d.getTime() / 1000 + 86400 ? ` · recording started ${since}` : ''}`) : 'worst evening ping each day';
+  const history = esc(INS.status(I, N));
+  const daysNote = N > 35 ? (history || `Each bar shows the worst day${M.first && M.first > D[0].d.getTime() / 1000 + 86400 ? ` · recording started ${since}` : ''}`) : 'worst evening ping each day';
   // a bridge with no way out sends no pings: no uptime, day verdicts or evenings to show, and the hero says why
   const noPing = BR() && !withData;
   if (noPing) h += `<div class="card2 a-hero nop"><div class="th"><h2>Internet quality</h2></div><div class="xstat"><div class="xbig">Not measured here</div>
-    <div class="sub">In bridge mode this modem has no way out to the internet of its own, so it sends no pings. Uptime, evening ping and drops are timed on the router behind it.</div></div></div>`;
+    <div class="sub">In bridge mode this modem has no way out to the internet of its own, so it sends no pings. Uptime, evening ping and drops are timed on the router behind it.</div>${history ? `<div class="note" role="status">${history}</div>` : ''}</div></div>`;
   else h += `<div class="card2 a-hero"><div class="hero">
-    <div class="num">${up == null ? '—' : (up >= 99.995 ? '100' : up >= 99.9 ? up.toFixed(2) : up.toFixed(1)) + '%'}<small>online</small></div>
+    <div class="num">${up == null ? '—' : (M.downS === 0 ? '100' : up >= 99.995 ? '&gt;99.99' : up >= 99.9 ? up.toFixed(2) : up.toFixed(1)) + '%'}<small>online</small></div>
     <div class="cap">${scored ? `<b>${clean} of ${plural(scored, 'day')} clean</b><span class="dt">·</span>` : ''}${esc(evS)}</div></div>
     <div class="tally end">${tally.map(([k, l, n]) => `<div class="${n ? '' : 'z'}">${SI[k]}<span>${l}</span><b>${plural(n, 'day')}</b></div>`).join('')}</div></div>
     <div class="card2 a-days"><div class="th"><h2>${N > 35 ? (N === 90 ? 'Week by week' : 'Month by month') : 'Day by day'}</h2><span class="note">${daysNote}</span><div class="r legend"><span class="lg"><i class="dsh"></i>Slow above ${SLOW} ms</span></div></div>
@@ -228,7 +230,7 @@ function paint(force) {
   /* data used per day */
   const rx = D.map(d => d.x ? +d.x.rx || 0 : 0), tx = D.map(d => d.x ? +d.x.tx || 0 : 0), used = D.filter((d, i) => rx[i] + tx[i] > 0).length;
   const all = sum(rx) + sum(tx);
-  h += `<div class="card2 a-data"><div class="th"><h2>Data used</h2><span class="note" tabindex="0" data-tip="${BR() ? 'Counted where the internet line enters this modem: all of the home’s traffic. The modem' : AP() ? 'Counted on the link to the main router, or on Wi-Fi when that port is not known. The access point' : "Counted at the router's internet port. The router"} keeps daily totals for 35 days; older days come from the cloud copy.">${N > 35 ? (N === 90 ? 'per week' : 'per month') : 'per day'}, ${AP() && !BR() ? 'through this access point' : 'whole home'}</span><div class="r legend"><span class="lg"><i style="background:var(--cat-1)"></i>Download</span><span class="lg"><i style="background:var(--cat-2)"></i>Upload</span></div></div>
+  h += `<div class="card2 a-data"><div class="th"><h2>Data used</h2><span class="note" tabindex="0" data-tip="${BR() ? 'Counted where the internet line enters this modem: all of the home’s traffic. The modem' : AP() ? 'Counted on the link to the main router, or on Wi-Fi when that port is not known. The access point' : "Counted at the router's internet port. The router"} records daily totals.">${N > 35 ? (N === 90 ? 'per week' : 'per month') : 'per day'}, ${AP() && !BR() ? 'through this access point' : 'whole home'}</span><div class="r legend"><span class="lg"><i style="background:var(--cat-1)"></i>Download</span><span class="lg"><i style="background:var(--cat-2)"></i>Upload</span></div></div>
     <div class="xsplit"><div class="lead"><div class="xstat"><div class="xbig">${all ? gb(all) : '—'}</div><div class="sub">${all ? `in the last ${rlong(N)}${used > 1 ? `, ${gb(all / used)} a day on average` : ''}` : 'Nothing counted yet.'}</div></div></div>
     <div class="pcols mon${N <= 7 || N > 35 ? ' n7' : ''}" id="insMon"></div></div></div>`;
 
@@ -238,7 +240,7 @@ function paint(force) {
   const dTop = Math.max(40, ...D.map(d => d.peak || 0)) * 1.15;
   if (!$('insDays')) { /* a bridge with no pings: no day chart */ }
   else if (N > 35) {   // a bar per week (3 months) or per calendar month (12 months)
-    const B = groups(D, N), WORST = ['drop', 'slow', 'ok', 'off'];
+    const B = groups(D, N, $('insDays')), WORST = ['drop', 'slow', 'ok', 'off'];
     pcols($('insDays'), B.map((g, i) => { const c = { ok: 0, slow: 0, drop: 0, off: 0 }; g.ds.forEach(d => d.st && c[d.st]++);
       const k = WORST.find(x => c[x]), pk = Math.max(0, ...g.ds.map(d => d.st !== 'off' && d.peak || 0)), has = g.ds.some(d => d.has);
       const parts = [[c.ok, 'clean'], [c.slow, 'slow evening'], [c.drop, 'with drops'], [c.off, 'power cut']].filter(x => x[0]).map(([n, w]) => w === 'clean' || w === 'with drops' ? `${n} ${w}` : plural(n, w));
@@ -253,7 +255,7 @@ function paint(force) {
     return { v: a == null ? null : a / top, c: pk ? 'var(--pin)' : 'var(--pin-soft)', lb: x % 6 === 0 ? hrs(x) : '',
       tip: `<b>${hr(x)}</b> · ${a == null ? 'no data yet' : `${Math.round(a)} ms average${loss >= .001 ? `, ${(loss * 100).toFixed(1)}% loss` : ''}`}` }; }), { thr: R ? R.ms / top : null, thrLb: R ? Math.round(R.ms) + ' ms' : '' });
   if (N > 35) {
-    const B = groups(D, N), idx = new Map(D.map((d, i) => [d.k, i]));
+    const B = groups(D, N, $('insMon')), idx = new Map(D.map((d, i) => [d.k, i]));
     const bs = B.map(g => { let r = 0, t = 0, any = false; g.ds.forEach(d => { const i = idx.get(d.k); r += rx[i]; t += tx[i]; any = any || !!d.x; }); return { r, t, any }; });
     const bTop = Math.max(1, ...bs.map(b => Math.max(b.r, b.t))) * 1.05;
     pcols($('insMon'), B.map((g, i) => ({ pair: [{ v: bs[i].any ? bs[i].r / bTop : null, c: 'var(--cat-1)' }, { v: bs[i].any ? bs[i].t / bTop : null, c: 'var(--cat-2)' }], nd: !bs[i].any, lb: g.lb, cur: i === B.length - 1,
@@ -266,13 +268,14 @@ function paint(force) {
 }
 
 /* long ranges: 7-day groups ending today (3 months) or calendar months (12 months) */
-function groups(D, N) {
+function groups(D, N, chart) {
   const G = [];
   if (N === 90) for (let e = D.length; e > 0; e -= 7) { const ds = D.slice(Math.max(0, e - 7), e), a = ds[0].d, b = ds[ds.length - 1].d;
     G.unshift({ ds, lb: dshort(a), title: `${dshort(a)} to ${dshort(b)}` }); }
   else D.forEach(d => { const k = d.d.getFullYear() * 12 + d.d.getMonth(); let g = G[G.length - 1];
     if (!g || g.k !== k) G.push(g = { k, ds: [], lb: MO[d.d.getMonth()], title: `${MO[d.d.getMonth()]} ${d.d.getFullYear()}` }); g.ds.push(d); });
-  if (N === 90) G.forEach((g, i) => { if (i % 2 && i !== G.length - 1) g.lb = ''; });   // every other label, so they fit
+  const narrow = chart.clientWidth - parseFloat(getComputedStyle(chart).paddingRight) < G.length * 32;
+  if (N === 90 || narrow) G.forEach((g, i) => { if ((G.length - 1 - i) % 2) g.lb = ''; });
   return G;
 }
 
@@ -303,17 +306,18 @@ function complaint(M, bad, drops) {
 
 /* ---------- data ---------- */
 async function load() {
-  if (I.busy) return; I.busy = true;
-  await INS.load({ maxAge: 60000 }); I.data = INS.data; I.err = INS.err;
-  if (I.cloud == null) I.cloud = await INS.hello();
-  if (I.range > 35 && I.cloud) { try { I.hist = await INS.days(I.range); I.hn = I.range; I.herr = ''; } catch (f) { I.herr = window.LOOKOUT_CALL.say(f); } }
-  I.busy = false; I.at = Date.now(); paint(false);
+  if (!await INS.refresh(I, { maxAge: 60000 }, rng)) return;
+  paint(false);
 }
 const draw = () => { if (!I.busy && Date.now() - I.at > 60000) load(); paint(false); };
 
 /* ---------- tooltip, menus ---------- */
 const tip = $('xtip');
+// Closing a menu exposes the content beneath the stationary pointer. Wait
+// for the next deliberate movement before showing that content's tooltip.
+let menuPoint;
 const showTip = e => { const t = e.target.closest && e.target.closest('.view.nv [data-tip]'); if (!t || !t.dataset.tip) return;
+  if (e.type === 'pointerover' && menuPoint && Math.abs(e.clientX - menuPoint.x) < 1 && Math.abs(e.clientY - menuPoint.y) < 1) return;
   if (t.closest('#v-settings .kv')) return;   // Settings prints these under the row label instead
   tip.innerHTML = t.dataset.tip; tip.classList.add('on');
   const r = t.getBoundingClientRect(), w = tip.offsetWidth, vw = document.documentElement.clientWidth || innerWidth; tip.style.left = Math.max(8, Math.min(vw - w - 8, r.left + r.width / 2 - w / 2)) + 'px'; tip.style.top = Math.max(8, r.top - tip.offsetHeight - 8) + 'px'; };
@@ -328,15 +332,15 @@ const CK = '<svg class="ck" width="14" height="14" viewBox="0 0 24 24" fill="non
 function closeMenu(back) { if (!menu.classList.contains('on')) return; menu.classList.remove('on'); if (menuFor) { menuFor.setAttribute('aria-expanded', 'false'); if (back) menuFor.focus(); } menuFor = null; }
 function menuItems(kind) {
   if (L.menus && L.menus[kind]) return L.menus[kind]();
-  if (kind === 'range') return RANGES.map(n => ({ t: `Last ${rlong(n)}`, on: rng() === n, off: n > 35 && I.cloud === false, sub: n > 35 && I.cloud === false ? INS.off : '',
+  if (kind === 'range') return RANGES.map(n => ({ t: `Last ${rlong(n)}`, on: rng() === n, off: !enabled(n),
     go: () => { I.range = n; try { localStorage.setItem('lookout_ins', JSON.stringify({ range: n })); } catch (e) {}
       if (n > 35 && (!I.hist || I.hn < n)) { I.herr = ''; I.at = 0; draw(); } paint(true); } }));
   if (kind === 'dev') {
-    const tot = {}; if (I.data) Object.values(obj(I.data.days)).forEach(d => Object.entries(obj(d.dev)).forEach(([m, v]) => tot[m] = (tot[m] || 0) + sum(arr(obj(v).h)) + sum(Object.values(obj(obj(v).s))) / 60));
+    const tot = {}; if (I.data) Object.values(obj(current().days)).forEach(d => Object.entries(obj(d.dev)).forEach(([m, v]) => tot[m] = (tot[m] || 0) + sum(arr(obj(v).h)) + sum(Object.values(obj(obj(v).s))) / 60));
     const macs = Object.keys(tot).filter(m => tot[m] > 0).sort((a, b) => tot[b] - tot[a]).slice(0, 14);
     return [{ t: 'All devices', on: !I.dev, go: () => { I.dev = null; paint(true); } }, ...macs.map(m => ({ t: devName(m), ic: devIco(m, 16), on: I.dev === m, go: () => { I.dev = m; paint(true); } }))];
   }
-  return [{ t: 'Download raw data', go: () => { if (!I.data) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(I.data)], { type: 'application/json' }));
+  return [{ t: 'Download raw data', go: () => { if (!I.data) return; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(current())], { type: 'application/json' }));
     a.download = `lookout-insights-${dkey(new Date())}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); } }];
 }
 document.addEventListener('click', e => {
@@ -346,15 +350,23 @@ document.addEventListener('click', e => {
     // a row that is a link (the lookout switcher) opens it the browser's own way, in this tab or,
     // with a modifier key, in another; the row of the page already open only closes the menu
     const a = t.closest('#xmenu a[href]'); if (a) { if (a.hasAttribute('aria-current')) { e.preventDefault(); closeMenu(true); } else closeMenu(); return; }
-    const it = t.closest('#xmenu button'); if (it && !it.disabled) { const f = menu._items[+it.dataset.i]; closeMenu(true); f && f.go(); return; }
+    const it = t.closest('#xmenu button'); if (it && !it.disabled) { const f = menu._items[+it.dataset.i];
+      if (e.detail) {
+        menuPoint = { x: e.clientX, y: e.clientY };
+        document.addEventListener('pointermove', () => { menuPoint = null; }, { once: true });
+      }
+      closeMenu(true); f && f.go(); return; }
     if (!t.closest('#xmenu')) closeMenu();
     if (t.closest('#insCmp')) { const on = $('insDraft').classList.toggle('on'), c = $('insCmp'); c.setAttribute('aria-expanded', on); c.closest('.g2').classList.toggle('open', on); c.textContent = on ? 'Hide complaint' : `Write complaint to ${ispTo()}`; }
     if (t.closest('#insCopy')) copyText($('insDraftT').textContent, 'Complaint copied');
     return;
   }
   if (menuFor === b) return closeMenu();
-  closeMenu(); menuFor = b; b.setAttribute('aria-expanded', 'true');
+  hideTip(); closeMenu(); menuFor = b; b.setAttribute('aria-expanded', 'true');
   const items = menu._items = menuItems(b.dataset.menu), sel = items.some(x => 'on' in x);
+  if (['range', 'when'].includes(b.dataset.menu) && items.some(x => x.off)) {
+    items.push({ href: 'setup.html#step=storage', t: 'Storage and history', sub: 'Keep up to a year on USB.' });
+  }
   if (b.dataset.menu === 'nodes') menu.setAttribute('aria-label', 'Switch dashboard'); else menu.removeAttribute('aria-label');
   // an item with href is a link (the lookout switcher): a menuitem that opens another page, its
   // title on up to two lines (the whole of it in the tooltip when it is cut), what it is and its
@@ -378,6 +390,10 @@ document.addEventListener('click', e => {
   const r = b.getBoundingClientRect(), w = menu.offsetWidth, vw = document.documentElement.clientWidth || innerWidth;
   const x = r.left + r.width / 2 > vw / 2 && r.right - w >= 8 ? r.right - w : r.left;
   menu.style.top = (r.bottom + scrollY + 6) + 'px'; menu.style.left = Math.max(8, Math.min(x + scrollX, vw - w - 8)) + 'px';
+  const selected = menu.querySelector('.on');
+  if (selected && selected.offsetTop + selected.offsetHeight > menu.clientHeight) {
+    menu.scrollTop = selected.offsetTop - (menu.clientHeight - selected.offsetHeight) / 2;
+  }
   if (e.detail === 0) (menu.querySelector('.on:not([disabled])') || menu.querySelector('button:not([disabled]), a[href]')).focus();   // opened from the keyboard
 });
 document.addEventListener('keydown', e => {
@@ -397,5 +413,5 @@ document.addEventListener('keydown', e => {
 // the reference lines are placed in pixels, so redraw when the column changes width
 if (window.ResizeObserver) { let w = 0; new ResizeObserver(es => { const n = Math.round(es[0].contentRect.width); if (n !== w) { w = n; if (I.data) paint(true); } }).observe($('v-ins').querySelector('.col')); }
 
-window.LK_INS = { draw };
+window.LK_INS = { draw, clear: () => INS.clearView(I) };
 })();

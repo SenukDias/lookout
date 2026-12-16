@@ -1301,6 +1301,9 @@ function trafficChart(d) {
 let historyRequest = null, historyEpoch = 0;
 function invalidateDays() {
   historyEpoch++;
+  window.LOOKOUT_MODEL.ins.clear();
+  window.LK_INS?.clear();
+  window.LK_MAP?.clear();
   for (const key of Object.keys(DAYC)) delete DAYC[key];
 }
 function clearHistoryCache() {
@@ -1321,7 +1324,14 @@ const calendarDay = (ts, back = 0) => {
   date.setDate(date.getDate() - back);
   return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-');
 };
-const shortDate = day => new Date(day + 'T12:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+// A year of daily usage shares four date formats across both pickers.
+const dateFormats = new Map();
+const shortDate = (day, weekday) => {
+  const d = new Date(day + 'T12:00:00');
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', key = weekday + '/' + year;
+  if (!dateFormats.has(key)) dateFormats.set(key, new Intl.DateTimeFormat(undefined, { weekday, day: 'numeric', month: 'short', year }));
+  return dateFormats.get(key).format(d);
+};
 // The router lists its current date last, even before the first save after midnight.
 function activityDay(back = 0) {
   const last = D.days.at(-1);
@@ -1945,8 +1955,8 @@ function dayDownload() {
   downloadCSV(`lookout-usage-${dayPick}.csv`, ['date', 'download_bytes', 'upload_bytes', 'dns_lookups'],
     [PM.dayTotals(dayPick, DAYC[dayPick], !apOff('dns'))]);
 }
-const dayName = d => { const t = new Date(), y = new Date(t - 864e5);
-  return d === dkey(t) ? 'Today' : d === dkey(y) ? 'Yesterday' : new Date(d + 'T00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }); };
+const dayName = d => { const t = new Date(), y = new Date(t); y.setDate(t.getDate() - 1);
+  return d === dkey(t) ? 'Today' : d === dkey(y) ? 'Yesterday' : shortDate(d, 'short'); };
 const ARW = { dn: '<svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--cat-1)"><path d="M12 4v15M5.5 13l6.5 6.5 6.5-6.5"/></svg>', up: '<svg viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--cat-2)"><path d="M12 20V5M5.5 11 12 4.5l6.5 6.5"/></svg>' };
 const setDay = d => { dayPick = d; record(false); $('dTbl').scrollTop = 0; drawDays(); };
 async function drawDays() {
@@ -2003,7 +2013,7 @@ async function drawDays() {
   const noSites = shown.length && !shown.some(([, x]) => top(x.dom, 1).length);   // site lists off (or none that day): no column of dashes
   $('dTbl').classList.toggle('nosites', !!noSites); $('dTbl').classList.toggle('noapps', apOff('dns'));   // an access point sees no lookups: device and data only
   if (noSites && !sitesOn() && !apOff('dns')) rows += '<div class="full"><div class="nod"><span class="note">Top sites show here when per-device site lists are on in <button class="linkbtn blue" data-go="settings">Settings</button>.</span></div></div>';
-  show(usageMac ? '' : plural(devs.length, 'device'), usageMac ? '' : dayPick === days[0] ? `Today updates every 30 minutes. The ${BOX()} keeps the last 30 days.` : `The ${BOX()} keeps the last 30 days.`, usageMac ? '' : sum, rows);
+  show(usageMac ? '' : plural(devs.length, 'device'), usageMac ? '' : dayPick === days[0] ? `Today updates every 30 minutes. ${plural(days.length, 'day')} available.` : `${plural(days.length, 'day')} available.`, usageMac ? '' : sum, rows);
 }
 const sshTxt = g => !g ? 'Not checked yet' : g.ok === false
   ? (g.iface && g.iface !== 'LAN' ? `Switched off (${g.iface}). lookout is switching it back on.` : 'Not answering on port 22. lookout restarts it after 2 minutes.')

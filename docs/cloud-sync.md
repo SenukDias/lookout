@@ -1,6 +1,6 @@
 # Cloud sync
 
-The router keeps 35 days of history. Cloud sync sends copies to places you choose: a database
+The router normally keeps 35 days of Insights. A USB drive can hold a year locally. Cloud sync sends copies to places you choose: a database
 for longer history, a webhook for your own tools, or a Prometheus scrape. Nothing leaves the
 router until you add a destination. Each destination has its own **privacy level**, schedule and
 queue. A slow or broken destination never holds the others back.
@@ -218,7 +218,9 @@ counts per table since it started, and the preview sample.
 
 ## Older days in Insights and the map
 
-With `history_source auto` (the default), Insights and the map read days older than 35 back
+Choose **Settings → Setup → Storage and history → Change**, select a USB drive and choose **12 months** for 365 days of local history. Insights and the map can read both long ranges without a database. With 90 days saved locally, the 3-month range also works without one.
+
+With `history_source auto` (the default), Insights and the map can read longer ranges
 **through the router** from the first enabled libSQL destination (`op=history_hello`,
 `op=history&from=YYYY-MM-DD`; answers cached for an hour). This works on the router's own address;
 no Worker is needed. If the router has none, the page tries the hosted Worker at `/lt/` on the

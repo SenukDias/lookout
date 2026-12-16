@@ -1059,3 +1059,35 @@ T.test("steps: a data dir visible under a missing USB mount keeps the destinatio
   T.eq(T.readf(data .. "/adblock.allow"), "allowed.example\n")
   sys.exec("rmdir " .. old)
 end)
+
+T.test("setup: one year needs a writable USB candidate and room for the selected features", function()
+  local path = "/mnt/usb/lookout"
+  local inv, d = inv_fixture({ dir = path }), draft({ dir = path, password = "correct-horse-1" })
+  local c = inv.storage[1]
+  d.storage.mode, d.storage.preset = "usb", "year"
+  d = assert(SETUP.clean_draft(d))
+  local function plan() return SETUP.plan(d, REPORT, inv, { state = "new" }) end
+  c.free_bytes = 700 * 1048576
+  T.eq(plan().valid, false, "a claimed USB mode cannot turn flash into a drive")
+  c.kind = "usb"
+  local est = SETUP.estimate(d, inv)
+  T.ok(est.candidates[1].presets.year.ok)
+  T.eq(est.candidates[2].presets.year.ok, false)
+  T.eq(est.space_mb, 479.5)
+  T.ok(plan().valid)
+  d.features.per_device_domains = true
+  T.eq(plan().valid, false, "larger per-device history no longer fits")
+  c.free_bytes = 16000 * 1048576
+  c.writable = false; T.eq(plan().valid, false)
+  c.writable, c.kind = true, "usb_fat"
+  T.ok(plan().valid)
+  local st = SETUP.apply_config(S.load(nil, { backend = "memory" }), d)
+  S.set(st, "setup", "setup", "state", "complete")
+  T.eq(S.get(st, "history", "days"), "365")
+  T.eq(S.get(st, "history", "insights_days"), "365")
+  T.eq(S.get(st, "storage", "mode"), "usb")
+  T.eq(SETUP.proposal(REPORT, inv, st).storage.preset, "year")
+  T.eq(SETUP.proposal(REPORT, inv).storage.preset, "standard")
+  d.storage.data_dir, d.storage.mode = inv.storage[2].path, "ram"
+  T.eq(plan().valid, false)
+end)

@@ -3,7 +3,7 @@ title: Long-term history Worker
 description: Deploy the optional Cloudflare Worker to view 3-month and 12-month history in Insights and the Data map.
 ---
 
-The optional Cloudflare Worker in `worker/` reads Lookout's daily summaries from your Turso (libSQL) database. It extends **Insights** and the **Data map** to 3 and 12 months instead of the 35 days stored on the router.
+The optional Cloudflare Worker in `worker/` reads Lookout's daily summaries from your Turso (libSQL) database. It can supply 3- and 12-month ranges in **Insights** and the **Data map**. For local history without a database or Worker, [keep a year on USB](/docs/dashboard#keep-a-year-on-usb).
 
 <Callout type="info" title="When you need the Worker">
   On routers with enough memory, `history_source auto` already reads older days directly through the router. Deploy the Worker if you want history served from Cloudflare's edge or run on the light tier.
@@ -100,4 +100,4 @@ If left empty and only one router exists, it is selected automatically; with mul
 npx wrangler delete lookout-history
 ```
 
-The dashboard reverts to showing 35 days from the router. Nothing on your router changes.
+Local history and any database read through the router remain available.

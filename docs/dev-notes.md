@@ -2081,7 +2081,13 @@ Config (`config.lua`, UCI section in brackets): `[dns] source` (`dnsmasq`/`adgua
   and a `write_budget` health item. Black-box writes after a disconnect and clean-stop saves are
   never stretched.
 - **Retention** (owner's decision): 31 days of history (35 of insights) on flash or USB, 7 in
-  RAM mode or on the light tier; `history.days` / `insights_days` override.
+  RAM mode or on the light tier. `history.days` and `history.insights_days` override these.
+  Setup's `year` preset sets both to 365 on writable USB when the estimate fits 80% of free space.
+  For USB retention of 90 days or more, `ins_archive.lua` saves completed summaries and outages
+  once under `ins-days/YYYY-MM-DD.json` and keeps 35 recent days in `ins.json`. The first save
+  also archives pre-upgrade days. A missing drive suspends archiving and limits new daily usage
+  files in RAM to seven days. The next save after reconnect resumes archiving and pruning.
+  Device erasure redacts the archive one file at a time. A full reset clears the directory.
 
 ### Turso layout 2 (plan 17.5)
 
@@ -3097,7 +3103,7 @@ world.js map.js wifi.js channels.js perf.js sync.js remote.js update.js`, `setup
 |---|---|
 | `kit.js` (`LOOKOUT_KIT`) | `$ esc arr obj plural dkey ago` (one rounding rule: whole minutes, hours, days), `SI`/`si(k, px)` (the one status glyph set), `pcols` (pill-column chart), `toast copyText`, `ui saveUI setTheme` (the `lookout_ui` setting), `redact(text, names)` -> `[plain, hidden, plain, ...]` and `redaction()` -> `{ names(list), set(on) }`. Redaction hides IPv4 (with `/prefix`), IPv6 (checked, so times like `12:30:45` stay), MACs, domain names (not file names like `lookout.conf`) and the given names as whole words; `<code>` and `.sen` are skipped, SVG text gets `.sen`. |
 | `call.js` (`LOOKOUT_CALL`) | `call(endpoint, op, body, query)` with endpoint `x`, `remote`, `setup` or `lt` -> the reply, or a `Failure` `{ kind: auth\|network\|refused\|timeout, code, status, detail, body }`; `follow({ endpoint, id }, onStep, { live })` for remote and setup jobs; `login(body)`; `onAuth(fn)` (the page's sign-in, called on any 401); `say(failure, ownSentences)`: the one table of what an error code means ('' for auth). The three "still running" protocols (`api/x` 202 `{queued}` -> `op=result`, `api/remote` `{job}` -> `job?id=`, setup `apply?job=`) live only here. A job id the router does not know yet (404 before the job was ever seen) counts as starting for `GONE_GRACE` (60 s); the remote API itself answers `{ id, done: false, queued: true }` while the spool request is waiting and the collector's refusal (409/400) once it refused it. |
-| `model.js` (`LOOKOUT_MODEL`) | `load(raw)` (state v2, upgrades v1): events are objects `{ts, who, kind, text}`; the vendor SSH guard is `D.ssh_guard` (no raw `vendor` pass-through). `ins`: the one `op=ins` loader and cache for Insights and the map (`ins.load({ map, maxAge })`, `ins.data/err/at`), and the cloud copy's older days (`ins.hello/days/merge/off`). |
+| `model.js` (`LOOKOUT_MODEL`) | `load(raw)` (state v2, upgrades v1): events are objects `{ts, who, kind, text}`; the vendor SSH guard is `D.ssh_guard` (no raw `vendor` pass-through). `ins`: the one `op=ins` loader and cache for Insights and the map (`ins.load({ map, maxAge })`, `ins.data/err/at`), and local or remote older days (`ins.hello/days/merge/refresh`). |
 
 Pages use these directly; `window.LK` (app.js) carries only page-level things (dialog, device icons,
 the current view model, menus); `window.LK_INS/LK_MAP/LK_WIFI/LK_CHAN/LK_PERF/LK_SYNC/LK_REMOTE` are each page's own
