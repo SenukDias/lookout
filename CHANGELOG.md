@@ -3,29 +3,50 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
-## Unreleased
+## 1.0.7: a year of history on a USB drive, and a deeper device page
 
 ### Added
 
-- **Settings → Blocking** (#78) can connect to an existing DNS blocker to check protection, filtering and list counts without changing DNS or reinstalling it.
-- **USB history** (#71) lets you keep up to 12 months of daily usage, Insights
-  and Data map history on a writable USB drive without cloud sync. Setup checks
-  that the drive has enough free space before you apply the change.
-- **Settings → Recording & history** shows free space, how many days are
-  available and how much space each history length needs. Without USB, you can
-  keep up to 90 days on router storage if space allows, or 7 days in memory.
+- **History on a USB drive**: keep up to 12 months of daily usage, Insights and Data map
+  history on a USB drive, without cloud sync. Setup checks the drive has room first.
+- **Settings → Recording & history** shows free space, how many days fit, and how much space
+  each history length needs. Without a USB drive you can keep up to 90 days on the router if
+  it has room, or 7 days in memory.
+- **Use the AdGuard Home you already run** (Settings → Blocking): lookout shows whether it is
+  protecting, filtering and how big its lists are, without changing your DNS or reinstalling it.
+- **A device's page has four tabs**: Overview (route, apps, live speeds), Activity (lookups and
+  connections you can search, sort and pause), Logs (joins, leaves, band and access point
+  changes) and Controls (block, VPN, capture, pause recording, erase history).
+- **Erase all history** (Settings → Recording) clears saved activity and pending uploads for
+  every device. Network settings and privacy choices stay.
+- **Blocked domains**: block exact site names with the built-in blocker, even with the
+  automatic list off.
+- **VPN**: open Connection details on a VPN card for its address, endpoint, last handshake,
+  speeds and totals.
+- **Performance**: Processor details (each core) and Memory details (free, cache, buffers, swap).
+- **Data map**: choose your home country. It sets where the map starts and what counts as
+  international.
 
 ### Changed
 
-- Retry an interrupted ad blocker installation before setup finishes. Settings leaves preinstalled packages and existing configurations alone.
-- **Settings** groups controls into six sections. Choose a section from the
-  sidebar on desktop or the section list on phones. Settings now has a gear
-  icon, and hovering over a clickable row highlights its full width.
+- Settings is split into six sections. Pick one from the sidebar, or from the list on a phone.
+- Device names: a name you set comes first, then the router's DHCP name, then names the device
+  announces. Garbled names are ignored.
+- Router temperature uses the hardware sensors when the router has no thermal zones.
 
 ### Fixed
 
-- **Cloud sync** shows when Turso last received data, and upload errors, for a destination added in Settings. It said "nothing sent yet" while uploads were succeeding.
-- **Devices**: the route to the internet sits above the live traffic chart. App logos in Activity sit inside their tiles, and every drop-down on the device page and the Data map has the same arrow as the rest of the dashboard.
+- Cloud sync to Turso said "nothing sent yet" for destinations added in Settings, even while
+  uploads worked. It now shows the last upload and any error.
+- If an ad blocker install is cut off, you can retry it before setup ends. Packages and settings
+  you already had are left alone.
+- Connectivity Logs were empty on some routers.
+- On phones, tapping a device sometimes did nothing while the list refreshed.
+- Data map's Today showed the wrong day when your time zone is ahead of UTC.
+
+### Development
+
+- Test downloads build from the staging branch; stable releases build from main.
 
 ## 1.0.6
 
@@ -70,12 +91,6 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 - **Setup dnsmasq recovery** (#65): verify a new dnsmasq daemon is running after enabling DNS query logging, recover a stopped dnsmasq automatically, and make **Retry failed step** redo the restart cleanly.
 
 ## 1.0.4
-
-- Using now: live per-app speeds, media-CDN gating, and conntrack skip fix
-- Optimize remote dashboard access over Cloudflare Tunnel
-- Harden storage writes, web read checks, polling focus, and Wi-Fi signal scoring
-
-## Unreleased
 
 ### Changed
 
@@ -137,14 +152,6 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 - Map: avoided an immediate duplicate `op=ins&map=1` fetch right after the page's parallel prefetch.
 
 ## 1.0.3
-
-- DNS: upstream provider selector, active-first Home ping, and LAN-safe AdGuard Home defaults
-- Fix Wi-Fi link scoring, AP radio counts, 802.11s warnings, and room coverage polling
-- Performance: keep the history across a restart, and explain every gap
-- Docs: VPN, Performance and access points in the README, fresh screenshots
-- Demo: every feature on, 1.0.1 offered, a GitHub link
-
-## Unreleased
 
 ### Added
 
