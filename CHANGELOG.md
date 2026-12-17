@@ -22,6 +22,11 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
   sidebar on desktop or the section list on phones. Settings now has a gear
   icon, and hovering over a clickable row highlights its full width.
 
+### Fixed
+
+- **Cloud sync** shows when Turso last received data, and upload errors, for a destination added in Settings. It said "nothing sent yet" while uploads were succeeding.
+- **Devices**: the route to the internet sits above the live traffic chart. App logos in Activity sit inside their tiles, and every drop-down on the device page and the Data map has the same arrow as the rest of the dashboard.
+
 ## 1.0.6
 
 ### Changed

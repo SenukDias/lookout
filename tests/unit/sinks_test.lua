@@ -304,6 +304,23 @@ local function golden_run(setup)
 end
 local NORM = { { "NETDASH_BLOCK", "LOOKOUT_BLOCK" }, { "exec %$BASE/([%w%-]+)%.sh", "exec LOOKOUT_RUN=$RUN $BASE/%1.sh" } }   -- rename-shim: golden_test.lua's NORM
 
+T.test("libsql: the status files read are the ones turso-send.sh writes for that command line", function()
+  local d, cfg = base()
+  local ctx = { cfg = cfg, run = cfg.run_dir, data = cfg.data_dir, base = d, scriptenv = "" }
+  -- Settings saves the token in its own file: the sender gets arguments and writes sent-turso.*
+  local o = LIB.new({ id = "turso", type = "libsql", url = "https://fixture.invalid", token_file = d .. "/data/sink-turso.token" }, ctx)
+  T.eq(o.plain_cmd, false); T.match(o:command(), "'turso' ")
+  T.eq(o.status_ok, d .. "/run/sent-turso.ok"); T.eq(o.status_err, d .. "/run/sent-turso.err"); T.eq(o.lock, d .. "/run/send-turso.lock")
+  T.eq(o.outbox, d .. "/run/q"); T.eq(o.layout_file, d .. "/data/turso.layout")
+  -- turso.env with its own URL: the no-argument form and the old paths
+  T.writef(d .. "/data/turso.env", "TURSO_URL=https://fixture.invalid\nTURSO_TOKEN=fixture-not-a-token\n")
+  local p = LIB.new({ id = "turso", type = "libsql", url = "https://fixture.invalid", token_file = d .. "/data/turso.env" }, ctx)
+  T.ok(p.plain_cmd); T.eq(p.status_ok, d .. "/run/sent.ok"); T.eq(p.status_err, d .. "/run/sent.err"); T.eq(p.lock, d .. "/run/send.lock")
+  -- any other id
+  local n = LIB.new({ id = "own", type = "libsql", url = "https://fixture.invalid", token_file = d .. "/data/sink-own.token" }, ctx)
+  T.eq(n.status_ok, d .. "/run/sent-own.ok"); T.eq(n.outbox, d .. "/run/q-own")
+end)
+
 T.test("migration: Airtel's batches and upload command are byte-identical after turso.env moves to lookout.conf", function()
   local conf
   local golden, snap = golden_run(function(b)
