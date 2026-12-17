@@ -1048,6 +1048,7 @@ function load(raw) {
   D.devices = arr(raw.devices).map(obj).filter(x => str(x.mac)).map(x => device(x, true, you));
   D.offline = arr(raw.offline).map(obj).filter(x => str(x.mac)).map(x => device({ ...x, link: null }, false, you));
   D.byMac = {}; D.devices.concat(D.offline).forEach(d => D.byMac[d.mac] = d);
+  D.performance = obj(raw.features).performance !== false;
   const feat = obj(raw.features).per_device_domains;
   D.sites = typeof feat === 'boolean' ? feat : D.devices.some(d => d.domains != null);
   caps(raw, D);

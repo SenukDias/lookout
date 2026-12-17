@@ -64,6 +64,25 @@ state() { curl -s -b lookout_key=$K 'http://127.0.0.1:8088/api/x?op=state'; }
 for _ in 1 2 3 4 5 6 7 8 9 10; do state | grep -q '^{"you"' && break; sleep 1; done
 # schema 2: "you":{"ip":...}; schema 1: "you":"..."
 check "state served (200)" eval "state | grep -Eq '^\\{\"you\":(\\{\"ip\":)?\"127\\.0\\.0\\.1\"'"
+# Exercise live reload through both web servers, including the cached API handler.
+perf_switch() {
+  curl -fsS -b lookout_key=$K -H 'Content-Type: application/json' -d "{\"performance\":$1}" \
+    'http://127.0.0.1:8088/api/x?op=features' | grep -q '"ok":true' || return 1
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    state | grep -q "\"performance\":$1" && return 0
+    sleep 1
+  done
+  return 1
+}
+perf_read() { curl -fsS -b lookout_key=$K 'http://127.0.0.1:8088/api/x?op=perf'; }
+pid_before=$(cat /tmp/lookout/collector.pid)
+check "turn off performance monitoring" perf_switch false
+perf_off() { perf_read | grep -q '"disabled":true' && test ! -e /tmp/lookout/perf.json; }
+check "performance unavailable while off" perf_off
+check "turn performance monitoring back on" perf_switch true
+perf_ready() { perf_read | grep -q '"hist"'; }
+check "a fresh reading after enabling" perf_ready
+check "same collector throughout" test "$pid_before" = "$(cat /tmp/lookout/collector.pid)"
 run $B/lookout status | mask
 if [ "$MODE" = airtel-path ]; then
   check "no missing-program errors in the run dir logs" eval "! grep -h 'not found' /tmp/lookout/*.log"

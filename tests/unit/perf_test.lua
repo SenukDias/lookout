@@ -163,6 +163,26 @@ T.test("perf: a real scan of this machine", function()
   os.execute("rm -rf " .. tmp)
 end)
 
+T.test("perf: stop releases the process baseline and skips clean-stop writes until re-enabled", function()
+  local tmp = T.tmpdir()
+  local sys = require "lookout.sys"
+  sys.setup({ own = { RUN = tmp } })
+  local ctx = { cfg = { run_dir = tmp } }
+  PF.init(ctx)
+  PF.tick(1000)
+  PF.tick(1061)
+  PF.stop()
+  T.eq(PF.HIST, nil)
+  os.remove(tmp .. "/perf-hist.json")
+  PF.save()
+  T.eq(T.readf(tmp .. "/perf-hist.json"), nil)
+  PF.init(ctx)
+  PF.tick(1200)
+  T.eq(PF.doc(1200).cpu_pct, nil, "first scan after enabling has no earlier CPU sample")
+  T.eq(#PF.HIST.h.t, 0, "no partial bucket from before the pause")
+  os.execute("rm -rf " .. tmp)
+end)
+
 T.test("perf: per-core activity and interrupts use the elapsed interval", function()
   local a = { cpu = PF.parse_cpu("cpu  20 0 10 70 0 0 0 0\ncpu0 20 0 10 70 0 0 0 0\nintr 100\n"), t = 5, procs = {} }
   local b = { cpu = PF.parse_cpu("cpu  40 0 20 135 0 2 3 0\ncpu0 40 0 20 135 0 2 3 0\nintr 150\n"), t = 10, procs = {} }

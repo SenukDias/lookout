@@ -8,7 +8,7 @@
 (() => {
 const L = window.LK; if (!L) return;
 const { $, esc, arr, obj, plural, SI } = window.LOOKOUT_KIT, { call, say } = window.LOOKOUT_CALL;
-const P = { data: null, at: 0, rev: null, busy: false, err: '', range: 'h', sort: 'cpu', open: null, hi: null };
+const P = { epoch: 0, data: null, at: 0, rev: null, busy: false, err: '', range: 'h', sort: 'cpu', open: null, hi: null };
 const put = (id, h) => { const el = $(id); if (el && el.__h !== h) { el.innerHTML = h; el.__h = h; } };
 const num = v => typeof v === 'number' && isFinite(v);
 // memory the way Home counts it (kB / 1000), so the two pages agree
@@ -55,13 +55,15 @@ const sw = id => `<i class="psw" style="background:${col(id)}" aria-hidden="true
 /* ---------- data ---------- */
 async function poll() {
   if (P.busy) return; P.busy = true;
+  const epoch = P.epoch;
   try {
-    const j = await call('x', 'perf', null, null, { rev: P.data ? P.rev : null, onRev: r => { P.rev = r; } });
-    if (j !== null) P.data = j;
+    const j = await call('x', 'perf', null, null, { rev: P.data ? P.rev : null, onRev: r => { if (epoch === P.epoch) P.rev = r; } });
+    if (epoch !== P.epoch) return;
+    if (j !== null) P.data = j.disabled ? null : j;
     P.err = '';
   }
-  catch (f) { if (f.kind !== 'auth') P.err = say(f); }
-  P.busy = false; P.at = Date.now(); paint();
+  catch (f) { if (epoch !== P.epoch) return; if (f.kind !== 'auth') P.err = say(f); }
+  P.busy = false; P.at = P.data || P.err ? Date.now() : 0; paint();
 }
 const doc = () => obj(P.data);
 // the history's shares come in tenths of a percent (123 is 12.3%)
@@ -83,7 +85,7 @@ const otherAt = (h, i) => others(h).reduce((a, id) => a + gv(h, id, i), 0);
 const RANGE = { h: 'in the last hour', d: 'in the last 24 hours' };
 
 /* ---------- the page ---------- */
-const wait = (b, s) => put('pfBody', `<h1 class="sr">Performance</h1><div class="wait"><div class="xbig xstate">${b}</div><div class="sub">${s}</div></div>`);
+const wait = (b, s) => put('pfBody', `<div class="wait"><div class="xbig xstate">${b}</div><div class="sub">${s}</div></div>`);
 function paint() {
   const d = doc();
   if (!P.data) return P.err ? wait(`Could not read the ${L.box()}'s performance`, esc(P.err)) : wait('Reading the processor and memory', 'The first numbers arrive in a few seconds.');
@@ -91,7 +93,7 @@ function paint() {
   const h = hist();
   P.shown = new Set(h.t.length >= 2 ? shown(h) : ORDER);
   const was = $('pfBody').__h;
-  put('pfBody', '<h1 class="sr">Performance</h1>' + notice(d) + top(d, h) + `<div class="pfrow">${services(d, h)}<div class="pfside">${memory(d)}${peaks(h)}</div></div>`);
+  put('pfBody', notice(d) + top(d, h) + `<div class="pfrow">${services(d, h)}<div class="pfside">${memory(d)}${peaks(h)}</div></div>`);
   // the charts only when something they show changed (app.js calls draw() every few seconds)
   const key = `${P.at}|${P.range}|${innerWidth}`;
   if ($('pfBody').__h !== was || key !== P.drawn) { P.drawn = key; charts(h); }
@@ -343,5 +345,13 @@ document.addEventListener('click', e => {
   const k = t.closest('[data-pfi]'); if (k) { const el = $('pfCpu'); if (el) { el.scrollIntoView({ block: 'nearest', behavior: sb() }); show(hist(), +k.dataset.pfi, el); } }
 });
 addEventListener('resize', () => { if (P.data && document.querySelector('#v-perf.on')) { $('pfBody').__h = null; paint(); } });
-window.LK_PERF = { draw, data: () => P.data };
+function clear() {
+  if (P.busy || P.data || P.at) {
+    P.epoch++;
+    P.busy = false; P.data = P.rev = P.open = P.hi = P.readings = null;
+    P.at = 0; P.err = '';
+    put('pfBody', '');
+  }
+}
+window.LK_PERF = { draw, clear, data: () => P.data };
 })();

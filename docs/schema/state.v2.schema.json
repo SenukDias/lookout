@@ -801,6 +801,10 @@
       "type": "object",
       "description": "Settings switches as in effect (api.lua op=features changes them)",
       "properties": {
+        "performance": {
+          "type": "boolean",
+          "default": true
+        },
         "per_device_domains": {
           "type": "boolean"
         }

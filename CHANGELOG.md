@@ -20,14 +20,11 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
   deadlines use `/proc/uptime`; UCI/route parsing, endianness detection, counter-wrap deltas,
   and IPv6 normalization are centralized across generic and vendor firmware.
 - **Low-end router performance, memory, and flash footprint**: reduced live collector peak RSS
-  by ~36% (lazy-loading unused AP/sync modules, unloading startup/unselected probes, automatic
-  low-memory cache limits on <=128 MB routers), replaced hot `ifconfig`/`df` forks with native
-  `nixio` syscalls, added zero-table conntrack scanning and single-encode live state writes,
-  added bounded HTTP/API caching and pre-compressed `.gz` serving, and compacted staged Lua/CSS
-  to shrink package and tarball flash size by ~540 KB.
-- The collector now skips unnecessary connection parsing, reuses completed graph bars and
-  events across refreshes, and loads optional features when needed. Smaller staged scripts
-  and inline styles bring the total unpacked package savings to about 570 KB.
+  by ~46% (lazy-loading unused AP/sync/optional modules, unloading startup/unselected probes,
+  automatic low-memory cache limits on <=128 MB routers), replaced hot `ifconfig`/`df` forks with
+  native `nixio` syscalls, added zero-table early-reject conntrack scanning and live JSON
+  fragment caching, added bounded HTTP/API caching and pre-compressed `.gz` serving, and compacted
+  staged Lua/CSS/JS/inline styles to shrink unpacked package flash size by ~572 KB.
 
 ### Fixed
 
@@ -37,6 +34,13 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
   for cloud sync and adblock updates.
 - **Wi-Fi and counter accuracy**: fixed HT MCS 32 spatial streams, 6 GHz frequency alignment,
   per-interface Wi-Fi byte deltas, and WAN-absent baseline resets.
+
+## 1.0.8
+
+### Added
+
+- Turn **Performance monitoring** off or on from **Performance** or **Settings → Recording & history**.
+  Turning it off stops background scans and history updates for processor and memory use by service.
 
 ## 1.0.7: a year of history on a USB drive, and a deeper device page
 
