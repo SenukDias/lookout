@@ -1,0 +1,76 @@
+# Checks on every pull request to main and every push to main (release commits carry [skip ci]).
+#   lint   repository guards and shell syntax (dev/check-names.sh), the state schema, the API
+#          contract against the dev mock, the browser modules in Node
+#   tests  dev/test.sh, one job per OpenWrt test image (arm64 runners, as the Release workflow)
+#   docs   the documentation site type-checks and builds
+# A newer push to the same pull request cancels the run still going; runs on main always finish.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Repository guards and shell syntax (dev/check-names.sh)
+        run: sh dev/check-names.sh
+      - name: State schema (dev/check-schema.py)
+        run: python3 dev/check-schema.py
+      - name: API contract against the dev mock (dev/contract_test.py)
+        run: python3 dev/contract_test.py
+      - name: Browser modules (dev/test-ui.mjs)
+        run: node dev/test-ui.mjs
+
+  tests:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["lookout-test:25.12.6", "lookout-test:24.10.4"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: dev/test.sh in ${{ matrix.image }}
+        env:
+          LOOKOUT_IMAGES: ${{ matrix.image }}
+        run: sh dev/test.sh
+
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: docs-site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Type check
+        run: bun run types:check
+      - name: Build
+        run: bun run build

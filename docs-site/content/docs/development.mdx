@@ -41,6 +41,8 @@ python3 dev/check-schema.py
 bash dev/check-names.sh
 ```
 
+The Worker test suite (`dev/test-worker.mjs <stand-in url>`) runs automatically as part of `dev/test.sh` when `node` and the local libSQL stand-in are available.
+
 ### Full OpenWrt test suite (Docker)
 
 Run the full Lua unit tests, fixture replays, and OpenWrt 24.10 / 25.12 package install tests:
@@ -49,7 +51,7 @@ Run the full Lua unit tests, fixture replays, and OpenWrt 24.10 / 25.12 package 
 dev/test.sh
 ```
 
-The script builds the `lookout-test:25.12.6` and `lookout-test:24.10.4` Docker images on first use. It also refreshes the default 24.10 image if the module for live access-point events is missing or the web server and its bus plugin have different versions.
+The script builds the `lookout-test:25.12.6` and `lookout-test:24.10.4` Docker images on first use. It also refreshes the default 24.10 image if the module for live access-point events is missing or the web server and its bus plugin have different versions. Pull requests run CI automatically across UI, Worker, API contract, schema, shell syntax (`sh -n`), docs build/typecheck, and both OpenWrt test images.
 
 To check access-point polling and live events on 24.10, run the following command and check that the summary shows zero skips.
 

@@ -186,11 +186,13 @@ function peerText(s) {
   return seen && bytes <= 64;   // 64 bytes of UTF-8, as the router counts
 }
 const OCT = '(0|[1-9]\\d{0,2})';
-const PEER_URL = new RegExp(`^http://${OCT}\\.${OCT}\\.${OCT}\\.${OCT}:([1-9]\\d{0,4})(/[A-Za-z0-9._~/-]{0,63})$`);
+const IPV4 = [OCT, OCT, OCT, OCT].join('\\.');
+const PEER_IP = new RegExp(`^${IPV4}$`);
+const PEER_URL = new RegExp(`^http://${IPV4}:([1-9]\\d{0,4})(/[A-Za-z0-9._~/-]{0,63})$`);
 const PEER_QUIET = 600, PEER_MAX = 16;
 const homeIP = (a, b) => a === 10 || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
 function peerHome(host) {
-  const m = new RegExp(`^${OCT}\\.${OCT}\\.${OCT}\\.${OCT}$`).exec(String(host || ''));
+  const m = typeof host === 'string' && PEER_IP.exec(host);
   if (!m) return false;
   const o = m.slice(1, 5).map(Number);
   return o.every(x => x <= 255) && homeIP(o[0], o[1]);

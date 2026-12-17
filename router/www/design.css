@@ -4,6 +4,7 @@
    canvas, a true-black canvas in dark with cards one step up; borders instead of soft lifts; 8 px controls and 12 px cards;
    one blue primary; status as quiet tinted badges; switches and focus rings in the primary blue. */
 :root[data-redesign]{
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --page:#FCFCFC; --card:#FFFFFF; --soft:#F4F4F5; --hover:#F4F4F5;
   --line:#E4E4E7; --line-2:#D4D4D8;
   --t1:#18181B; --t2:#52525B; --t3:#71717A;
@@ -107,7 +108,11 @@
 [data-redesign] th,[data-redesign] .nv th{font-size:12px; font-weight:500; color:var(--t3)}
 [data-redesign] tbody tr:hover > td{background:color-mix(in srgb, var(--soft) 60%, transparent)}
 
+lk-r{transition:filter .15s}
+.redact lk-r{filter:blur(5px); user-select:none}
+
 /* popovers: tooltips and menus are the card tone with a border, not an inverted slab */
+[data-redesign] .nv.xtip:not(.on){visibility:hidden}
 [data-redesign] .nv.xtip{border-radius:6px; box-shadow:0 0 0 1px var(--hair-2), 0 6px 16px -6px rgba(0,0,0,.18); font-size:12px}
 [data-redesign] .nv.menu{border-radius:8px}
 [data-redesign] .nv.menu button small{margin-top:4px}
@@ -427,7 +432,6 @@
 [data-redesign] #updDlg .spin{width:16px; height:16px; border-radius:50%; border:2px solid var(--line); border-top-color:var(--blue); animation:nvspin .9s linear infinite; display:block; box-sizing:border-box}
 [data-redesign] #updDlg .dot{width:16px; height:16px; display:grid; place-items:center}
 [data-redesign] #updDlg .dot::after{content:""; width:6px; height:6px; border-radius:50%; background:var(--off)}
-@media (prefers-reduced-motion:reduce){ [data-redesign] #updDlg .spin{animation-duration:3s} }
 [data-redesign] #updDlg .updrun .note{margin:0; font-size:13px; line-height:19px; color:var(--t2)}
 [data-redesign] #updDlg .updrun .rtech > summary{cursor:pointer; color:var(--t2); font-size:12px; font-weight:500; line-height:18px}
 [data-redesign] #updDlg .updrun .rtech[open] > summary{margin-bottom:8px}
@@ -520,6 +524,10 @@
 [data-redesign] #agHttp{color:var(--yellow-t)}
 [data-redesign] #agLink #agError{margin:0}
 [data-redesign] #agLink #agError:empty{display:none}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none !important; transition:none !important; scroll-behavior:auto !important}
+}
 
 /* Settings: native select control matching the shared 8px / 32px (36px phone) control tokens */
 :root[data-redesign] #v-settings .ssel{height:32px; min-width:190px; max-width:260px; padding:0 32px 0 10px; border-radius:8px; border:1px solid var(--line-2); font:inherit; font-size:13px; color:var(--t1); background-color:var(--card)}

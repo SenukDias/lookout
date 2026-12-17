@@ -10,12 +10,25 @@
 interface Env { TURSO_URL: string; TURSO_TOKEN: string; ACCESS_TEAM: string; ACCESS_AUD: string; LOOKOUT_ROUTER?: string }
 type Cell = { type: string; value?: string };
 
-const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), {
-  status, headers: { "content-type": "application/json", "cache-control": "private, max-age=300" } });
+// authenticated history and errors are never cached (RFC 9111 section 5.2.2.7), and the
+// browser never sniffs a type other than JSON
+const json = (b: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(b), {
+  status, headers: {
+    "content-type": "application/json",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    ...extra,
+  } });
 
 /* ---------- Access token (RS256 JWT signed by the team's keys) ---------- */
 let certs: { at: number; keys: Record<string, CryptoKey> } | null = null;
-const b64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+// strict base64url (RFC 4648 section 5, RFC 7515 section 5.2) without padding
+const B64U = /^[A-Za-z0-9_-]+$/;
+const b64u = (s: string) => {
+  if (!B64U.test(s) || s.length % 4 === 1) throw new Error("bad base64url");
+  const b = s.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(b + "===".slice((b.length + 3) % 4)), c => c.charCodeAt(0));
+};
 async function keys(team: string) {
   if (certs && Date.now() - certs.at < 3600e3) return certs.keys;
   const r = await fetch(`https://${team}/cdn-cgi/access/certs`);
@@ -28,8 +41,9 @@ async function keys(team: string) {
 async function accessOk(req: Request, env: Env) {
   const tok = req.headers.get("cf-access-jwt-assertion") || (req.headers.get("cookie") || "").match(/(?:^|;\s*)CF_Authorization=([^;]+)/)?.[1];
   if (!tok) return false;
-  const [h, p, s] = tok.split(".");
-  if (!h || !p || !s) return false;
+  const parts = tok.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return false;
+  const [h, p, s] = parts;
   try {
     const hd = JSON.parse(new TextDecoder().decode(b64u(h))), pl = JSON.parse(new TextDecoder().decode(b64u(p)));
     if (hd.alg !== "RS256") return false;
@@ -94,7 +108,7 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const u = new URL(req.url);
     if (unset(env.ACCESS_TEAM) || unset(env.ACCESS_AUD)) return json({ error: "ACCESS_TEAM and ACCESS_AUD are not set: this Worker only runs behind Cloudflare Access (see worker/README.md)" }, 500);
-    if (req.method !== "GET") return json({ error: "method" }, 405);
+    if (req.method !== "GET") return json({ error: "method" }, 405, { allow: "GET" });
     if (!await accessOk(req, env)) return json({ error: "forbidden" }, 403);
     try {
       if (u.pathname === "/lt/hello") {
@@ -117,6 +131,10 @@ export default {
         return json({ days, out });
       }
       return json({ error: "not found" }, 404);
-    } catch (e) { return json({ error: (e as Error).message }, 502); }
+    } catch (e) {
+      // the details (database host, Turso's own message) go to the Worker's log, not the browser
+      console.error(e);
+      return json({ error: "upstream error" }, 502);
+    }
   },
 };

@@ -37,26 +37,53 @@ function M.problem(why, mode)
   if why == "no_answer" then return "The server didn't respond. Check the address and the connection." end
 end
 
+local function ca_arg()
+  if sys.exists("/etc/ssl/certs/ca-certificates.crt") then return "-CAfile /etc/ssl/certs/ca-certificates.crt" end
+  if sys.exists("/etc/ssl/cert.pem") then return "-CAfile /etc/ssl/cert.pem" end
+  return "-CApath /etc/ssl/certs"
+end
+
+local function is_ip4(h)
+  local a, b, c, d = h:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+  if not a then return false end
+  a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+  return a <= 255 and b <= 255 and c <= 255 and d <= 255
+end
+
+local DEFAULT_MAX = 4 * 1024 * 1024
+
 -- curl decodes chunked responses itself. Read the final status separately from
 -- the body, including HTTP errors. Only accept a completed transfer.
-local function curl(url, headers, body, file, secs)
+local function curl(url, headers, body, file, secs, max_bytes)
+  max_bytes = max_bytes or DEFAULT_MAX
   local h = file .. ".headers"
   if not sys.writef_private(h, headers) then return nil, "cannot write the headers" end
   if not sys.writef_private(file, body) then sys.remove(h); return nil, "cannot write the request" end
   local cmd = "curl -q -s --globoff --proto =https --max-time " .. secs ..
     " -H " .. q("@" .. h) .. " --data-binary " .. q("@" .. file) ..
     " -w '\\n%{http_code}' " .. q(url) .. " 2>/dev/null; echo \" rc=$?\""
-  local out, why = sys.run_for(cmd, secs)
+  local out, why = sys.run_for(cmd, secs, max_bytes + 64)
   sys.remove(h); sys.remove(file)
+  if why == "too_large" then return nil, "too_large" end
   local resp, status, rc = out:match("^(.*)\n(%d%d%d) rc=(%d+)%s*$")
   if why == "timeout" or rc == "28" then return nil, "timeout" end
   if rc == "60" or rc == "77" then return nil, "tls_verify" end
   if rc ~= "0" or status == "000" then return nil, "no_answer" end
+  if #resp > max_bytes then return nil, "too_large" end
   return tonumber(status), resp
 end
 
-function M.post(c, host, port, path, headers, body, secs)
+function M.post(c, host, port, path, headers, body, secs, max_bytes)
+  max_bytes = max_bytes or DEFAULT_MAX
   if path:sub(1, 1) ~= "/" or path:find("[%s%c]") then return nil, "bad_url" end
+  port = tonumber(port) or 443
+  if port < 1 or port > 65535 then return nil, "bad_url" end
+  local v6, bare = false, host
+  if host:sub(1, 1) == "[" and host:sub(-1) == "]" then
+    bare = host:sub(2, -2); v6 = true
+  elseif host:find(":", 1, true) then
+    v6 = true; host = "[" .. host .. "]"
+  end
   -- Reuse the selection across the queries in one inspection or upgrade.
   c.client = c.client or M.clients(c.https_client).active
   local client = c.client
@@ -69,31 +96,28 @@ function M.post(c, host, port, path, headers, body, secs)
     lines[#lines + 1] = k .. ": " .. v
   end
   -- curl's header file uses one LF per line. It adds the HTTP line endings itself.
-  if client == "curl" then return curl("https://" .. authority .. path, table.concat(lines, "\n") .. "\n", body, f, secs) end
+  if client == "curl" then return curl("https://" .. authority .. path, table.concat(lines, "\n") .. "\n", body, f, secs, max_bytes) end
   local hs = table.concat(lines, "\r\n")
   local req = "POST " .. path .. " HTTP/1.1\r\nHost: " .. authority .. "\r\n" .. hs ..
     "\r\nContent-Length: " .. #body .. "\r\nConnection: close\r\n\r\n" .. body
   if not sys.writef_private(f, req) then return nil, "cannot write the request" end
-  local raw, why = sys.run_for("openssl s_client -quiet -connect " .. host .. ":" .. port .. " -servername " .. host ..
-    " -verify_hostname " .. host .. " -CAfile /etc/ssl/certs/ca-certificates.crt -verify_return_error < " .. q(f) .. " 2>/dev/null", secs)
+  -- RFC 6066 §3: literal IPv4/IPv6 addresses omit SNI and use -verify_ip; hostnames use -servername + -verify_hostname
+  local varg = (v6 or is_ip4(bare))
+    and ("-verify_ip " .. q(bare))
+    or ("-servername " .. q(bare) .. " -verify_hostname " .. q(bare))
+  local cap = max_bytes and (max_bytes + 16384) or nil
+  local raw, why = sys.run_for("openssl s_client -quiet -connect " .. q(host .. ":" .. port) .. " " .. varg ..
+    " " .. ca_arg() .. " -verify_return_error < " .. q(f) .. " 2>/dev/null", secs, cap)
   sys.remove(f)
   if why == "timeout" then return nil, "timeout" end
-  return M.parse_http(raw)
+  if why == "too_large" then return nil, "too_large" end
+  return M.parse_http(raw, max_bytes)
 end
 
-function M.parse_http(raw)
-  local head, body = (raw or ""):match("^(.-)\r\n\r\n(.*)$")
-  if not head then return nil, "no_answer" end
-  local status = tonumber(head:match("^HTTP/%d%.?%d? (%d+)") or "")
-  if head:lower():find("transfer%-encoding:%s*chunked") then
-    local out, i = {}, 1
-    while true do
-      local hex, e = body:match("^(%x+)[^\r\n]*\r\n()", i)
-      if not hex or tonumber(hex, 16) == 0 then break end
-      local n = tonumber(hex, 16); out[#out + 1] = body:sub(e, e + n - 1); i = e + n + 2
-    end
-    body = table.concat(out)
-  end
+function M.parse_http(raw, max_bytes)
+  if not raw or raw == "" then return nil, "no_answer" end
+  local status, body = sys._parse_http(raw, max_bytes or (4 * 1024 * 1024))
+  if not status then return nil, body == "bad_status" and "no_answer" or body end
   return status, body
 end
 return M

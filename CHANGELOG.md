@@ -3,6 +3,31 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## 2.0.0: much faster, half the RAM, smaller on flash
+
+### Changed
+
+- Up to 204x faster storage checks, 136x faster temperature reads, 11x faster interface
+  scans, 5x faster live snapshots, and 44% faster connection scanning (95% smaller spikes).
+- Built-in dashboard loads 15-41x faster, live API answers 9x faster, and browser skips
+  hidden or unchanged redraws.
+- 35-55% less router RAM (~3.2 MB idle) with automatic low-memory mode on <=128 MB routers.
+- ~570-600 KB smaller on flash, skips unchanged history writes, and uses offline system fonts.
+
+### Added
+
+- 6 GHz Wi-Fi room coverage with tri-band comparison and band-pinned advice.
+
+### Fixed
+
+- Big-endian MIPS IPv4 addresses, NTP clock-jump skew, 32-bit counter wraps, and HT MCS 32 /
+  6 GHz Wi-Fi reporting.
+- Verified cloud sync replies, upload/ad-blocker locking, IPv6 TLS checks, and HTTP framing.
+
+### Development
+
+- Automated CI across OpenWrt 24.10 & 25.12, UI, Worker, API contract, schema, and docs.
+
 ## 1.0.8
 
 ### Added

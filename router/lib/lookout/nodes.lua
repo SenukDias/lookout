@@ -1001,7 +1001,7 @@ function M.init(L, o)
     return S.sections(S.load(cfg.base), "ap")
   end
   leases_fn = o.leases or function() local h = L.probes and L.probes.hosts; return h and h:leases() or {} end
-  mono_fn = o.mono or function() return tonumber((sys.readf("/proc/uptime") or ""):match("^([%d%.]+)")) end
+  mono_fn = o.mono or sys.mono
   -- (under the lock the ap actions take, so an Add in the same moment is never written over; the
   -- lock held: false, tried again next cycle)
   save_fn = o.save or function(id, mac)

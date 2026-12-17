@@ -384,24 +384,26 @@ end
 
 ------------------------------------------------------------------ who may ask, how often
 local PE = require "lookout.peers"
--- this box's own IPv4 networks: the routes with no gateway in /proc/net/route (little-endian hex),
+local UCI = require "lookout.uci"
+-- this box's own IPv4 networks: the routes with no gateway in /proc/net/route (host-byte-order hex),
 -- loopback and the default route left out
-local function hex4(h)
-  if type(h) ~= "string" or #h ~= 8 then return nil end
-  local b = {}
-  for k = 4, 1, -1 do b[#b + 1] = tostring(tonumber(h:sub(2 * k - 1, 2 * k), 16)) end
-  return table.concat(b, ".")
+local function hex4(h, le) return UCI.ip4_hex(h, le) end
+local function mask_bits(h)
+  if type(h) ~= "string" or #h ~= 8 or not h:match("^%x+$") then return nil end
+  local bits = 0
+  for i = 1, 7, 2 do
+    local b = tonumber(h:sub(i, i + 1), 16)
+    while b > 0 do bits = bits + (b % 2); b = math.floor(b / 2) end
+  end
+  return bits
 end
-function M.nets(text)
+function M.nets(text, le)
   local out = {}
   for line in (type(text) == "string" and text or ""):gmatch("[^\n]+") do
     local ifn, dest, gw, mask = line:match("^(%S+)%s+(%x+)%s+(%x+)%s+%x+%s+%d+%s+%d+%s+%d+%s+(%x+)")
     if ifn and ifn ~= "lo" and gw == "00000000" and dest ~= "00000000" then
-      local ip, m = hex4(dest), tonumber(mask, 16)
-      local bits = 0
-      -- (the mask's bits: little-endian too, so count the ones)
-      while m and m > 0 do bits = bits + (m % 2); m = math.floor(m / 2) end
-      if ip and bits >= 8 and bits <= 32 then out[#out + 1] = { ip, bits } end
+      local ip, bits = hex4(dest, le), mask_bits(mask)
+      if ip and bits and bits >= 8 and bits <= 32 then out[#out + 1] = { ip, bits } end
     end
     if #out >= 32 then break end
   end
@@ -457,13 +459,11 @@ function M.caller_mac(run, arp)
 end
 
 ------------------------------------------------------------------ the feeder role
-local function uptime() return tonumber((sys.readf("/proc/uptime") or ""):match("^([%d%.]+)")) end
--- the default route's gateway (/proc/net/route: little-endian hex), the main router on an access point
-function M.default_gw(text)
-  for line in (text or sys.readf("/proc/net/route") or ""):gmatch("[^\n]+") do
-    local dest, gw = line:match("^%S+%s+(%x+)%s+(%x+)")
-    if dest == "00000000" and gw and gw ~= "00000000" then return hex4(gw) end
-  end
+local function uptime() return sys.mono() end
+-- the default route's gateway (/proc/net/route: host-byte-order hex), the main router on an access point
+function M.default_gw(text, le)
+  local r = require("lookout.uci").parse_proc_route(text or sys.readf("/proc/net/route") or "", le)
+  return r and r.gateway or nil
 end
 -- the main router's MAC (its address from the settings or the route): which port leads to it
 local function gw_mac(ip)

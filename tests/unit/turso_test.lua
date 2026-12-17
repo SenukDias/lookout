@@ -272,12 +272,15 @@ local function sender(resp)
   local function ls(p) return T.sh("ls " .. q(d .. "/" .. p) .. " 2>/dev/null | tr '\\n' ' '") end
   return d, run, ls, bin
 end
+local OK_EXEC = '{"type":"ok","response":{"type":"execute","result":{"cols":[],"rows":[]}}}'
+local OK_CLOSE = '{"type":"ok","response":{"type":"close"}}'
+local REQ1 = '{"requests":[{"type":"execute"}]}'
 local ERR2 = "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"error","error":{"message":"ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint"}}]}'
 
 T.test("turso-send.sh (Airtel-like PATH): a layout 2 rejection switches the layout; bad/ keeps 5", function()
   local d, run, ls = sender(ERR2)
   for i = 1, 7 do T.writef(d .. "/run/q/bad/" .. i .. ".json", "{}"); os.execute("touch -d @" .. (1000 + i) .. " " .. q(d .. "/run/q/bad/" .. i .. ".json") .. " 2>/dev/null") end
-  T.writef(d .. "/run/q/200.json", '{"requests":[]}')
+  T.writef(d .. "/run/q/200.json", REQ1)
   local o = run()
   T.match(o, "rc=0", o); T.eq(o:gsub("rc=0%s*$", ""), "", "no error output (a missing tool prints 'not found')")
   T.eq(T.readf(d .. "/b/data/turso.layout"), "2\n")
@@ -289,36 +292,143 @@ end)
 
 T.test("turso-send.sh (Airtel-like PATH): a day batch is kept for the next run; success removes a batch", function()
   local d, run = sender(ERR2)
-  T.writef(d .. "/run/q/300d.json", '{"requests":[]}')
+  T.writef(d .. "/run/q/300d.json", REQ1)
   local o = run()
   T.eq(o:gsub("rc=0%s*$", ""), "", o)
   T.ok(T.readf(d .. "/run/q/300d.json"), "day batch kept")
-  T.writef(d .. "/resp", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok"}]}')
+  T.writef(d .. "/resp", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ']}')
   o = run()
   T.eq(o:gsub("rc=0%s*$", ""), "", o)
   T.ok(not T.readf(d .. "/run/q/300d.json"), "sent and removed")
   T.match(T.readf(d .. "/run/sent.ok") or "", "^%d+")
 end)
 
-T.test("turso-send.sh (Airtel-like PATH): the certificate must match the host; a port in the URL is used", function()
-  local d, run = sender("HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok"}]}')
-  T.writef(d .. "/run/q/400.json", '{"requests":[]}')
+T.test("turso-send.sh (Airtel-like PATH): the certificate must match the host; port, prefix, and IPv4 verify_ip work", function()
+  local d, run = sender("HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ']}')
+  T.writef(d .. "/run/q/400.json", REQ1)
   T.eq(run():gsub("rc=0%s*$", ""), "")
   T.match(T.readf(d .. "/args"), "%-connect fixture%.invalid:443 %-servername fixture%.invalid %-verify_hostname fixture%.invalid ")
-  T.match(T.readf(d .. "/req"), "\r\nHost: fixture%.invalid\r\n")
-  T.writef(d .. "/b/data/turso.env", "TURSO_URL=libsql://fixture.invalid:8443\nTURSO_TOKEN=fixture-not-a-token\n")
-  T.writef(d .. "/run/q/401.json", '{"requests":[]}')
+  T.match(T.readf(d .. "/req"), "^POST /v2/pipeline HTTP/1%.1\r\nHost: fixture%.invalid\r\n")
+  T.writef(d .. "/b/data/turso.env", "TURSO_URL=libsql://fixture.invalid:8443/sub\nTURSO_TOKEN=fixture-not-a-token\n")
+  T.writef(d .. "/run/q/401.json", REQ1)
   T.eq(run():gsub("rc=0%s*$", ""), "")
   T.match(T.readf(d .. "/args"), "%-connect fixture%.invalid:8443 %-servername fixture%.invalid %-verify_hostname fixture%.invalid ")
-  T.match(T.readf(d .. "/req"), "\r\nHost: fixture%.invalid:8443\r\n")
+  T.match(T.readf(d .. "/req"), "^POST /sub/v2/pipeline HTTP/1%.1\r\nHost: fixture%.invalid:8443\r\n")
   T.ok(not T.readf(d .. "/run/q/401.json"), "sent")
+  -- IPv4 literal uses -verify_ip without -servername (RFC 6066 §3)
+  T.writef(d .. "/b/data/turso.env", "TURSO_URL=https://127.0.0.1:8443\nTURSO_TOKEN=fixture-not-a-token\n")
+  T.writef(d .. "/run/q/402.json", REQ1)
+  T.eq(run():gsub("rc=0%s*$", ""), "")
+  T.match(T.readf(d .. "/args"), "%-connect 127%.0%.0%.1:8443 %-verify_ip 127%.0%.0%.1 ")
+  T.ok(not T.readf(d .. "/args"):find("%-servername"), "RFC 6066: no SNI for IPv4 literal")
+end)
+
+T.test("turso-send.sh (Airtel-like PATH): truncated, malformed, or invalid Hrana 200 responses keep the batch", function()
+  local cases = {
+    { "truncated content-length", "HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ',' .. OK_CLOSE .. ']}' },
+    { "truncated chunked", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1b\r\n" .. '{"results":[' .. OK_EXEC .. ']}\r\n' },
+    { "malformed json", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok"' },
+    { "short result count", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ']}' },
+    { "null result entry", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[null,' .. OK_CLOSE .. ']}' },
+    { "bare ok without response", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok"},{"type":"ok"}]}' },
+    { "mismatched response type", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_CLOSE .. ',' .. OK_CLOSE .. ']}' },
+    { "duplicate json key", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"error","type":"ok","response":{"type":"execute"}},' .. OK_CLOSE .. ']}' },
+    { "incomplete error response not moved to bad", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"error","error":{"message":"half"}}]}' },
+    { "4-digit status code", "HTTP/1.1 2000 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ',' .. OK_CLOSE .. ']}' },
+    { "unsupported transfer-encoding", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ',' .. OK_CLOSE .. ']}' },
+    { "invalid json number 01", "HTTP/1.1 200 OK\r\n\r\n" .. '{"x":01,"results":[' .. OK_EXEC .. ',' .. OK_CLOSE .. ']}' },
+    { "deep nesting > 32", "HTTP/1.1 200 OK\r\n\r\n" .. string.rep("[", 40) .. string.rep("]", 40) },
+    { "missing execute result", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok","response":{"type":"execute"}},' .. OK_CLOSE .. ']}' },
+    { "null execute result", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok","response":{"type":"execute","result":null}},' .. OK_CLOSE .. ']}' },
+    { "non-array execute cols", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok","response":{"type":"execute","result":{"cols":{},"rows":[]}}},' .. OK_CLOSE .. ']}' },
+    { "empty error object not quarantined", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"error","error":{}},' .. OK_CLOSE .. ']}' },
+    { "invalid utf-8 string bytes", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok","response":{"type":"execute","result":{"cols":[],"rows":[["\255"]]}}},' .. OK_CLOSE .. ']}' },
+    { "empty Transfer-Encoding with Content-Length", "HTTP/1.1 200 OK\r\nTransfer-Encoding: ,\r\nContent-Length: 2\r\n\r\n{}" },
+  }
+  for _, c in ipairs(cases) do
+    local d, run = sender(c[2])
+    T.writef(d .. "/run/q/500.json", '{"requests":[{"type":"execute"},{"type":"close"}]}')
+    local o = run()
+    T.eq(o:gsub("rc=0%s*$", ""), "", c[1])
+    T.ok(T.readf(d .. "/run/q/500.json") ~= nil, c[1] .. ": batch must be kept")
+    T.ok(T.readf(d .. "/run/q/bad/500.json") == nil, c[1] .. ": must not be quarantined to bad/")
+    T.ok(T.readf(d .. "/run/sent.err") ~= nil, c[1] .. ": err written")
+    T.ok(not T.readf(d .. "/run/send.lock"), c[1] .. ": lock released")
+  end
+  -- empty or malformed request batch must NOT be accepted/deleted
+  for _, bad_req in ipairs({ '{"requests":[]}', '{malformed' }) do
+    local d, run = sender("HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ']}')
+    T.writef(d .. "/run/q/501.json", bad_req)
+    T.eq(run():gsub("rc=0%s*$", ""), "")
+    T.ok(T.readf(d .. "/run/q/501.json") ~= nil, "bad batch file kept: " .. bad_req)
+  end
+end)
+
+T.test("turso-send.sh (Airtel-like PATH): spaced JSON errors, errors past 64 KiB, valid chunked, and data-only turso.env", function()
+  local d, run = sender("HTTP/1.1 200 OK\r\n\r\n" .. '{"results": [ { "type" : "error" , "error" : { "message" : "spaced fail" } } ]}')
+  T.writef(d .. "/run/q/600.json", REQ1)
+  T.eq(run():gsub("rc=0%s*$", ""), "")
+  T.ok(T.readf(d .. "/run/q/bad/600.json") ~= nil, "spaced JSON error moved to bad/")
+  T.match(T.readf(d .. "/logger.out") or "", "spaced fail")
+
+  -- response > 64 KiB with an error at the end (old head -c 65536 missed this and deleted the batch!)
+  local n = 1100
+  local pad = string.rep(OK_EXEC .. ",", n)
+  local big = '{"results":[' .. pad .. '{"type":"error","error":{"message":"late error"}}]}'
+  T.ok(#big > 70000, "test payload exceeds 64 KiB")
+  local d2, run2 = sender("HTTP/1.1 200 OK\r\n\r\n" .. big)
+  T.writef(d2 .. "/run/q/601.json", '{"requests":[' .. string.rep('{"type":"execute"},', n) .. '{"type":"execute"}]}')
+  T.eq(run2():gsub("rc=0%s*$", ""), "")
+  T.ok(T.readf(d2 .. "/run/q/bad/601.json") ~= nil, "late error past 64 KiB caught")
+  T.match(T.readf(d2 .. "/logger.out") or "", "late error")
+
+  -- valid chunked 200 response succeeds and removes batch
+  local body = '{"results":[' .. OK_EXEC .. ',' .. OK_CLOSE .. ']}'
+  local chunked = string.format("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n", #body, body)
+  local d3, run3 = sender(chunked)
+  T.writef(d3 .. "/run/q/602.json", '{"requests":[{"type":"execute"},{"type":"close"}]}')
+  T.eq(run3():gsub("rc=0%s*$", ""), "")
+  T.ok(not T.readf(d3 .. "/run/q/602.json"), "valid chunked batch removed")
+  T.match(T.readf(d3 .. "/run/sent.ok") or "", "^%d+")
+
+  -- turso.env is parsed as data, never sourced as shell code
+  local d4, run4 = sender("HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ']}')
+  T.writef(d4 .. "/b/data/turso.env", "TURSO_URL=https://fixture.invalid\nTURSO_TOKEN=tok\ntouch " .. d4 .. "/pwned\n")
+  T.writef(d4 .. "/run/q/603.json", REQ1)
+  T.eq(run4():gsub("rc=0%s*$", ""), "")
+  T.ok(not T.readf(d4 .. "/pwned"), "turso.env must not execute shell lines")
+end)
+
+T.test("turso-send.sh (Airtel-like PATH): IPv6 bracketed authority and process-group deadline cleanup", function()
+  local d, run = sender("HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ']}')
+  T.writef(d .. "/b/data/turso.env", "TURSO_URL=https://[fd00::1]:8443\nTURSO_TOKEN=fixture-not-a-token\n")
+  T.writef(d .. "/run/q/700.json", REQ1)
+  T.eq(run():gsub("rc=0%s*$", ""), "")
+  T.match(T.readf(d .. "/args"), "%-connect %[fd00::1%]:8443 %-verify_ip fd00::1 ")
+  T.ok(not T.readf(d .. "/args"):find("%-servername"), "RFC 6066: no SNI for IPv6 literal")
+  T.match(T.readf(d .. "/req"), "\r\nHost: %[fd00::1%]:8443\r\n")
+
+  -- hung openssl + spawned descendant are BOTH terminated by LOOKOUT_SEND_WAIT process-group kill
+  T.writef(d .. "/stub/openssl", "#!/bin/sh\n[ \"$1\" = version ] && { echo 'OpenSSL stub'; exit 0; }\nsleep 20 &\necho $! > " .. q(d .. "/child.pid") .. "\nwait\n")
+  T.writef(d .. "/run/q/701.json", REQ1)
+  local bin = MP.dir(nil, { openssl = d .. "/stub/openssl", logger = d .. "/stub/logger" })
+  os.remove(bin .. "/curl")
+  local o = T.sh("cd " .. q(d) .. " && env -i PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
+    " LOOKOUT_SEND_WAIT=1 " .. q(bin .. "/sh") .. " b/turso-send.sh 2>&1; echo rc=$?")
+  T.match(o, "rc=0", o)
+  T.ok(T.readf(d .. "/run/q/701.json") ~= nil, "timed-out batch kept")
+  T.ok(not T.readf(d .. "/run/send.lock"), "lock cleaned after deadline")
+  local cpid = (T.readf(d .. "/child.pid") or ""):match("^(%d+)")
+  T.ok(cpid ~= nil, "stub spawned descendant")
+  local alive = T.sh("kill -0 " .. cpid .. " 2>/dev/null && echo yes || echo no"):gsub("%s+$", "")
+  T.eq(alive, "no", "descendant sleep process killed with process group")
 end)
 
 T.test("turso-send.sh: curl alone, rejected and interrupted transfers stay queued", function()
   local d, run, _, bin = sender("")
   os.remove(bin .. "/openssl")
   T.writef(d .. "/b/data/turso.env", "TURSO_URL=turso://fixture.invalid:8443/db/\nTURSO_TOKEN=fixture-not-a-token\n")
-  T.writef(d .. "/run/q/500.json", '{"requests":[]}')
+  T.writef(d .. "/run/q/500.json", REQ1)
   run()
   T.match(T.readf(d .. "/run/sent.err"), "HTTPS client unavailable")
   T.writef(bin .. "/curl", [=[#!/bin/sh
@@ -329,7 +439,7 @@ cat resp
 [ ! -f fail ]
 ]=])
   os.execute("chmod 755 " .. q(bin .. "/curl"))
-  T.writef(d .. "/resp", '{"results":[]}\n200')
+  T.writef(d .. "/resp", '{"results":[' .. OK_EXEC .. ']}\n200')
   run("openssl")
   T.ok(not T.readf(d .. "/args"), "forced OpenSSL never tries curl")
   T.writef(d .. "/resp", 'not a database\n200')
@@ -342,7 +452,7 @@ cat resp
   run()
   T.match(T.readf(d .. "/run/sent.err"), "HTTP 401")
   T.ok(T.readf(d .. "/run/q/500.json"))
-  T.writef(d .. "/resp", '{"results":[{"type":"ok"}]}\n200')
+  T.writef(d .. "/resp", '{"results":[' .. OK_EXEC .. ']}\n200')
   T.writef(d .. "/fail", "yes")
   run()
   T.ok(T.readf(d .. "/run/q/500.json"))
@@ -353,4 +463,46 @@ cat resp
   T.ok(not T.readf(d .. "/args"):find("fixture-not-a-token", 1, true))
   T.match(T.readf(d .. "/req"), "Authorization: Bearer fixture%-not%-a%-token")
   T.ok(T.readf(d .. "/run/sent.ok"))
+end)
+
+T.test("turso-send.sh: 5-arg mode with id 'turso' uses sent-turso.* and send-turso.lock, handles 1xx interim, stdout-close hang, and exact 64 KiB curl body", function()
+  local d, _, _, bin = sender("HTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\nHTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ']}')
+  T.writef(d .. "/b/data/sink-turso.tok", "tok-from-settings\n")
+  T.writef(d .. "/run/q/800.json", REQ1)
+  local o = T.sh("cd " .. q(d) .. " && env -i PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
+    " " .. q(bin .. "/sh") .. " b/turso-send.sh " .. q(d .. "/run/q") .. " " .. q(d .. "/b/data/sink-turso.tok") ..
+    " https://fixture.invalid turso " .. q(d .. "/b/data/turso.layout") .. " 2>&1; echo rc=$?")
+  T.match(o, "rc=0", o)
+  T.ok(not T.readf(d .. "/run/q/800.json"), "5-arg turso batch sent across 103 Early Hints")
+  T.ok(T.readf(d .. "/run/sent-turso.ok") ~= nil, "5-arg id=turso writes sent-turso.ok")
+  T.ok(T.readf(d .. "/run/sent.ok") == nil, "5-arg id=turso does not write legacy sent.ok")
+  T.ok(not T.readf(d .. "/run/send-turso.lock"), "send-turso.lock released")
+
+  -- openssl closing stdout early and hanging must still hit LOOKOUT_SEND_WAIT deadline
+  T.writef(d .. "/stub/openssl", "#!/bin/sh\n[ \"$1\" = version ] && { echo 'OpenSSL stub'; exit 0; }\nexec >/dev/null\nsleep 20 &\necho $! > " .. q(d .. "/hang.pid") .. "\nwait\n")
+  T.writef(d .. "/run/q/801.json", REQ1)
+  local t0 = os.time()
+  local o2 = T.sh("cd " .. q(d) .. " && env -i PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
+    " LOOKOUT_SEND_WAIT=1 " .. q(bin .. "/sh") .. " b/turso-send.sh 2>&1; echo rc=$?")
+  T.match(o2, "rc=0", o2)
+  T.ok(os.time() - t0 <= 5, "deadline enforced after stdout closes")
+  T.ok(T.readf(d .. "/run/q/801.json") ~= nil, "post-EOF hang batch kept")
+  local hpid = (T.readf(d .. "/hang.pid") or ""):match("^(%d+)")
+  if hpid then
+    local alive = T.sh("kill -0 " .. hpid .. " 2>/dev/null && echo yes || echo no"):gsub("%s+$", "")
+    T.eq(alive, "no", "post-EOF hang descendant killed")
+  end
+
+  -- exact 65536-byte curl body succeeds (4-byte status trailer allowed separately)
+  local d2, run2, _, bin2 = sender("")
+  os.remove(bin2 .. "/openssl")
+  T.writef(bin2 .. "/curl", "#!/bin/sh\nif [ \"$2\" = \"--version\" ]; then echo 'curl stub'; echo 'Protocols: http https'; exit 0; fi\ncat >/dev/null\ncat resp\n")
+  os.execute("chmod 755 " .. q(bin2 .. "/curl"))
+  local core = '{"results":[' .. OK_EXEC .. ']}'
+  local exact = core .. string.rep(" ", 65536 - #core)
+  T.eq(#exact, 65536)
+  T.writef(d2 .. "/resp", exact .. "\n200")
+  T.writef(d2 .. "/run/q/802.json", REQ1)
+  run2("curl")
+  T.ok(not T.readf(d2 .. "/run/q/802.json"), "exact 65536-byte curl body accepted")
 end)

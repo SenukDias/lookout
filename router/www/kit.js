@@ -6,7 +6,7 @@
      ui() saveUI(patch) setTheme(t[, save])                   the lookout_ui setting (theme, redact, ...)
      pcols(el, cols[, o])                                     the pill-column chart (Insights, Wi-Fi)
      redact(text, names) -> [plain, hidden, plain, ...]       what "Hide sensitive details" hides
-     redaction() -> { names(list), set(on) }                  the page side of it (blurs <nd-r>)
+     redaction() -> { names(list), set(on) }                  the page side of it (blurs <lk-r>)
    Redaction is privacy-critical: it hides IPv4 (with a /prefix), IPv6, MAC addresses, domain names
    and the names given to redaction().names() (device names, SSIDs). Pure strings in, so it is tested
    without a browser (dev/test-ui.mjs). */
@@ -131,9 +131,13 @@ function redact(text, names) {
   out.push(v.slice(i));
   return out;
 }
-// the page side: wrap hidden text in <nd-r> (blurred by CSS while html.redact is on). A custom tag, so
-// container rules like `.x>span` never style it. SVG text can't hold HTML, so the <text> gets .sen.
-const SKIP = 'script,style,pre,textarea,input,select,code,nd-r,.sen,title,#redact';
+// the page side: wrap hidden text in custom element <lk-r> (blurred by CSS while html.redact is on).
+// A hyphenated autonomous custom element keeps container rules like `.x>span` from styling it.
+// SVG text can't hold HTML, so the <text> gets .sen.
+if (typeof customElements !== 'undefined' && typeof HTMLElement !== 'undefined' && !customElements.get('lk-r')) {
+  try { customElements.define('lk-r', class extends HTMLElement {}); } catch (e) {}
+}
+const SKIP = 'script,style,pre,textarea,input,select,code,lk-r,.sen,title,#redact';
 function redaction() {
   let names = [];
   const text = t => {
@@ -141,7 +145,7 @@ function redaction() {
     const parts = redact(v, names); if (parts.length === 1) return;
     if (p.namespaceURI === 'http://www.w3.org/2000/svg') return p.classList.add('sen');
     const f = doc.createDocumentFragment();
-    parts.forEach((s, i) => { if (i % 2) { const r = doc.createElement('nd-r'); r.textContent = s; f.append(r); } else if (s) f.append(s); });
+    parts.forEach((s, i) => { if (i % 2) { const r = doc.createElement('lk-r'); r.textContent = s; f.append(r); } else if (s) f.append(s); });
     p.replaceChild(f, t);
   };
   const scan = el => {
@@ -156,7 +160,10 @@ function redaction() {
     set(on) {
       doc.documentElement.classList.toggle('redact', on); const b = $('redact');
       if (b) { b.setAttribute('aria-pressed', on); b.title = on ? 'Show sensitive details' : 'Hide sensitive details (for screenshots)'; b.setAttribute('aria-label', on ? 'Show sensitive details' : 'Hide sensitive details'); }
-      if (on) { scan(doc.body); mo.observe(doc.body, { childList: true, subtree: true, characterData: true }); } else mo.disconnect();
+      if (on) {
+        const pw = $('pw'); if (pw && pw.type === 'text') pw.type = 'password';
+        scan(doc.body); mo.observe(doc.body, { childList: true, subtree: true, characterData: true });
+      } else mo.disconnect();
       saveUI({ redact: on });
     }
   };

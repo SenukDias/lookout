@@ -184,7 +184,7 @@ function M.release(run, r) if r and r.lock then sys.remove(lockpath(run, r.lock)
 
 function M.prune(run)
   local _, done = dirs(run)
-  require("lookout.jobs").prune(sys, done, M.KEEP_S)
+  if sys.lstat(done) then require("lookout.jobs").prune(sys, done, M.KEEP_S) end
 end
 
 -- Collector side, once per cycle: run every pending request through handlers[action](args, req)

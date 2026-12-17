@@ -272,7 +272,7 @@ function M.run(ctx)
              or check("crash.pstore", "crash", "unavailable", cd.why or "no_pstore")
   if cc.status == "ok" then cc.why = nil end
   add(cc)
-  add(require("lookout.analytics.geo").path(cfg) and check("geo.db", "map", "ok", nil, "geo.bin") or check("geo.db", "map", "unavailable", "geo_db_missing"))
+  add(require("lookout.isp").geo_path(cfg) and check("geo.db", "map", "ok", nil, "geo.bin") or check("geo.db", "map", "unavailable", "geo_db_missing"))
   -- cloud sync: any enabled upload destination (sync/sinks.lua; turso.env counts until migrated)
   local push
   local okS, sinks = pcall(require("lookout.sync.sinks").list, cfg)

@@ -398,12 +398,26 @@ local function sync_test(id)
 end
 
 local function hold_send_lock(cfg, lock)
+  sys.exec("mkdir -p " .. q(cfg.run_dir))
   for _ = 1, 120 do
-    local pid = tonumber((sys.readf(lock) or ""):match("%d+") or "")
-    if not pid or not sys.kill(pid, 0) then sys.exec("mkdir -p " .. q(cfg.run_dir)); sys.writef(lock, tostring(sys.getpid())); return lock end
+    local fd = sys.try_lock(lock .. ".lk")
+    if fd then
+      local pid = tonumber((sys.readf(lock) or ""):match("%d+") or "")
+      if not pid or not sys.kill(pid, 0) then
+        sys.writef(lock, tostring(sys.getpid()))
+        return { path = lock, fd = fd }
+      end
+      fd:close()
+    end
     sys.sleep(1)
   end
   return nil
+end
+
+local function release_send_lock(lk)
+  if not lk then return end
+  sys.remove(lk.path)
+  if lk.fd then lk.fd:close() end
 end
 
 local function sync_upgrade(a)
@@ -431,9 +445,9 @@ local function sync_upgrade(a)
   local lock = hold_send_lock(cfg, o.lock)
   if not lock then err("an upload is still running; try again in a minute"); return 1 end
   local ok, res = LS.upgrade(c, cfg, old, o.layout_file)
-  if not ok then sys.remove(lock); err("upgrade failed, nothing was changed (the transaction was rolled back): ", res); return 1 end
+  if not ok then release_send_lock(lock); err("upgrade failed, nothing was changed (the transaction was rolled back): ", res); return 1 end
   local n = LS.convert_queue(o.outbox, ID.router_id(cfg))
-  sys.remove(lock)
+  release_send_lock(lock)
   say("done: layout 2", n > 0 and (", " .. n .. " queued batch(es) rewritten") or "")
   return 0
 end

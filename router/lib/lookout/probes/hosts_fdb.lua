@@ -20,6 +20,9 @@ local sys = require "lookout.sys"
 
 local M = { DOMAIN = "ports", SRC = "fdb" }
 
+-- The low bit of the first octet marks a group address (including link-local groups).
+local function individual(mac) return tonumber(mac:sub(1, 2), 16) % 2 == 0 end
+
 -- `bridge fdb show br <br>`: "<mac> dev <port> [vlan N] master <br> [permanent|static|extern_learn|offload]"
 -- Second result: mac -> VLAN id, on a VLAN-aware bridge (the entry it was learned in).
 function M.parse_bridge_fdb(text, br)
@@ -28,7 +31,7 @@ function M.parse_bridge_fdb(text, br)
     local mac, port = line:match("^(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)%s+dev%s+(%S+)")
     if mac and port ~= br and line:find(" master ", 1, true) and not line:find("permanent", 1, true) then
       mac = mac:lower()
-      if not mac:match("^33:33:") and not mac:match("^01:00:5e:") then
+      if individual(mac) then
         out[mac] = port
         vlans[mac] = tonumber(line:match(" vlan (%d+)"))
       end
@@ -42,7 +45,7 @@ function M.parse_showmacs(text)
   local out = {}
   for line in (text or ""):gmatch("[^\n]+") do
     local no, mac, loc = line:match("^%s*(%d+)%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)%s+(%a+)")
-    if no and loc == "no" then out[mac:lower()] = tonumber(no) end
+    if no and loc == "no" and individual(mac) then out[mac:lower()] = tonumber(no) end
   end
   return out
 end
@@ -96,12 +99,13 @@ local function segments_of(ctx)
   return nil
 end
 
-local function read(br, members)
-  local fdb, vlans = M.parse_bridge_fdb(sys.sh("bridge fdb show br " .. br), br)
-  if next(fdb) then return fdb, "bridge", vlans end
-  local by, src = M.parse_showmacs(sys.sh("brctl showmacs " .. br)), "brctl"
-  if not next(by) then by, src = M.parse_brforward(sys.readf("/sys/class/net/" .. br .. "/brforward")), "sysfs" end
-  if not next(by) then return {}, nil end
+local function read_backend(src, br, members)
+  if type(br) ~= "string" or not br:match("^[%w%._%-]+$") then return {} end
+  if src == "bridge" then return M.parse_bridge_fdb(sys.sh("bridge fdb show br " .. br), br) end
+  local by
+  if src == "brctl" then by = M.parse_showmacs(sys.sh("brctl showmacs " .. br))
+  else by = M.parse_brforward(sys.readf("/sys/class/net/" .. br .. "/brforward")) end
+  if not next(by) then return by end
   local name = {}
   for _, m in ipairs(members or {}) do
     local n = tonumber((sys.readf("/sys/class/net/" .. m .. "/brport/port_no") or ""):match("0x(%x+)") or "", 16)
@@ -109,7 +113,23 @@ local function read(br, members)
   end
   local out = {}
   for mac, no in pairs(by) do out[mac] = name[no] or ("port" .. no) end
-  return out, src
+  return out
+end
+
+-- Try the last working source first. On an empty read try each other source once.
+local backends = { "bridge", "brctl", "sysfs" }
+local function read(br, members, preferred)
+  if preferred then
+    local fdb, vlans = read_backend(preferred, br, members)
+    if next(fdb) then return fdb, preferred, vlans end
+  end
+  for _, src in ipairs(backends) do
+    if src ~= preferred then
+      local fdb, vlans = read_backend(src, br, members)
+      if next(fdb) then return fdb, src, vlans end
+    end
+  end
+  return {}, nil
 end
 
 -- a bridge member that is a Wi-Fi interface (netifd devtype, or the usual mac80211 / vendor names)
@@ -129,14 +149,15 @@ function M.detect(ctx)
 end
 
 function M.new(ctx)
-  local o = {}
+  local o, preferred = {}, {}
   function o:ports()
     local dev = sys.ubus("network.device", "status")
     local brs, members = M.bridges(dev, segments_of(ctx))
     if #brs == 0 then return nil, "no bridge" end
     local out, meta = {}, { bridges = brs, dsa = false, wired_ports = 0, wifi = {}, bridge = {} }
     for _, b in ipairs(brs) do
-      local m, src, vlans = read(b, members[b])
+      local m, src, vlans = read(b, members[b], preferred[b])
+      preferred[b] = src
       meta.src = meta.src or src
       -- A MAC seen on several bridges (the main router, on every network) keeps the port of the
       -- first: the bridges come in the net probe's order, the one with this box's address first

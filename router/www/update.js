@@ -3,7 +3,7 @@
    (lib/lookout/update.lua); this page reads api/x?op=update and never asks the internet itself.
    LOOKOUT_MODEL.update() turns the answer and this browser's choices (lookout_ui: updSkip, the
    version skipped in the header; updSeen, the version last seen here) into what is shown.
-   Release notes are remote text: every string is escaped; `code` is the only markup kept.
+   Release notes are remote text: every string is escaped; `code` and **bold** are the only markup kept.
    "Update now" (op=update_install) makes the router install that version itself
    (lib/lookout/update_install.lua). lookout restarts during it, so the page polls op=update every
    2 s through a lost connection (WATCH_LOST at most), follows the job's steps, and reloads once the
@@ -19,7 +19,7 @@ const U = { raw: null, at: 0, busy: null, again: false, checking: false, auto: n
 const WATCH_EVERY = 2000, WATCH_ASK = 10000, WATCH_LOST = 300000, WATCH_SLOW = 15000;
 const vm = () => M.update(U.raw, ui());
 const SI = k => window.LOOKOUT_KIT.SI[k];
-const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const inline = s => esc(s).replace(/`([^`]+)`|\*\*([^*]+)\*\*/g, (_, c, b) => c !== undefined ? `<code>${c}</code>` : `<strong>${b}</strong>`);
 const X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 
 // one request at a time; a forced load while one runs asks again when it ends (the promise settles then)

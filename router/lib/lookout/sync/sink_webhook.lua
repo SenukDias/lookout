@@ -116,7 +116,7 @@ local function post(s, secret, body, now, conn)
     return st, err
   end
   h["User-Agent"] = h["User-Agent"] or "lookout"
-  return HTTPS.post(conn, host, port or 443, path, h, body, M.TIMEOUT_S)
+  return HTTPS.post(conn, host, port or 443, path, h, body, M.TIMEOUT_S, M.MAX_BYTES or 524288)
 end
 
 function M.post(s, secret, body, now, run)

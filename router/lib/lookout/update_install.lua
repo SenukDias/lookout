@@ -231,7 +231,7 @@ local function world(E)
     end,
     sleep = function(s) sys.sleep(s) end,
     -- seconds since boot: a clock that NTP does not step
-    now = function() return tonumber((sys.readf("/proc/uptime") or ""):match("^(%d+)")) or sys.time() end,
+    now = function() return math.floor(sys.mono()) end,
     http = function(url)
       if not name then return false end
       local out = M.dir(E) .. "/probe"

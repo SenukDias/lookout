@@ -197,7 +197,26 @@ local function private_host(h)
   h = (h or ""):lower()
   if h == "localhost" or h:match("^127%.") then return true end
   if h:match("^%d+%.%d+%.%d+%.%d+$") then return CONFIG.private(h) or h:match("^169%.254%.") ~= nil end
-  if h:match("^%[?f[cd]%x%x:") or h:match("^%[?fe80:") or h == "[::1]" then return true end
+  if h:find(":", 1, true) then
+    local ip6 = h:match("^%[(.-)%]$") or h
+    local U = require "lookout.util"
+    local full = U.full6(ip6)
+    if full == "0000:0000:0000:0000:0000:0000:0000:0001" then return true end
+    local w1 = tonumber(full:sub(1, 4), 16)
+    if not w1 then return false end
+    -- fc00::/7 (ULA) and fe80::/10 (link-local)
+    if w1 >= 0xfc00 and w1 <= 0xfdff then return true end
+    if w1 >= 0xfe80 and w1 <= 0xfebf then return true end
+    -- IPv4-mapped ::ffff:a.b.c.d -> check mapped IPv4 against IPv4 private policy
+    local hi, lo = full:match("^0000:0000:0000:0000:0000:ffff:(%x%x%x%x):(%x%x%x%x)$")
+    if hi then
+      local a, b = math.floor(tonumber(hi, 16) / 256), tonumber(hi, 16) % 256
+      local c, d = math.floor(tonumber(lo, 16) / 256), tonumber(lo, 16) % 256
+      local v4 = a .. "." .. b .. "." .. c .. "." .. d
+      return v4:match("^127%.") ~= nil or CONFIG.private(v4) or v4:match("^169%.254%.") ~= nil
+    end
+    return false
+  end
   for _, suf in ipairs({ "%.lan$", "%.local$", "%.home%.arpa$", "%.internal$" }) do if h:find(suf) then return true end end
   return not h:find(".", 1, true)   -- a bare host name on the LAN
 end
@@ -211,10 +230,15 @@ function M.parse_url(u)
   if not scheme then return nil, "Use https:// for webhooks, or turso://, libsql:// or https:// for databases." end
   scheme = scheme:lower()
   local host, port, path = rest:match("^([%w%.%-]+):?(%d*)(/?.*)$")
-  if not host or host == "" then host, port, path = rest:match("^(%[[%x:]+%]):?(%d*)(/?.*)$") end
+  if not host or host == "" then host, port, path = rest:match("^(%[[%x:%.]+%]):?(%d*)(/?.*)$") end
   if not host or host == "" then return nil, "Add the server name after https://." end
   if path ~= "" and path:sub(1, 1) ~= "/" then return nil, "Check the server name and port." end
-  return scheme, host, tonumber(port), path ~= "" and path or "/"
+  local portn
+  if port ~= "" then
+    portn = tonumber(port)
+    if not portn or portn < 1 or portn > 65535 then return nil, "Use a port between 1 and 65535." end
+  end
+  return scheme, host, portn, path ~= "" and path or "/"
 end
 
 -- Test and save accept the same database URLs. Keep the original URL in the

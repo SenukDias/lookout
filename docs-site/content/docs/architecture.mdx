@@ -14,7 +14,7 @@ lookoutd.lua (one long-running process, root) ───────────�
   ──▶ history in data dir (hist.json, days/*.json)   ──▶ optional cloud sync queue
 ```
 
-The Wi-Fi probe can use local `iwinfo` on ubus if `hostapd` is unavailable, before falling back to `iw`. While the Wi-Fi coverage view is active, `lookoutd.lua` writes a 1-second local station snapshot (`wifi-live.json`) so the unprivileged web server can show live signal strength without extra `ubus` permissions. Packaged builds stamp each HTML page with its build version (`lookout-version`) and content hashes on every script and stylesheet; if a browser or reverse proxy serves a stale page after an upgrade, the dashboard reloads once to fetch the current assets.
+The Wi-Fi probes support 2.4 GHz, 5 GHz, and 6 GHz radios (through IEEE 802.11be / Wi-Fi 7) and can use local `iwinfo` on ubus if `hostapd` is unavailable, before falling back to `iw`. While the Wi-Fi coverage view is active, `lookoutd.lua` writes a 1-second local station snapshot (`wifi-live.json`) so the unprivileged web server can show live signal strength without extra `ubus` permissions. Packaged builds stamp each HTML page with its build version (`lookout-version`) and content hashes on every script and stylesheet; if a browser or reverse proxy serves a stale page after an upgrade, the dashboard reloads once to fetch the current assets.
 
 ## Device recognition
 
@@ -24,9 +24,18 @@ Standard builds include a compact manufacturer list. For a larger build, set `LO
 
 ## Resource footprint
 
+When the dashboard is closed, the collector keeps recording traffic and performance history.
+It builds a new dashboard snapshot only while someone is viewing it. Completed graph bars
+and events can be reused across refreshes. Current traffic totals still update on every sample.
+The collector loads the data map when its database is present and starts monitoring access
+points when you configure one or confirm a peer.
+
+Packaged builds remove comments and indentation from eligible scripts and styles before
+calculating their content hashes. This reduces the space needed on flash.
+
 - **Memory**: About 4 MB RSS for `lookoutd.lua`.
 - **CPU**: Under 2% of one core while the dashboard is open.
-- **Sampling interval**: 2 seconds while someone is viewing the dashboard, relaxing to 10 seconds when idle.
+- **Sampling interval**: 2 seconds while someone is viewing the dashboard, relaxing to 10 seconds when idle. Loop intervals, throughput rates, and HTTP/process deadlines use a monotonic `/proc/uptime` clock so NTP or wall-clock jumps do not skew them.
 - **Flash writes**: History flushes to disk every 30 minutes and on a clean stop to minimize flash wear.
 
 ## Repository layout
@@ -34,10 +43,10 @@ Standard builds include a compact manufacturer list. For a larger build, set `LO
 | Path | Role |
 | --- | --- |
 | `router/lookoutd.lua` | Root collector daemon: 2 s / 10 s loop, history aggregation, events, and `state.json` (schema v2). |
-| `router/lib/lookout/` | Modular Lua libraries: `sys.lua` (all OS access), `probes/`, `analytics/`, `doctor.lua`, `profiles/`, `vendor/`, `spool.lua`, `actions.lua`, `remote/`, and `vpn/`. |
+| `router/lib/lookout/` | Modular Lua libraries: `sys.lua` (all OS access, monotonic clock, strict HTTP framing), `uci.lua` (shared UCI and `/proc/net/route` parsers), `util.lua` (endianness-aware decoding, counter deltas, IPv6 normalization), `probes/`, `analytics/`, `doctor.lua`, `profiles/`, `vendor/`, `spool.lua`, `actions.lua`, `remote/`, and `vpn/`. |
 | `router/cli.lua` | Implementation of the `lookout` CLI. |
-| `router/api.lua` | Authenticated JSON API consumed by the web UI. |
-| `router/www/` | Plain HTML, CSS, and JavaScript dashboard assets with no frontend build step. |
+| `router/api.lua` | Authenticated JSON API consumed by the web UI (resolves IPv4, IPv6, and IPv4-mapped IPv6 viewers). |
+| `router/www/` | Plain HTML, CSS, and JavaScript dashboard assets with no frontend build step and zero external font or CDN requests. |
 | `packaging/` | OpenWrt package manifests (`lookout`, `luci-app-lookout`) and standalone install scripts. |
 | `worker/` | Optional Cloudflare Worker for 3- and 12-month history. |
 | `dev/` | Local mock server, test runners, fixture tools, and package build scripts. |

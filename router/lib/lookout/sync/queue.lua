@@ -44,8 +44,6 @@
 --   layout()                table layout of the first libsql sink (1 or 2)
 local sys = require "lookout.sys"
 local json = sys.json
-local LV = require "lookout.sync.levels"
-local SINKS = require "lookout.sync.sinks"
 local now, readf, writef = sys.now, sys.readf, sys.writef
 
 local M = { OUTBOX_CAP = 16e6, SPILL_ROWS = 2000, SAMPLE_ROWS = 5, MAXBACKOFF = 3600 }
@@ -64,7 +62,18 @@ local UPN, UPB = 0, 0
 
 local function vbytes(r) local n = 0; for i = 1, r.n do local v = r[i]; n = n + (v == nil and 4 or #tostring(v)) + 3 end; return n + 2 end
 
+local function lv() return require "lookout.sync.levels" end
+local function sinks_mod() return require "lookout.sync.sinks" end
 local function mod(typ) if typ == "libsql" then return require "lookout.sync.sink_libsql" elseif typ == "webhook" then return require "lookout.sync.sink_webhook" end end
+local function unload_idle_sync()
+  if M.SYNC or sys.replay then return end
+  package.loaded["lookout.sync.sinks"] = nil
+  package.loaded["lookout.sync.https"] = nil
+  package.loaded["lookout.sync.levels"] = nil
+  package.loaded["lookout.sync.sink_libsql"] = nil
+  package.loaded["lookout.sync.sink_webhook"] = nil
+  package.loaded["lookout.sync.libsql"] = nil
+end
 local privacy
 
 function M.init(L)
@@ -81,6 +90,7 @@ function M.init(L)
   last_start = nil
   SETTINGS = { queue_mb = 4, queue_persist = false }
   if OBS then
+    local SINKS = sinks_mod()
     local okS, st = pcall(SINKS.settings, cfg); if okS then SETTINGS = st end
     CTX = { cfg = cfg, run = RUN, data = cfg.data_dir, base = cfg.base, scriptenv = L.SCRIPTENV or "", persist = SETTINGS.queue_persist }
     local ok, list = pcall(SINKS.list, cfg)
@@ -96,6 +106,7 @@ function M.init(L)
   M.SYNC, M.OBS = #PUSH > 0, OBS
   M.QDIR = PUSH[1] and PUSH[1].outbox or (RUN .. "/q")
   for _, o in ipairs(PUSH) do sys.exec("mkdir -p " .. o.outbox); lowered(o) end
+  unload_idle_sync()
 end
 
 -- the sinks changed (Settings, `lookout sync migrate`; <run>/sync.reload): keep the cursor and
@@ -104,6 +115,7 @@ function M.reload(L)
   if not OBS then return end
   local old = {}
   for _, o in ipairs(PUSH) do old[o.id] = o end
+  local SINKS = sinks_mod()
   local okS, st = pcall(SINKS.settings, CFG); if okS then SETTINGS = st end
   local ok, list = pcall(SINKS.list, CFG)
   local new = {}
@@ -124,6 +136,7 @@ function M.reload(L)
   M.QDIR = PUSH[1] and PUSH[1].outbox or (RUN .. "/q")
   if not M.SYNC then for k in pairs(UP) do UP[k] = {} end; UPN, UPB = 0, 0 end
   trim()
+  unload_idle_sync()
 end
 
 ------------------------------------------------------------------ observation (preview, estimate)
@@ -160,11 +173,12 @@ end
 -- (outboxes from before it, and a full sink never writes one: a turso.env queue is unchanged).
 -- When a sink's level goes down, what it already serialised at the higher level is deleted
 -- unsent (the rows were cut for the old level; they cannot be cut again).
-local function outlevel(o) return LV.norm((readf(o.outbox .. "/level") or ""):match("%a+")) or "full" end
+local function outlevel(o) return lv().norm((readf(o.outbox .. "/level") or ""):match("%a+")) or "full" end
 local function setlevel(o, l)
   if l == "full" then sys.remove(o.outbox .. "/level") else writef(o.outbox .. "/level", l .. "\n") end
 end
 function lowered(o)
+  local LV = lv()
   local was, want = outlevel(o), LV.norm(o.s.level) or "totals"
   if LV.RANK[was] <= LV.RANK[want] then return end
   local n = 0
@@ -178,6 +192,7 @@ M.lowered = lowered
 local function take(o)
   if o.cursor >= SEQ then return end
   o:prepare()
+  local LV = lv()
   local room = M.OUTBOX_CAP - dirbytes(o.outbox)
   for _, b in ipairs(RING) do
     if b.seq > o.cursor then
@@ -224,7 +239,7 @@ end
 -- finished days for the `days` table: { { day = "YYYY-MM-DD", j = <full JSON text>, ts = "<unix>" } }
 function M.days(list)
   if not OBS or #list == 0 then return end
-  local nb = 0
+  local nb, LV = 0, lv()
   for _, d in ipairs(list) do
     nb = nb + #d.j + 40
     observe("days", 1, #d.j + 40)
@@ -234,7 +249,10 @@ function M.days(list)
       observe("days_totals", 1, #json.stringify(LV.day("totals", rec)) + 40)
     end
   end
-  if not M.SYNC then return end
+  if not M.SYNC then
+    unload_idle_sync()
+    return
+  end
   push({ kind = "days", ms = now() * 1000, days = list, nrows = #list, bytes = nb })
 end
 
@@ -318,13 +336,13 @@ function M.erase(mac, keys, day)
       b.always = b.nrows > 0 and b.always
     end
   end
-  local libsql = require "lookout.sync.libsql"
-  local webhook = mod("webhook")
+  local libsql, webhook
   local function scrub(p)
     local v = sys.loadjson(p, nil)
     if not v then return false end
     local changed = false
     if v.requests then
+      libsql = libsql or require("lookout.sync.libsql")
       for i = #v.requests, 1, -1 do
         local r = v.requests[i]
         if r.type == "execute" then
@@ -337,6 +355,7 @@ function M.erase(mac, keys, day)
       if #v.requests == 1 then return sys.remove(p) end
       return writef(p, json.stringify(v))
     elseif v.tables then
+      webhook = webhook or mod("webhook")
       local b = { kind = "rows", order = {}, tables = {} }
       for tbl, t in pairs(v.tables) do
         if tbl == "days" then
@@ -438,7 +457,7 @@ function M.layout()
   for _, o in ipairs(PUSH) do if o.layout then return o:layout() end end
   return require("lookout.sync.libsql").local_layout(CFG)
 end
-M.sq = require("lookout.sync.sink_libsql").sq
+function M.sq(v) return require("lookout.sync.sink_libsql").sq(v) end
 
 local function held_rows(o) local n = 0; for _, b in ipairs(RING) do if b.seq > o.cursor then n = n + b.nrows end end; return n end
 

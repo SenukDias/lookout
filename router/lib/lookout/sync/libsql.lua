@@ -81,6 +81,13 @@ function M.conf(cfg)
 end
 
 M.TIMEOUT_S = 30   -- one request; the collector waits for sync_test and the upgrade
+M.MAX_BYTES = 4 * 1024 * 1024   -- history() can ask a self-hosted libSQL for up to 400 days of JSON
+
+local function ca_arg()
+  if sys.exists("/etc/ssl/certs/ca-certificates.crt") then return "-CAfile /etc/ssl/certs/ca-certificates.crt" end
+  if sys.exists("/etc/ssl/cert.pem") then return "-CAfile /etc/ssl/cert.pem" end
+  return "-CApath /etc/ssl/certs"
+end
 
 M.parse_http = HTTPS.parse_http
 
@@ -90,13 +97,21 @@ function M.post(c, req)
   if c.url:match("^http://") then
     local h = { ["Content-Type"] = "application/json" }
     if c.token and c.token ~= "" then h.Authorization = "Bearer " .. c.token end
-    status, resp = sys.http(c.url .. "/v2/pipeline", { method = "POST", headers = h, body = body, timeout = 30 })
+    status, resp = sys.http(c.url .. "/v2/pipeline", { method = "POST", headers = h, body = body, timeout = 30, max_bytes = M.MAX_BYTES })
     if not status then return nil, resp end
   else
     local host, port, prefix = c.url:match("^https://([%w%.%-]+):?(%d*)(/?[^%s]*)$")
+    local v6 = false
+    if not host and c.url:match("^https://%[") then
+      host, port, prefix = c.url:match("^https://%[([%x:%.]+)%]:?(%d*)(/?[^%s]*)$")
+      v6 = host ~= nil
+    end
     if not host then return nil, "bad_url" end
+    local portn = port ~= "" and tonumber(port) or 443
+    if not portn or portn < 1 or portn > 65535 then return nil, "bad_url" end
+    local hhost = v6 and ("[" .. host .. "]") or host
     local h = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. (c.token or "") }
-    status, resp = HTTPS.post(c, host, tonumber(port) or 443, prefix .. "/v2/pipeline", h, body, M.TIMEOUT_S)
+    status, resp = HTTPS.post(c, hhost, portn, prefix .. "/v2/pipeline", h, body, M.TIMEOUT_S, M.MAX_BYTES)
     if not status then return nil, resp end
   end
   if status ~= 200 then return nil, "http_" .. tostring(status) end

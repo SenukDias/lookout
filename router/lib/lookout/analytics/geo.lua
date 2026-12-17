@@ -18,6 +18,10 @@ local LANS = require "lookout.lans"
 local ISP = require "lookout.isp"
 local US = require "lookout.analytics.using"
 local dns, ct = DNS.dns, US.ct
+local floor, min = math.floor, math.min
+local sbyte, ssub, smatch, sfind = string.byte, string.sub, string.match, string.find
+local tconcat, tsort = table.concat, table.sort
+local tonumber, pairs, ipairs, next, type, pcall, error = tonumber, pairs, ipairs, next, type, pcall, error
 
 local M = {}
 local L, cfg, INS, insq
@@ -33,42 +37,64 @@ function M.init(L_) L, cfg = L_, L_.cfg; INS, insq = I.INS, I.q; if cfg.home_cc 
 -- INS.now holds the same for the last interval only.
 -- The file is not loaded: geoinit() reads the header (country and owner names, where each
 -- section starts) and keeps the file open; gfind() binary-searches a section with seek + read
--- through a small page cache (PAGES pages of PAGE bytes), and where() caches answers per address.
+-- through a small page cache, and where() caches answers per address. Both keep two generations
+-- (PAGES pages of PAGE bytes and CACHE addresses per generation), promoting hits from the older one.
 -- About 40 small reads per uncached lookup instead of 5 MB held in the collector (plan 9.4).
-M.PAGE, M.PAGES, M.CACHE = 4096, 64, 4096
+M.PAGE, M.PAGES = 4096, 64
+M.CACHE = sys.low_mem == true and 512 or 4096
+M.TREE_DEPTH = sys.low_mem == true and 6 or 8
 
--- where geo.bin is: the data dir (`lookout geo update` puts it there), else next to the program
--- (installs from before phase 8). nil when neither exists.
-function M.path(c)
-  c = c or cfg
-  for _, d in ipairs({ c.data_dir or false, c.snapshot_dir or false, c.base or false }) do   -- false, not nil: ipairs stops at a hole
-    if d then local p = d .. "/geo.bin"; if sys.exists(p) then return p end end
+function M.path(c) return ISP.geo_path(c or cfg) end
+
+local function u16s(b) local a, c = sbyte(b, 1, 2); return a * 256 + c end
+local function u32s(b, i) i = i or 1; local a, c, d, e = sbyte(b, i, i + 3); return ((a * 256 + c) * 256 + d) * 256 + e end
+
+local function get_page(g, pg)
+  local pages = g.pages
+  local page = pages[pg]
+  if page then return page end
+  local old = g.pages_old
+  page = old and old[pg]
+  if not page then
+    local ps = M.PAGE
+    if not g.f:seek("set", pg * ps) then return nil end
+    page = g.f:read(ps) or ""
   end
-  return nil
+  if g.npages >= M.PAGES then
+    g.pages_old, pages, g.npages = pages, {}, 0
+    g.pages = pages
+  end
+  pages[pg] = page; g.npages = g.npages + 1
+  return page
 end
-
-local function u16s(b) local a, c = b:byte(1, 2); return a * 256 + c end
-local function u32s(b, i) i = i or 1; local a, c, d, e = b:byte(i, i + 3); return ((a * 256 + c) * 256 + d) * 256 + e end
 
 -- n bytes at file offset off (0-based), through the page cache
 local function read_at(g, off, n)
-  local out, need = {}, n
+  local ps = M.PAGE
+  local pg = floor(off / ps)
+  local page = get_page(g, pg)
+  if not page then return nil end
+  local i = off - pg * ps + 1
+  local plen = #page
+  if i + n - 1 <= plen then
+    return ssub(page, i, i + n - 1)
+  end
+  if i > plen then return nil end
+  local out = { ssub(page, i) }
+  local got = plen - i + 1
+  local need = n - got
+  off = off + got
   while need > 0 do
-    local pg = math.floor(off / M.PAGE)
-    local page = g.pages[pg]
-    if not page then
-      if g.npages >= M.PAGES then g.pages, g.npages = {}, 0 end
-      if not g.f:seek("set", pg * M.PAGE) then return nil end
-      page = g.f:read(M.PAGE) or ""
-      g.pages[pg] = page; g.npages = g.npages + 1
-    end
-    local i = off - pg * M.PAGE + 1
-    local chunk = page:sub(i, i + need - 1)
+    pg = floor(off / ps)
+    page = get_page(g, pg)
+    if not page then return nil end
+    i = off - pg * ps + 1
+    local chunk = ssub(page, i, i + need - 1)
     if chunk == "" then return nil end
     out[#out + 1] = chunk
     need, off = need - #chunk, off + #chunk
   end
-  return table.concat(out)
+  return tconcat(out)
 end
 M.read_at = read_at
 
@@ -83,9 +109,9 @@ function M.geoinit()
   local function rd(n) local b = f:read(n); if not b or #b < n then error("geo.bin is cut short") end; return b end
   local n = u16s(rd(2))
   local ccs = n > 0 and rd(n * 2) or ""
-  for i = 0, n - 1 do g.cc[i] = ccs:sub(i * 2 + 1, i * 2 + 2) end
+  for i = 0, n - 1 do g.cc[i] = ssub(ccs, i * 2 + 1, i * 2 + 2) end
   n = u16s(rd(2))
-  for i = 0, n - 1 do local l = rd(1):byte(); g.org[i] = l > 0 and rd(l) or "" end
+  for i = 0, n - 1 do local l = sbyte(rd(1)); g.org[i] = l > 0 and rd(l) or "" end
   for k = 1, 4 do
     local w = k <= 2 and 4 or 8
     n = u32s(rd(4))
@@ -100,40 +126,109 @@ end
 function M.gfind(k, hi, lo)
   local g = insq.geo; local x = g.sec[k]; local a, b = 1, x.n
   if b < 1 then return 0 end
-  local function rec(m)
-    local r = read_at(g, x.st + (m - 1) * x.w, x.w); if not r then return nil end
-    return u32s(r, 1), x.w == 8 and u32s(r, 5) or 0
+  local st, w, ps = x.st, x.w, M.PAGE
+  local thi = x.thi
+  if not thi then
+    thi = {}; x.thi = thi
+    if w == 8 then x.tlo = {} end
   end
+  local tlo = x.tlo
+  local max_depth = sys.low_mem == true and 6 or M.TREE_DEPTH
+  local depth = 0
   while a < b do
-    local m = math.floor((a + b + 1) / 2)
-    local h, l = rec(m); if not h then return 0 end
-    local le = h < hi or (h == hi and (x.w == 4 or l <= lo))
-    if le then a = m else b = m - 1 end
+    local m = floor((a + b + 1) * 0.5)
+    depth = depth + 1
+    local h, l
+    if depth <= max_depth then
+      h = thi[m]
+      if h then l = w == 8 and tlo[m] or 0 end
+    end
+    if not h then
+      local off = st + (m - 1) * w
+      local pg = floor(off / ps)
+      local page = g.pages[pg] or get_page(g, pg)
+      if not page then return 0 end
+      local i = off - pg * ps + 1
+      if i + w - 1 <= #page then
+        local b1, b2, b3, b4 = sbyte(page, i, i + 3)
+        h = ((b1 * 256 + b2) * 256 + b3) * 256 + b4
+        if w == 8 then
+          local b5, b6, b7, b8 = sbyte(page, i + 4, i + 7)
+          l = ((b5 * 256 + b6) * 256 + b7) * 256 + b8
+        else
+          l = 0
+        end
+      else
+        local r = read_at(g, off, w)
+        if not r or #r < w then return 0 end
+        h = u32s(r, 1); l = w == 8 and u32s(r, 5) or 0
+      end
+      if depth <= max_depth then
+        thi[m] = h
+        if w == 8 then tlo[m] = l end
+      end
+    end
+    if h < hi or (h == hi and (w == 4 or l <= lo)) then a = m else b = m - 1 end
   end
-  local h, l = rec(a); if not h then return 0 end
-  if h > hi or (h == hi and x.w == 8 and l > lo) then return 0 end
-  local v = read_at(g, x.va + a - 1, 1)
-  return v and v:byte() or 0
+  if a == 1 then
+    local h, l = x.h1, x.l1
+    if not h then
+      local off = st
+      local pg = floor(off / ps)
+      local page = g.pages[pg] or get_page(g, pg)
+      if not page then return 0 end
+      local i = off - pg * ps + 1
+      if i + w - 1 <= #page then
+        local b1, b2, b3, b4 = sbyte(page, i, i + 3)
+        h = ((b1 * 256 + b2) * 256 + b3) * 256 + b4
+        if w == 8 then
+          local b5, b6, b7, b8 = sbyte(page, i + 4, i + 7)
+          l = ((b5 * 256 + b6) * 256 + b7) * 256 + b8
+        else
+          l = 0
+        end
+      else
+        local r = read_at(g, off, w)
+        if not r or #r < w then return 0 end
+        h = u32s(r, 1); l = w == 8 and u32s(r, 5) or 0
+      end
+      x.h1, x.l1 = h, l
+    end
+    if h > hi or (h == hi and w == 8 and l > lo) then return 0 end
+  end
+  local voff = x.va + a - 1
+  local vpg = floor(voff / ps)
+  local vpage = g.pages[vpg] or get_page(g, vpg)
+  if not vpage then return 0 end
+  return sbyte(vpage, voff - vpg * ps + 1) or 0
 end
-function M.where(ip)
-  local g = insq.geo; if not g then return nil end
-  local c = g.cache[ip]; if c then return c[1], c[2] end
+local function lookup(g, ip)
   local cc, og
-  local a, b, c3, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+  local a, b, c3, d = smatch(ip, "^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
   if a then
     local v = ((tonumber(a) * 256 + tonumber(b)) * 256 + tonumber(c3)) * 256 + tonumber(d)
     cc, og = M.gfind(1, v, 0), M.gfind(2, v, 0)
   elseif #ip == 39 then
     -- 16-bit halves: this Lua's tonumber(x, 16) saturates above 2^31
-    local h1, h2, h3, h4 = tonumber(ip:sub(1, 4), 16), tonumber(ip:sub(6, 9), 16), tonumber(ip:sub(11, 14), 16), tonumber(ip:sub(16, 19), 16)
+    local h1, h2, h3, h4 = tonumber(ssub(ip, 1, 4), 16), tonumber(ssub(ip, 6, 9), 16), tonumber(ssub(ip, 11, 14), 16), tonumber(ssub(ip, 16, 19), 16)
     if not (h1 and h2 and h3 and h4) then return nil end
     local hi, lo = h1 * 65536 + h2, h3 * 65536 + h4
     cc, og = M.gfind(3, hi, lo), M.gfind(4, hi, lo)
   else return nil end
-  cc, og = g.cc[cc] or "--", g.org[og] or ""
-  if g.nc >= M.CACHE then g.cache, g.nc = {}, 0 end
-  g.cache[ip] = { cc, og }; g.nc = g.nc + 1
-  return cc, og
+  return { g.cc[cc] or "--", g.org[og] or "" }
+end
+function M.where(ip)
+  local g = insq.geo; if not g then return nil end
+  local c = g.cache[ip]
+  if not c then
+    c = (g.cache_old and g.cache_old[ip]) or lookup(g, ip)
+    if not c then return nil end
+    local cap = M.CACHE
+    if sys.low_mem == true and cap > 512 then cap = 512 end
+    if g.nc >= cap then g.cache_old, g.cache, g.nc = g.cache, {}, 0 end
+    g.cache[ip] = c; g.nc = g.nc + 1
+  end
+  return c[1], c[2]
 end
 
 -- the home country: config (home_cc), else the registry country of the WAN's public addresses
@@ -153,7 +248,10 @@ function M.sethome(wan)
 end
 -- the provider's own network as geo.bin names it: config (isp_org), else the detected provider
 local function isporg() local o = cfg.isp_org; if o and o ~= "" then return o end; return L.isp_auto or false end   -- false: never equal to a missing owner
-function M.pfx(ip) return ip:match("^(%d+%.%d+%.%d+)%.") or ip:sub(1, 14) end
+function M.pfx(ip)
+  if sfind(ip, ":", 1, true) then return ssub(ip, 1, 14) end
+  return smatch(ip, "^(%d+%.%d+%.%d+)%.") or ssub(ip, 1, 14)
+end
 -- Traffic counted while its server was still unchecked goes to "Couldn't place" (?M). G.w keeps,
 -- per server prefix, how much that was (in total, per device and per app) so that once the server
 -- is placed the bytes move to the right country. Today only, at most 300 servers.
@@ -167,17 +265,18 @@ function M.wadd(G, pf, og, mac, app, v)
   w.b = w.b + v; w.d[mac] = (w.d[mac] or 0) + v
   if app then w.a[app] = (w.a[app] or 0) + v end
 end
+local function mv(mf, kf, mt, kt, v)
+  if not mf or not mt then return end
+  local x = (mf[kf] or 0) - v; mf[kf] = x > 0.5 and x or nil; mt[kt] = (mt[kt] or 0) + v
+end
 function M.wfix(G)
   local W = G.w; if not W then insq.wcount = 0; return end
-  local function mv(mf, kf, mt, kt, v)
-    if not mf or not mt then return end
-    local x = (mf[kf] or 0) - v; mf[kf] = x > 0.5 and x or nil; mt[kt] = (mt[kt] or 0) + v
-  end
+  local isp_org, home, pr = isporg(), insq.home, insq.pr
   local n = 0
   for pf, w in pairs(W) do
-    local e = insq.pr[pf]
+    local e = pr[pf]
     if e and e.cc then
-      local cc, b, air = e.cc, w.b or 0, w.o == isporg() and e.cc == insq.home
+      local cc, b, air = e.cc, w.b or 0, w.o == isp_org and e.cc == home
       mv(G.c, "?M", G.c, cc, b); mv(G.sr, "wait", G.sr, e.src, b)
       if air then G.ai = (G.ai or 0) + b end
       for mac, v in pairs(w.d or {}) do local dg = G.dg[mac]
@@ -193,39 +292,62 @@ function M.wfix(G)
   end
   insq.wcount = n
 end
+local function add(m, k, v) m[k] = (m[k] or 0) + v end
+local function rnd(m)
+  for k, v in pairs(m) do
+    local tv = type(v)
+    if tv == "table" then rnd(v)
+    elseif tv == "number" and k ~= "t" and k ~= "v" then m[k] = floor(v + 0.5) end
+  end
+end
+local function cmp_top(a, c) return a[2] > c[2] end
 function M.step(t)
   local b = insq.gb; insq.gb = nil
   if not insq.geo or not b or not ct.dl then return end
   local d = I.day(t)
   local G = d.geo; if not G or G.v ~= 2 then G = { v = 2, c = {}, o = {}, ca = {}, dg = {}, sr = {} }; d.geo = G end
-  local N = { c = {}, o = {}, ca = {}, dg = {}, sr = {}, t = math.floor(t) }
-  local function add(m, k, v) m[k] = (m[k] or 0) + v end
-  local tp, tx = {}, {}
+  local N = { c = {}, o = {}, ca = {}, dg = {}, sr = {}, t = floor(t) }
+  local tp, tx, pfc = {}, {}, {}
+  local where_fn, pfx_fn, place_fn = M.where, M.pfx, GP.place
+  local isp_org, home, pb_map, dl_map = isporg(), insq.home, insq.pb, ct.dl
+  local lans_key = LANS.key
   for mac, n in pairs(b) do
-    local l = n >= 1000 and ct.dl[LANS.key(L, mac) or ""]
+    local l = n >= 1000 and dl_map[lans_key(L, mac) or ""]
     if l and #l > 0 then
       local grp, ng = {}, 0
-      for _, x in ipairs(l) do local q = grp[x[2]]; if not q then q = {}; grp[x[2]] = q; ng = ng + 1 end; q[#q + 1] = x end
-      local dg = G.dg[mac] or { c = {}, o = {} }; G.dg[mac] = dg
-      local ng2 = N.dg[mac] or { c = {}, o = {} }; N.dg[mac] = ng2
+      for i = 1, #l do
+        local x = l[i]
+        local gk = x[2]
+        local q = grp[gk]
+        if not q then q = {}; grp[gk] = q; ng = ng + 1 end
+        q[#q + 1] = x
+      end
+      local dg = G.dg[mac]; if not dg then dg = { c = {}, o = {} }; G.dg[mac] = dg end
+      local ng2 = N.dg[mac]; if not ng2 then ng2 = { c = {}, o = {} }; N.dg[mac] = ng2 end
+      local n_ng = n / ng
       for _, q in pairs(grp) do
-        local share = n / ng / #q
-        for _, x in ipairs(q) do
-          local cc, og = M.where(x[1])
+        local share = n_ng / #q
+        for i = 1, #q do
+          local x = q[i]
+          local ip = x[1]
+          local cc, og = where_fn(ip)
           if cc then
-            local pf = M.pfx(x[1]); local pb = insq.pb[pf]
-            if pb then pb[2] = pb[2] + share; pb[3] = t else insq.pb[pf] = { x[1], share, t }; insq.npb = insq.npb + 1 end
-            local src; cc, src = GP.place(pf, cc, og)
-            tp[pf] = (tp[pf] or 0) + share; if not tx[pf] or x[3] then tx[pf] = x end
+            local pf = pfc[ip]
+            if not pf then pf = pfx_fn(ip); pfc[ip] = pf end
+            local pb = pb_map[pf]
+            if pb then pb[2] = pb[2] + share; pb[3] = t else pb_map[pf] = { ip, share, t }; insq.npb = insq.npb + 1 end
+            local src; cc, src = place_fn(pf, cc, og)
+            local app = x[3]
+            tp[pf] = (tp[pf] or 0) + share; if not tx[pf] or app then tx[pf] = x end
             add(G.sr, src, share); add(N.sr, src, share)
-            if src == "wait" then M.wadd(G, pf, og, mac, x[3], share) end
-            if og == isporg() and cc == insq.home then add(G, "ai", share); add(N, "ai", share); add(dg, "ai", share); add(ng2, "ai", share) end
+            if src == "wait" then M.wadd(G, pf, og, mac, app, share) end
+            if og == isp_org and cc == home then add(G, "ai", share); add(N, "ai", share); add(dg, "ai", share); add(ng2, "ai", share) end
             og = og ~= "" and og or "~"
             add(G.c, cc, share); add(G.o, og, share); add(dg.c, cc, share); add(dg.o, og, share)
             add(N.c, cc, share); add(N.o, og, share); add(ng2.c, cc, share); add(ng2.o, og, share)
-            if x[3] then
-              local ca = G.ca[cc] or {}; G.ca[cc] = ca; add(ca, x[3], share)
-              local cn = N.ca[cc] or {}; N.ca[cc] = cn; add(cn, x[3], share)
+            if app then
+              local ca = G.ca[cc]; if not ca then ca = {}; G.ca[cc] = ca end; add(ca, app, share)
+              local cn = N.ca[cc]; if not cn then cn = {}; N.ca[cc] = cn end; add(cn, app, share)
             end
           end
         end
@@ -233,16 +355,17 @@ function M.step(t)
     end
   end
   M.wfix(G)
-  local function rnd(m) for k, v in pairs(m) do if type(v) == "table" then rnd(v) elseif type(v) == "number" and k ~= "t" and k ~= "v" then m[k] = math.floor(v + 0.5) end end end
   -- the busiest servers right now, with how each was placed, so the page can show its work
   local l = {}; for pf, v in pairs(tp) do l[#l + 1] = { pf, v } end
-  table.sort(l, function(a, c) return a[2] > c[2] end)
+  tsort(l, cmp_top)
   N.top = {}
-  for x = 1, math.min(12, #l) do
-    local pf, e, y = l[x][1], insq.pr[l[x][1]], tx[l[x][1]]
-    local reg, og = M.where(y[1])
-    local cc, src = GP.place(pf, reg or "--", og or "")
-    N.top[x] = { d = dns.name(y[1]) or y[1], a = y[3], s = l[x][2], cc = cc, h = src, ms = e and e.mm and math.floor(e.mm * 10 + .5) / 10,
+  local pr = insq.pr
+  for x = 1, min(12, #l) do
+    local pf = l[x][1]
+    local e, y = pr[pf], tx[pf]
+    local reg, og = where_fn(y[1])
+    local cc, src = place_fn(pf, reg or "--", og or "")
+    N.top[x] = { d = dns.name(y[1]) or y[1], a = y[3], s = l[x][2], cc = cc, h = src, ms = e and e.mm and floor(e.mm * 10 + .5) / 10,
       k = e and (e.hcc and e.hcode or e.rcc and e.rcode) or nil, o = og ~= "" and og or nil }
   end
   rnd(G); rnd(N)

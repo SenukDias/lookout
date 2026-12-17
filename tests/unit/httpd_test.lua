@@ -64,6 +64,12 @@ T.test("httpd: a long request line, a long header, too many headers are refused"
   T.match((serve(d, "GET / HTTP/1.0\r\n" .. table.concat(many, "\r\n") .. "\r\n\r\n")), "^HTTP/1.0 431")
   -- no line end at all (a stream of bytes) stops at the line limit too
   T.match((serve(d, string.rep("G", 20000))), "^HTTP/1.0 414")
+  -- RFC 9112 framing guards: Transfer-Encoding, invalid Content-Length, HTTP/1.1 Host, truncated body
+  T.match((serve(d, "GET / HTTP/1.1\r\n\r\n")), "^HTTP/1%.[01] 400", "HTTP/1.1 without Host")
+  T.match((serve(d, "POST /api/x?op=login HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")), "^HTTP/1%.[01] 501", "Transfer-Encoding rejected")
+  T.match((serve(d, "POST /api/x?op=login HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\nhello")), "^HTTP/1%.[01] 400", "TE+CL conflict rejected")
+  T.match((serve(d, "POST /api/x?op=login HTTP/1.0\r\nContent-Length: 12abc\r\n\r\nhello")), "^HTTP/1%.[01] 400", "invalid Content-Length rejected")
+  T.match((serve(d, "POST /api/x?op=login HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: 20\r\n\r\n{\"key\":\"k3y\"}")), "^HTTP/1%.[01] 400", "truncated POST body rejected")
 end)
 
 T.test("httpd: a client that stops sending the head is cut off after the deadline", function()
@@ -140,4 +146,16 @@ T.test("httpd: HTTP/1.1 keep-alive serves multiple requests and gzips static ass
   local r2 = rest:sub(cl1 + 1)
   T.match(r2, "^HTTP/1%.1 404 Not Found", "second response on same keep-alive socket")
   T.match(r2, "\r\nConnection: close\r\n")
+end)
+
+T.test("httpd: rejects non-POST requests with nonzero Content-Length and closes keep-alive (RFC 9112 §9.3)", function()
+  local d = bundle()
+  local smuggled = "GET /index.html HTTP/1.1\r\nHost: x\r\n\r\n"
+  for _, meth in ipairs({ "GET", "HEAD" }) do
+    local req = meth .. " /index.html HTTP/1.1\r\nHost: x\r\nContent-Length: " .. #smuggled .. "\r\n\r\n" .. smuggled
+    local out = serve(d, req)
+    T.match(out, "^HTTP/1%.1 400 Bad Request\r\n", meth .. " with body -> 400")
+    T.match(out, "\r\nConnection: close\r\n", meth .. " with body closes connection")
+    T.ok(not out:find("HTTP/1%.1 200", 1, true), meth .. " body not parsed as second request")
+  end
 end)

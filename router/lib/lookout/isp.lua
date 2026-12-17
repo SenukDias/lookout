@@ -21,6 +21,16 @@ M.V6 = {
 -- and the domain of their PPPoE logins
 M.REALMS = { ["airtelbroadband.in"] = "Airtel" }
 
+-- where geo.bin is: the data dir (`lookout geo update` puts it there), else next to the program
+-- (installs from before phase 8). nil when neither exists.
+function M.geo_path(c)
+  local sys = require "lookout.sys"
+  for _, d in ipairs({ c.data_dir or false, c.snapshot_dir or false, c.base or false }) do   -- false, not nil: ipairs stops at a hole
+    if d then local p = d .. "/geo.bin"; if sys.exists(p) then return p end end
+  end
+  return nil
+end
+
 function M.public4(ip)
   if type(ip) ~= "string" then return false end
   local a, b = ip:match("^(%d+)%.(%d+)%.%d+%.%d+$")

@@ -3,7 +3,7 @@ title: Dashboard tour
 description: Overview of every view in the Lookout interface and what each feature needs from your router.
 ---
 
-Lookout organizes network telemetry into focused views. Use the **redact** button in the top header to blur addresses, device names, and domains before sharing screenshots.
+Lookout organizes network telemetry into focused views and loads completely offline using system fonts with no external font or CDN requests. Use the **redact** button in the top header to blur addresses, device names, domains, and generated setup keys before sharing screenshots.
 
 ## Monitoring views
 
@@ -19,7 +19,7 @@ A DNS health warning appears when the resolver keeps answering lookups but no ne
 
 ### Devices
 
-Filter devices by status, Wi-Fi band, or type. Search by name, manufacturer, model, type, IP, MAC, or active app. Choose **Most traffic**, **Name A–Z**, or **Last seen** to sort the list. Open the Devices options menu and choose **Download shown devices (CSV)** to export the filtered list in the displayed order. Your current device carries a **You** badge.
+Filter devices by status, Wi-Fi band, or type. Search by name, manufacturer, model, type, IP, MAC, or active app. Choose **Most traffic**, **Name A–Z**, or **Last seen** to sort the list. Open the Devices options menu and choose **Download shown devices (CSV)** to export the filtered list in the displayed order. Your current device carries a **You** badge whether you connect over IPv4, IPv6 (when present in the router's neighbour table), or dual-stack IPv4-mapped IPv6.
 
 Select a device to open its details. Use the pencil beside its name or type to edit it.
 
@@ -81,7 +81,7 @@ See a globe with arcs from home to every country your traffic reaches. Compare d
 
 ### Wi-Fi coverage by room
 
-Walk from room to room with your phone to measure Wi-Fi signal strength. Lookout records the median of 10 readings per band, checks each room against a good-signal threshold, and recommends when to prefer 2.4 GHz over 5 GHz.
+Walk from room to room with your phone to measure Wi-Fi signal strength. Lookout records the median of 10 readings per band (2.4 GHz, 5 GHz, and 6 GHz on tri-band routers), checks each room against a good-signal threshold, and recommends when to prefer 2.4 GHz over 5 or 6 GHz.
 
 Choose **Add room**, enter a name, then press Enter or tap outside the field to save it. Live updates pause while you type. If Lookout cannot read or save rooms, check that the history drive is mounted and has free space.
 
@@ -89,7 +89,7 @@ Choose **Add room**, enter a name, then press Enter or tap outside the field to 
 
 ### Wi-Fi radios
 
-Inspect both bands with channel, hardware-supported channel widths, transmit power, client count, average signal, and live traffic. Includes a channel map, signal distribution, per-device retries, and room coverage summaries. Channel recommendations only suggest widths that the radio's hardware actually supports.
+Inspect 2.4 GHz, 5 GHz, and 6 GHz radios (through Wi-Fi 7 / 802.11be) with channel, hardware-supported channel widths, transmit power, client count, average signal, and live traffic. Includes a channel map, signal distribution, per-device retries, and room coverage summaries. Channel recommendations only suggest widths that the radio's hardware actually supports.
 
 ![Wi-Fi radios overview](/screens/radios.png)
 
