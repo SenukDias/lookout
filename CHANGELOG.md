@@ -3,7 +3,7 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
-## Unreleased
+## 1.0.8
 
 ### Added
 
