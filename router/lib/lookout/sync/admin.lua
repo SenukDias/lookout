@@ -6,7 +6,7 @@
 -- answer ever contains one, except a metrics token lookout generated, returned once.
 --
 -- Public:
---   view(cfg) -> { sinks = [...], where, per_device_domains, history_source, levels }
+--   view(cfg, known_client?) -> { sinks = [...], clients, where, per_device_domains, history_source, levels }
 --   test(cfg, draft, token) -> { ok, detail, layout?, scrape? }   (test and apply: a saved token,
 --                     secret or header is used only at the address it was saved for; elsewhere
 --                     { ok = false, error = "secret_again" })
@@ -22,6 +22,7 @@ local sys = require "lookout.sys"
 local json = sys.json
 local LV = require "lookout.sync.levels"
 local SINKS = require "lookout.sync.sinks"
+local HTTPS = require "lookout.sync.https"
 local LIB = require "lookout.sync.sink_libsql"
 local HOOK = require "lookout.sync.sink_webhook"
 
@@ -39,7 +40,7 @@ local function syncjson(cfg) return sys.loadjson(cfg.run_dir .. "/sync.json", ni
 local function rid(cfg) return require("lookout.ident").router_id(cfg) end
 local function ctx(cfg) return { cfg = cfg, run = cfg.run_dir, data = cfg.data_dir, base = cfg.base, scriptenv = "", persist = SINKS.settings(cfg).queue_persist } end
 
-function M.view(cfg)
+function M.view(cfg, known_client)
   local sj = syncjson(cfg) or {}
   local st = {}
   for _, x in ipairs(type(sj.sinks) == "table" and sj.sinks or {}) do st[x.id] = x end
@@ -51,17 +52,24 @@ function M.view(cfg)
                       migrated_from = s.migrated_from or (s.legacy and "turso.env") or nil }
   end
   local set = SINKS.settings(cfg)
-  return { sinks = out, where = SINKS.where(cfg), per_device_domains = perdom(cfg), history_source = set.history_source,
-           queue_mb = set.queue_mb, router_id = rid(cfg), collector = sj.t ~= nil, levels = LV.LABEL }
+  local view = { sinks = out, where = SINKS.where(cfg), per_device_domains = perdom(cfg),
+                 history_source = set.history_source, queue_mb = set.queue_mb, router_id = rid(cfg),
+                 collector = sj.t ~= nil, levels = LV.LABEL }
+  -- A dashboard with fresh capability data can skip both process probes on status polls.
+  if known_client ~= set.https_client then
+    view.can_install = require("lookout.platform").open({ cfg = cfg }).manager ~= "none"
+    view.clients = HTTPS.clients(set.https_client)
+  end
+  return view
 end
 
--- where a destination is: scheme (libsql is https), host, port. A saved token, shared secret or
+-- where a destination is: scheme (libsql and turso use https), host, port. A saved token, shared secret or
 -- extra header was given for one place; it never goes to another without being typed again.
 local DEFPORT = { https = 443, http = 80 }
 local function origin(url)
   local scheme, host, port = SINKS.parse_url(url)
   if not scheme then return nil end
-  scheme = scheme == "libsql" and "https" or scheme
+  if scheme == "libsql" or scheme == "turso" then scheme = "https" end
   return scheme .. "://" .. host:lower() .. ":" .. tostring(port or DEFPORT[scheme] or "")
 end
 M.origin = origin
@@ -76,6 +84,7 @@ local function draft_sink(cfg, d)
   local s = {}
   for k, v in pairs(cur or {}) do s[k] = v end
   for _, k in ipairs({ "id", "label", "type", "url", "level", "interval", "header" }) do if type(d) == "table" and d[k] ~= nil then s[k] = d[k] end end
+  s.https_client = s.https_client or SINKS.settings(cfg).https_client
   s.level = LV.norm(s.level) or "totals"
   -- the saved extra header stays with the saved address
   if moved(s, cur) and not (type(d) == "table" and d.header) then s.header = nil end
@@ -89,7 +98,7 @@ function M.test(cfg, d, token)
     return { ok = true, detail = "Prometheus reads /api/x?op=metrics with the bearer token. Add this to prometheus.yml:",
              scrape = M.scrape(cfg) }
   end
-  local ok, why = SINKS.parse_url(s.url)
+  local ok, why = SINKS.check_url(s.url, s.type)
   if not ok then return { ok = false, detail = why } end
   if token == nil or token == "" then
     if moved(s, cur) then return again(s) end
@@ -247,6 +256,17 @@ function M.apply(cfg, body)
   local d = type(body) == "table" and body.sink or nil
   if type(d) ~= "table" then return { ok = false, detail = "sink" } end
   local _, cur = draft_sink(cfg, d)
+  -- A switch-off sends just the id and enabled=false. Keep the stored fields
+  -- and secrets even if the form is half edited or the server is unreachable.
+  if d.enabled == false and not d.type then
+    if not cur then return { ok = false, detail = "This destination no longer exists." } end
+    cur.enabled = false
+    if cur.legacy then cur.migrated_from = "turso.env" end
+    local ok, why = SINKS.save(cfg, cur)
+    if not ok then return { ok = false, detail = why } end
+    sys.writef(cfg.run_dir .. "/sync.reload", "1")
+    return { ok = true }
+  end
   local draft = {}
   for k, v in pairs(d) do draft[k] = v end
   draft.type = draft.type or (cur and cur.type)
@@ -254,8 +274,10 @@ function M.apply(cfg, body)
   draft.keep_full = cur and cur.level == "full"
   local s, why = SINKS.check(draft, cfg, perdom(cfg))
   if not s then return { ok = false, detail = why } end
+  s.https_client = SINKS.settings(cfg).https_client
   local token0 = type(body.token) == "string" and body.token or nil
   if moved(s, cur) and not token0 then return again(s) end
+  if s.type == "webhook" and cur and cur.type == "webhook" and not moved(s, cur) and d.header == nil then s.header = cur.header end
   s.token_file = cur and cur.token_file or nil
   s.migrated_from = cur and cur.migrated_from or (cur and cur.legacy and "turso.env") or nil
   local token = type(body.token) == "string" and body.token or nil
@@ -329,10 +351,11 @@ end
 -- api.lua running unprivileged: the collector's cached answer, when the read-back is allowed and
 -- the copy is under an hour old (nil otherwise: then the collector is asked; it can read the token)
 function M.peek(cfg, from)
-  if not source(cfg) then return nil end
+  local s, st, why = source(cfg)
+  if not s then return nil, st, why end
   local p = cfg.run_dir .. "/history-" .. (from and ("days-" .. from) or "hello") .. ".json"
-  local st = sys.stat(p)
-  if st and sys.time() - st.mtime < 3600 then return sys.loadjson(p, nil) end
+  local fst = sys.stat(p)
+  if fst and sys.time() - fst.mtime < 3600 then return sys.loadjson(p, nil) end
 end
 
 function M.hello(cfg)
@@ -358,6 +381,10 @@ end
 M.KINDS = {}
 local K = M.KINDS
 local SINK_TEXT = { label = 40, url = 300, header = 300 }
+function K.https_client(v)
+  if HTTPS.valid(v) then return v end
+  return nil, "client"
+end
 function K.sinkid(v)
   if type(v) == "string" and #v >= 1 and #v <= 24 and v:match("^[%w_]+$") then return v end
   return nil, "id"
@@ -407,6 +434,7 @@ end
 M.COMMANDS = {
   -- apply, test and the history read-back talk to the destination: in their own process
   sync_apply = { args = { sink = "sink", token = "token?", consents = "consents?" }, reply = saved, background = "sync_apply" },
+  sync_client = { args = { client = "https_client", install = "bool?" }, reply = saved, background = "sync_apply" },
   sync_remove = { args = { id = "sinkid", forget_queue = "bool?" }, reply = saved },
   sync_test = { args = { sink = "sink", token = "token?" }, background = true, reply = function(o)
     if o.ok and type(o.result) == "table" and o.result.error == "secret_again" then return "400 Bad Request", o.result end
@@ -423,6 +451,10 @@ function M.handlers(ctx)
   local cfg = ctx.cfg
   return {
     sync_apply = function(a) return M.apply(cfg, a) end,
+    sync_client = function(a)
+      local clients, why = SINKS.save_client(cfg, a.client, a.install)
+      return { ok = clients ~= nil, clients = clients, detail = why }
+    end,
     sync_remove = function(a) return M.remove(cfg, a) end,
     sync_test = function(a) return M.test(cfg, a.sink, a.token) end,
     sync_history = function(a)

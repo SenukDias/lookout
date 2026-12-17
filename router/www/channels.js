@@ -6,7 +6,7 @@
 (() => {
 const L = window.LK; if (!L) return;
 const { $, esc, arr, obj, si, plural, toast } = window.LOOKOUT_KIT, { call, say } = window.LOOKOUT_CALL;
-const C = { data: null, at: 0, busy: false, err: '', band: '5', more: false, hi: null, sig: '', sending: false, told: 0 };   // told: the change already announced
+const C = { data: null, at: 0, rev: null, busy: false, err: '', band: '5', more: false, hi: null, sig: '', sending: false, told: 0 };   // told: the change already announced
 const dbm = d => `−${Math.abs(Math.round(d))}`;
 const put = (id, h) => { const el = $(id); if (el && el.__h !== h) { el.innerHTML = h; el.__h = h; } };
 const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
@@ -17,7 +17,11 @@ const day = t => { const d = new Date(t * 1000), n = new Date(); return d.toDate
 async function poll() {
   if (C.busy) return; C.busy = true;
   const prev = C.data;
-  try { C.data = await call('x', 'channels'); C.err = ''; }
+  try {
+    const j = await call('x', 'channels', null, null, { rev: C.data ? C.rev : null, onRev: r => { C.rev = r; } });
+    if (j !== null) C.data = j;
+    C.err = '';
+  }
   catch (f) { if (f.kind !== 'auth') C.err = say(f); }
   // a radio that is restarting for a change is missing from the document: keep drawing what it was
   const ch = change();
@@ -70,9 +74,13 @@ const busyOf = (R, c) => { const v = obj(R.busy)[String(c)]; return v == null ? 
    channels 1, 6 and 11 (the three that do not overlap) */
 function choices(R) {
   const b = R.band, al = allowed(R), N = nbs(R), Y = yoursOf(R), set = +R.width_set_mhz || +R.width_mhz;
+  const sup = Array.isArray(R.widths_mhz) && R.widths_mhz.length ? R.widths_mhz.map(Number) : null;
   let C0 = [];
-  if (b === '5') G5.forEach(g => [160, 80].forEach(w => { for (let i = 0; i + w / 20 <= g.length; i += w / 20) C0.push([g[i], w]); }));
-  else C0 = [[1, 20], [6, 20], [11, 20]];
+  if (b === '5') {
+    const ws = sup ? [160, 80].filter(w => sup.includes(w)) : [160, 80];
+    if (!ws.length) ws.push(+R.width_mhz || 40);
+    G5.forEach(g => ws.forEach(w => { for (let i = 0; i + w / 20 <= g.length; i += w / 20) C0.push([g[i], w]); }));
+  } else C0 = [[1, 20], [6, 20], [11, 20]];
   return C0.filter(([ch, w]) => chans(b, ch, w).every(c => al.includes(c))).map(([ch, w]) => {
     const cs = chans(b, ch, w), rg = range(b, ch, w), hit = N.filter(r => crosses(rg, range(b, r.ch, r.width_mhz, r.below))), aps = Y.filter(r => crosses(rg, range(b, r.ch, r.width_mhz, r.below)));
     const bs = cs.map(c => busyOf(R, c)).filter(v => v != null);

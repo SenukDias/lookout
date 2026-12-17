@@ -260,16 +260,17 @@ local function sender(resp)
   os.execute("cp " .. q(REPO .. "/router/turso-send.sh") .. " " .. q(d .. "/b/turso-send.sh"))
   T.writef(d .. "/b/data/turso.env", "TURSO_URL=https://fixture.invalid\nTURSO_TOKEN=fixture-not-a-token\n")
   T.writef(d .. "/resp", resp)
-  T.writef(d .. "/stub/openssl", "#!/bin/sh\necho \"$*\" > " .. q(d .. "/args") .. "\ncat > " .. q(d .. "/req") .. "\ncat " .. q(d .. "/resp") .. "\n")
+  T.writef(d .. "/stub/openssl", "#!/bin/sh\n[ \"$1\" = version ] && { echo 'OpenSSL stub'; exit 0; }\necho \"$*\" > " .. q(d .. "/args") .. "\ncat > " .. q(d .. "/req") .. "\ncat " .. q(d .. "/resp") .. "\n")
   T.writef(d .. "/stub/logger", "#!/bin/sh\necho \"$*\" >> " .. q(d .. "/logger.out") .. "\n")
   os.execute("chmod 755 " .. q(d .. "/stub/openssl") .. " " .. q(d .. "/stub/logger"))
   local bin = MP.dir(nil, { openssl = d .. "/stub/openssl", logger = d .. "/stub/logger" })
-  local function run()
-    return T.sh("cd " .. q(d) .. " && env -i PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
+  os.remove(bin .. "/curl")
+  local function run(mode)
+    return T.sh("cd " .. q(d) .. " && env -i LOOKOUT_HTTPS_CLIENT=" .. q(mode or "auto") .. " PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
       " " .. q(bin .. "/sh") .. " b/turso-send.sh 2>&1; echo rc=$?")
   end
   local function ls(p) return T.sh("ls " .. q(d .. "/" .. p) .. " 2>/dev/null | tr '\\n' ' '") end
-  return d, run, ls
+  return d, run, ls, bin
 end
 local OK_EXEC = '{"type":"ok","response":{"type":"execute","result":{"cols":[],"rows":[]}}}'
 local OK_CLOSE = '{"type":"ok","response":{"type":"close"}}'
@@ -337,6 +338,12 @@ T.test("turso-send.sh (Airtel-like PATH): truncated, malformed, or invalid Hrana
     { "unsupported transfer-encoding", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ',' .. OK_CLOSE .. ']}' },
     { "invalid json number 01", "HTTP/1.1 200 OK\r\n\r\n" .. '{"x":01,"results":[' .. OK_EXEC .. ',' .. OK_CLOSE .. ']}' },
     { "deep nesting > 32", "HTTP/1.1 200 OK\r\n\r\n" .. string.rep("[", 40) .. string.rep("]", 40) },
+    { "missing execute result", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok","response":{"type":"execute"}},' .. OK_CLOSE .. ']}' },
+    { "null execute result", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok","response":{"type":"execute","result":null}},' .. OK_CLOSE .. ']}' },
+    { "non-array execute cols", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok","response":{"type":"execute","result":{"cols":{},"rows":[]}}},' .. OK_CLOSE .. ']}' },
+    { "empty error object not quarantined", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"error","error":{}},' .. OK_CLOSE .. ']}' },
+    { "invalid utf-8 string bytes", "HTTP/1.1 200 OK\r\n\r\n" .. '{"results":[{"type":"ok","response":{"type":"execute","result":{"cols":[],"rows":[["\255"]]}}},' .. OK_CLOSE .. ']}' },
+    { "empty Transfer-Encoding with Content-Length", "HTTP/1.1 200 OK\r\nTransfer-Encoding: ,\r\nContent-Length: 2\r\n\r\n{}" },
   }
   for _, c in ipairs(cases) do
     local d, run = sender(c[2])
@@ -402,9 +409,10 @@ T.test("turso-send.sh (Airtel-like PATH): IPv6 bracketed authority and process-g
   T.match(T.readf(d .. "/req"), "\r\nHost: %[fd00::1%]:8443\r\n")
 
   -- hung openssl + spawned descendant are BOTH terminated by LOOKOUT_SEND_WAIT process-group kill
-  T.writef(d .. "/stub/openssl", "#!/bin/sh\nsleep 20 &\necho $! > " .. q(d .. "/child.pid") .. "\nwait\n")
+  T.writef(d .. "/stub/openssl", "#!/bin/sh\n[ \"$1\" = version ] && { echo 'OpenSSL stub'; exit 0; }\nsleep 20 &\necho $! > " .. q(d .. "/child.pid") .. "\nwait\n")
   T.writef(d .. "/run/q/701.json", REQ1)
   local bin = MP.dir(nil, { openssl = d .. "/stub/openssl", logger = d .. "/stub/logger" })
+  os.remove(bin .. "/curl")
   local o = T.sh("cd " .. q(d) .. " && env -i PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
     " LOOKOUT_SEND_WAIT=1 " .. q(bin .. "/sh") .. " b/turso-send.sh 2>&1; echo rc=$?")
   T.match(o, "rc=0", o)
@@ -414,4 +422,87 @@ T.test("turso-send.sh (Airtel-like PATH): IPv6 bracketed authority and process-g
   T.ok(cpid ~= nil, "stub spawned descendant")
   local alive = T.sh("kill -0 " .. cpid .. " 2>/dev/null && echo yes || echo no"):gsub("%s+$", "")
   T.eq(alive, "no", "descendant sleep process killed with process group")
+end)
+
+T.test("turso-send.sh: curl alone, rejected and interrupted transfers stay queued", function()
+  local d, run, _, bin = sender("")
+  os.remove(bin .. "/openssl")
+  T.writef(d .. "/b/data/turso.env", "TURSO_URL=turso://fixture.invalid:8443/db/\nTURSO_TOKEN=fixture-not-a-token\n")
+  T.writef(d .. "/run/q/500.json", REQ1)
+  run()
+  T.match(T.readf(d .. "/run/sent.err"), "HTTPS client unavailable")
+  T.writef(bin .. "/curl", [=[#!/bin/sh
+if [ "$2" = "--version" ]; then echo "curl stub"; echo "Protocols: http https"; exit 0; fi
+echo "$*" > args
+cat > req
+cat resp
+[ ! -f fail ]
+]=])
+  os.execute("chmod 755 " .. q(bin .. "/curl"))
+  T.writef(d .. "/resp", '{"results":[' .. OK_EXEC .. ']}\n200')
+  run("openssl")
+  T.ok(not T.readf(d .. "/args"), "forced OpenSSL never tries curl")
+  T.writef(d .. "/resp", 'not a database\n200')
+  run()
+  T.match(T.readf(d .. "/run/sent.err"), "Invalid database response")
+  T.writef(d .. "/resp", '{"results":[]}' .. string.rep(" ", 65536) .. '\n200')
+  run()
+  T.match(T.readf(d .. "/run/sent.err"), "Response too large")
+  T.writef(d .. "/resp", 'denied\n401')
+  run()
+  T.match(T.readf(d .. "/run/sent.err"), "HTTP 401")
+  T.ok(T.readf(d .. "/run/q/500.json"))
+  T.writef(d .. "/resp", '{"results":[' .. OK_EXEC .. ']}\n200')
+  T.writef(d .. "/fail", "yes")
+  run()
+  T.ok(T.readf(d .. "/run/q/500.json"))
+  os.remove(d .. "/fail")
+  run("curl")
+  T.ok(not T.readf(d .. "/run/q/500.json"))
+  T.match(T.readf(d .. "/args"), "https://fixture.invalid:8443/db/v2/pipeline")
+  T.ok(not T.readf(d .. "/args"):find("fixture-not-a-token", 1, true))
+  T.match(T.readf(d .. "/req"), "Authorization: Bearer fixture%-not%-a%-token")
+  T.ok(T.readf(d .. "/run/sent.ok"))
+end)
+
+T.test("turso-send.sh: 5-arg mode with id 'turso' uses sent-turso.* and send-turso.lock, handles 1xx interim, stdout-close hang, and exact 64 KiB curl body", function()
+  local d, _, _, bin = sender("HTTP/1.1 103 Early Hints\r\nLink: </x>\r\n\r\nHTTP/1.1 200 OK\r\n\r\n" .. '{"results":[' .. OK_EXEC .. ']}')
+  T.writef(d .. "/b/data/sink-turso.tok", "tok-from-settings\n")
+  T.writef(d .. "/run/q/800.json", REQ1)
+  local o = T.sh("cd " .. q(d) .. " && env -i PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
+    " " .. q(bin .. "/sh") .. " b/turso-send.sh " .. q(d .. "/run/q") .. " " .. q(d .. "/b/data/sink-turso.tok") ..
+    " https://fixture.invalid turso " .. q(d .. "/b/data/turso.layout") .. " 2>&1; echo rc=$?")
+  T.match(o, "rc=0", o)
+  T.ok(not T.readf(d .. "/run/q/800.json"), "5-arg turso batch sent across 103 Early Hints")
+  T.ok(T.readf(d .. "/run/sent-turso.ok") ~= nil, "5-arg id=turso writes sent-turso.ok")
+  T.ok(T.readf(d .. "/run/sent.ok") == nil, "5-arg id=turso does not write legacy sent.ok")
+  T.ok(not T.readf(d .. "/run/send-turso.lock"), "send-turso.lock released")
+
+  -- openssl closing stdout early and hanging must still hit LOOKOUT_SEND_WAIT deadline
+  T.writef(d .. "/stub/openssl", "#!/bin/sh\n[ \"$1\" = version ] && { echo 'OpenSSL stub'; exit 0; }\nexec >/dev/null\nsleep 20 &\necho $! > " .. q(d .. "/hang.pid") .. "\nwait\n")
+  T.writef(d .. "/run/q/801.json", REQ1)
+  local t0 = os.time()
+  local o2 = T.sh("cd " .. q(d) .. " && env -i PATH=" .. q(bin) .. " LOOKOUT_RUN=" .. q(d .. "/run") ..
+    " LOOKOUT_SEND_WAIT=1 " .. q(bin .. "/sh") .. " b/turso-send.sh 2>&1; echo rc=$?")
+  T.match(o2, "rc=0", o2)
+  T.ok(os.time() - t0 <= 5, "deadline enforced after stdout closes")
+  T.ok(T.readf(d .. "/run/q/801.json") ~= nil, "post-EOF hang batch kept")
+  local hpid = (T.readf(d .. "/hang.pid") or ""):match("^(%d+)")
+  if hpid then
+    local alive = T.sh("kill -0 " .. hpid .. " 2>/dev/null && echo yes || echo no"):gsub("%s+$", "")
+    T.eq(alive, "no", "post-EOF hang descendant killed")
+  end
+
+  -- exact 65536-byte curl body succeeds (4-byte status trailer allowed separately)
+  local d2, run2, _, bin2 = sender("")
+  os.remove(bin2 .. "/openssl")
+  T.writef(bin2 .. "/curl", "#!/bin/sh\nif [ \"$2\" = \"--version\" ]; then echo 'curl stub'; echo 'Protocols: http https'; exit 0; fi\ncat >/dev/null\ncat resp\n")
+  os.execute("chmod 755 " .. q(bin2 .. "/curl"))
+  local core = '{"results":[' .. OK_EXEC .. ']}'
+  local exact = core .. string.rep(" ", 65536 - #core)
+  T.eq(#exact, 65536)
+  T.writef(d2 .. "/resp", exact .. "\n200")
+  T.writef(d2 .. "/run/q/802.json", REQ1)
+  run2("curl")
+  T.ok(not T.readf(d2 .. "/run/q/802.json"), "exact 65536-byte curl body accepted")
 end)

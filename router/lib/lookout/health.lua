@@ -25,7 +25,7 @@ local M = {}
 M.SOURCES = { "storage", "setup", "dns", "remote", "vpn", "sync", "aps" }
 
 M.IDS = {
-  storage_missing = "storage", write_budget = "storage", storage_full = "storage",
+  storage_missing = "storage", storage_perms = "storage", write_budget = "storage", storage_full = "storage",
   config_newer = "setup", setup_unfinished = "setup", firmware_changed = "setup", ["lost_*"] = "setup",
   clock_unset = "setup", low_memory = "setup",
   dns_silent = "dns",

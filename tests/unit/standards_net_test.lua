@@ -223,8 +223,10 @@ T.test("API: resolve compressed IPv6 via neighbours, use ARP for mapped IPv4", f
   T.same(sys.json.parse(s).you, { ip = "192.0.2.8", mac = mac }); T.eq(n, 1)
   s, n = state("fe80::42", "{  }")
   T.same(sys.json.parse(s).you, { ip = "fe80::42" }); T.eq(n, 2)
+  s, n = state("fe80::42", " \n { }", "1")
+  T.eq(sys.json.parse(s).you, "fe80::42"); T.eq(n, 2)
   s, n = state("::1", " \n { }", "1")
-  T.eq(sys.json.parse(s).you, "::1"); T.eq(n, 2)
+  T.eq(sys.json.parse(s).you, nil); T.eq(n, 2)
   for _, ip in ipairs({ "2001::1::2", "2001:db8:12345::1", "1:2", "::ffff:300.0.0.1", '::1","x":1' }) do
     s, n = state(ip, "{}"); T.eq(s, "{}"); T.eq(n, 2)
   end

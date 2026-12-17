@@ -56,6 +56,7 @@ T.test("privacy: a previously seen offline device stays manageable without expos
   local now = math.floor(sys.now())
   L.P.seen[A] = now - 60
   L.names[A] = "Offline device"
+  L.names["type:" .. A] = "printer"
   local function state(offline)
     return require("lookout.normalize").build(L, { t = now, up_s = 100, cpu_pct = 1, down_bps = 0, up_bps = 0,
       devs = {}, stations = {}, apps = {}, retryhist = {}, offline = offline })
@@ -63,18 +64,42 @@ T.test("privacy: a previously seen offline device stays manageable without expos
   local _, offline = D.step(now, 1, {})
   local doc = state(offline)
   T.eq(doc.offline[1].last_seen, now - 60)
+  T.eq(doc.offline[1].device_type, "printer")
   local path = L.cfg.run_dir .. "/state.json"
   T.ok(sys.writef(path, sys.json.stringify(doc)))
   T.ok(Privacy.set(L, A, true))
   for _, d in ipairs({ sys.loadjson(path, {}).offline[1], state(offline).offline[1] }) do
     T.eq(d.mac, A); T.eq(d.name, "Offline device"); T.eq(d.private, true)
-    T.eq(d.last_seen, nil); T.eq(d.roams, nil)
+    T.eq(d.last_seen, nil); T.eq(d.roams, nil); T.eq(d.device_type, nil)
   end
   T.ok(Privacy.set(L, A, false))
   T.eq(sys.loadjson(path, {}).offline[1].last_seen, now - 60)
   T.eq(state(offline).offline[1].last_seen, now - 60)
+  T.eq(sys.loadjson(path, {}).offline[1].device_type, "printer")
   T.ok(Privacy.erase(L, A))
   T.eq(#sys.loadjson(path, {}).offline, 0)
+end)
+
+T.test("privacy: hide manual type in the immediate and rebuilt live state, restore on resume", function()
+  local L = start(T.tmpdir())
+  L.rsys, L.lat, L.rad, L.vcall = {}, {}, {}, function() end
+  L.names["type:" .. A] = "light"
+  local function state()
+    return require("lookout.normalize").build(L, { t = sys.time(), up_s = 100, cpu_pct = 1, down_bps = 0, up_bps = 0,
+      devs = { { mac = A, ip = IP1, band = 5, using = {} } }, stations = {}, apps = {}, retryhist = {}, offline = {} })
+  end
+  local path = L.cfg.run_dir .. "/state.json"
+  T.ok(sys.writef(path, sys.json.stringify(state())))
+  T.eq(state().devices[1].device_type, "light")
+  local slim, rev = L.cfg.run_dir .. "/state-slim.json", L.cfg.run_dir .. "/state.ev"
+  T.ok(sys.writef(slim, sys.readf(path))); T.ok(sys.writef(rev, "old"))
+  T.ok(Privacy.set(L, A, true))
+  T.eq(sys.readf(slim), nil); T.eq(sys.readf(rev), nil)
+  T.eq(sys.loadjson(path).devices[1].device_type, nil)
+  T.eq(state().devices[1].device_type, nil)
+  T.ok(Privacy.set(L, A, false))
+  T.eq(sys.loadjson(path).devices[1].device_type, "light")
+  T.eq(state().devices[1].device_type, "light")
 end)
 
 T.test("privacy: resumed flows exclude paused bytes and do not log existing connections as new", function()
@@ -131,6 +156,7 @@ T.test("erase: clears saved and live device history, preserves other devices and
   local files = { "blackbox.json", "blackbox-prev.json", "crashes/20000101-000000-blackbox.json" }
   for _, f in ipairs(files) do T.ok(sys.writef(data .. "/" .. f, box)) end
   BX.BB.snaps, BX.BB.klog = { snap }, log
+  L.P.events[#L.P.events + 1] = { now, A:upper(), 'join', 'Legacy event' }
   T.ok(Privacy.erase(L, A))
   T.eq(#snap[2], 1); T.eq(snap[2][1][1], B); T.eq(#log, 1)
   for _, f in ipairs(files) do
@@ -159,6 +185,33 @@ T.test("erase: clears saved and live device history, preserves other devices and
   end
 end)
 
+T.test("erase: report unreadable days, scrub the others and allow a retry", function()
+  local L = start(T.tmpdir())
+  local broken, invalid, good = Days.DIR .. "/2000-01-01.json", Days.DIR .. "/2000-01-02.json", Days.DIR .. "/2000-01-03.json"
+  sys.writef(broken, "{broken")
+  sys.writef(invalid, '{"dev":42}')
+  sys.writef(good, sys.json.stringify({ dev = { [A] = { b = 1 }, [B] = { b = 2 } } }))
+  local result, reason = Privacy.erase(L, A)
+  T.eq(result, nil); T.eq(reason, "erase_days_incomplete")
+  T.eq(sys.readf(broken), "{broken"); T.eq(sys.readf(invalid), '{"dev":42}')
+  local saved = sys.loadjson(good, {})
+  T.eq(saved.dev[A], nil); T.eq(saved.dev[B].b, 2)
+  sys.writef(broken, sys.json.stringify({ dev = { [A] = { b = 3 } } }))
+  sys.writef(invalid, '{"dev":{}}')
+  T.ok(Privacy.erase(L, A))
+  T.eq(sys.loadjson(broken, {}).dev[A], nil)
+end)
+
+T.test("erase: a restart does not recreate a Wi-Fi join from before erasure", function()
+  local dir = T.tmpdir()
+  local L = start(dir)
+  E.event(A, "join", "Connected")
+  T.ok(Privacy.erase(L, A))
+  L = start(dir)
+  D.step(sys.now(), 1, { [A] = { band = 5, connected_s = 120, tx_bytes = 0 } })
+  T.eq(#L.P.events, 0)
+end)
+
 T.test("erase: removes device rows from unsent SQL and webhook files, not network totals", function()
   local L = start(T.tmpdir())
   local run = L.cfg.run_dir
@@ -166,9 +219,10 @@ T.test("erase: removes device rows from unsent SQL and webhook files, not networ
   local LS = require "lookout.sync.sink_libsql"
   local W = require "lookout.sync.sink_webhook"
   local l = LS.new({ id = "test" }, { cfg = L.cfg, run = run, data = L.cfg.data_dir })
-  local b = { kind = "rows", order = { "devices", "router", "dns" }, ms = 1000,
+  local b = { kind = "rows", order = { "devices", "router", "dns", "events" }, ms = 1000,
     tables = { devices = { { n = 5, A, "first", "private", IP1, 1 }, { n = 5, B, "A'),(B", "other", IP2, 2 } },
       router = { { n = 3, 1, 500, 10 } },
+      events = { { n = 4, 1, A:upper(), "join", "old" }, { n = 4, 1, B, "join", "keep" } },
       dns = { { n = 5, 1, nil, IP1, "first.example" }, { n = 5, 1, B, IP2, "other.example" } } } }
   local day = { kind = "days", ms = 2000, days = { { day = "2000-01-01", ts = "1",
     j = json.stringify({ rx = 500, dev = { [A] = { h = { 1 } }, [B] = { h = { 2 } } } }) } } }
@@ -190,6 +244,8 @@ T.test("erase: removes device rows from unsent SQL and webhook files, not networ
   local hook = sys.loadjson(run .. "/q-web/1000.json", {}).tables
   T.eq(#hook.devices.rows, 1); T.eq(hook.devices.rows[1][1], B)
   T.eq(hook.router.rows[1][2], 500)
+  T.ok(not batch.requests[4].stmt.sql:find(A:upper(), 1, true))
+  T.eq(#hook.events.rows, 1); T.eq(hook.events.rows[1][2], B)
   T.eq(#hook.dns.rows, 1); T.eq(hook.dns.rows[1][3], IP2)
   local sql_day = sys.loadjson(l.outbox .. "/2000d.json", {}).requests[2].stmt.args[3].value
   local web_day = sys.loadjson(run .. "/q-web/2000d.json", {}).tables.days.rows[1][3]
@@ -198,4 +254,124 @@ T.test("erase: removes device rows from unsent SQL and webhook files, not networ
   end
   local sample = sys.loadjson(run .. "/sync.json", {}).sample.devices
   T.eq(#sample, 1); T.eq(sample[1].v[1], B)
+end)
+
+T.test("identity: fresh fields survive a restart and IP change without being renewed by reads", function()
+  local ID = require "lookout.analytics.identity"
+  local dir, now = T.tmpdir(), sys.time()
+  local L = start(dir)
+  ID.leases(L, { { mac = A, ip = "2001:db8::1", hostname = "Office-iPad" },
+    { mac = A, ip = IP1 }, { ip = IP2, hostname = "Unknown" } }, now)
+  ID.announce(L, A, { name = "Office tablet", services = { "airplay" } }, now)
+  ID.announce(L, A, { model = "iPad14,3", services = { "companion" } }, now + 60)
+  T.ok(sys.writef(dir .. "/data/hist.json", sys.json.stringify(L.P)))
+  L = start(dir)
+  ID.leases(L, {}, now + 90)
+  local d = { mac = A, ip4 = IP2, name = "My tablet" }
+  ID.fill(L, d, now + 90)
+  T.eq(d.name, "My tablet"); T.eq(d.host, "Office-iPad")
+  T.same(d.mdns, { name = "Office tablet", model = "iPad14,3", services = { "airplay", "companion" } })
+  local changed = { mac = A, host = "New host", mdns = { name = "New name", services = {} } }
+  ID.fill(L, changed, now + 91)
+  T.eq(changed.host, "New host"); T.eq(changed.mdns.name, "New name"); T.eq(changed.mdns.model, nil)
+  d = { mac = A }; ID.fill(L, d, now + 86400)
+  T.eq(d.host, nil); T.same(d.mdns, { model = "iPad14,3", services = { "companion" } })
+  ID.prune(L, now + 86460)
+  T.eq(L.P.device_meta[A], nil)
+end)
+
+T.test("identity: prefer current DHCPv4, skip expired and private data, erase remembered metadata", function()
+  local ID = require "lookout.analytics.identity"
+  local L, now = start(T.tmpdir()), sys.time()
+  local hosts, _, addresses = ID.leases(L, { { mac = A, hostname = "Office", ip = IP1 }, { mac = A, hostname = "Other", ip = "2001:db8::2" },
+    { mac = B, hostname = "Expired", ip = IP2, expires = now - 10 } }, now)
+  T.eq(hosts[IP2], nil); T.eq(addresses[B], nil)
+  local d = { mac = A }; ID.fill(L, d, now); T.eq(d.host, "Office")
+  local other = { mac = B, ip4 = IP1, host = "Office" }
+  ID.fill(L, other, now); T.eq(other.host, nil)
+  T.ok(Privacy.set(L, A, true)); T.eq(L.P.device_meta[A], nil)
+  ID.announce(L, A, { name = "Private" }, now); T.eq(L.P.device_meta[A], nil)
+  ID.announce(L, B, { name = "Bedroom" }, now); T.ok(L.P.device_meta[B])
+  T.ok(Privacy.erase(L, B)); T.eq(L.P.device_meta[B], nil)
+  T.eq(sys.loadjson(L.cfg.data_dir .. "/hist.json", {}).device_meta[B], nil)
+end)
+
+T.test("identity: conflicting device details retire old services at the same MAC", function()
+  local ID = require "lookout.analytics.identity"
+  local L, now = start(T.tmpdir()), sys.time()
+  local function lease(host, ip)
+    ID.leases(L, { { mac = A, hostname = host, ip = ip } }, now)
+    local d = { mac = A, ip4 = ip }
+    ID.fill(L, d, now)
+    return d
+  end
+  lease("Office", IP1)
+  ID.announce(L, A, { model = "Printer", services = { "printer" } }, now)
+  T.eq(lease("office", IP2).mdns.model, "Printer")
+  T.eq(lease("iPhone", IP2).mdns, nil)
+  ID.announce(L, A, { model = "Printer", services = { "printer" } }, now)
+  ID.announce(L, A, { model = "iPhone15,2" }, now)
+  local d = { mac = A }
+  ID.fill(L, d, now)
+  T.same(d.mdns, { model = "iPhone15,2", services = {} })
+end)
+
+T.test("site history: only opted-in measured increments, with the remote address and a fresh baseline after erase", function()
+  local L = start(T.tmpdir())
+  local a = { proto = "tcp", src = IP1, dst = "198.51.100.1", sport = 1000, dport = 443, bytes_out = 100, bytes_in = 200 }
+  L.probes.flows = { scan = function(_, visit) visit(a); return 1 end, limits = function() return {} end }
+  local coverage = require "lookout.analytics.coverage"
+  local good = coverage.good
+  coverage.good = function() return true end
+  US.init(L)
+  L.perdom = false
+  US.scan({}); a.bytes_out = 200; US.scan({})
+  T.eq(Days.DAY.dev[A], nil)
+  L.perdom = true
+  a.bytes_out, a.bytes_in = 220, 240
+  US.scan({})
+  local f = Days.DAY.dev[A].flw[1]
+  T.eq(f[4], a.dst); T.eq(f[7], 40); T.eq(f[8], 20)
+  local reduced = require("lookout.sync.levels").day("devices", Days.DAY)
+  T.eq(reduced.dev[A].flw, nil); T.eq(reduced.dev[A].dom, nil)
+  T.ok(Privacy.erase(L, A))
+  a.bytes_out = 500; US.scan({})
+  T.eq(Days.DAY.dev[A], nil)
+  a.bytes_out = 503; US.scan({})
+  coverage.good = good
+  T.eq(Days.DAY.dev[A].flw[1][8], 3)
+end)
+
+T.test("earlier day records keep host labels without exposing client IPs as destinations", function()
+  start(T.tmpdir())
+  local d = Days.daydev(A)
+  d.dst2, d.ab2, d.dom2 = {}, { ["host.example"] = {} }, {}
+  d.flw = { { 25, "", "host.example", IP1, "tcp", 443, 3, 1 }, { 10, "", "old.example", IP1, "tcp", 80, 1, 1 } }
+  Days.rec_flow(A, "host.example", "198.51.100.1", "", "tcp", 443, 4, 2, 30)
+  Days.rec_flow(A, "host.example", "198.51.100.1", "", "tcp", 443, 1, 2, 31)
+  T.eq(d.flw[1][1], 10); T.eq(d.flw[2][4], "")
+  T.eq(d.flw[3][4], "198.51.100.1"); T.eq(d.flw[3][7], 5)
+  local reduced = require("lookout.sync.levels").day("devices", Days.DAY).dev[A]
+  T.eq(reduced.dst2, nil); T.eq(reduced.ab2, nil); T.eq(reduced.dom2, nil)
+end)
+
+T.test("full reset: refuse fallback, clear unsent uploads and keep only active device overrides", function()
+  local L = start(T.tmpdir())
+  local run, data = L.cfg.run_dir, L.cfg.data_dir
+  sys.exec("mkdir -p " .. run .. "/q " .. data .. "/ins-days " .. data .. "/outbox/q-test/bad")
+  sys.writef(run .. "/state.json", sys.json.stringify({ devices = { { mac = A } } }))
+  sys.writef(data .. "/names.json", sys.json.stringify({ [A] = "Phone", ["icon:" .. A] = "icon", [B] = "Laptop" }))
+  local paths = { run .. "/q/1.json", data .. "/outbox/q-test/bad/2.json", data .. "/days/2026-12-01.json", data .. "/ins-days/2026-01-01.json" }
+  for _, p in ipairs(paths) do sys.writef(p, "{}") end
+  S.state.fallback = true
+  T.eq(Privacy.erase_all(L), nil)
+  T.eq(sys.readf(paths[1]), "{}")
+  S.state.fallback = false
+  L.P.crash_sig = "previous dump"
+  T.ok(Privacy.erase_all(L))
+  for _, p in ipairs(paths) do T.eq(sys.readf(p), nil) end
+  T.same(sys.loadjson(data .. "/names.json"), { [A] = "Phone", ["icon:" .. A] = "icon" })
+  T.ok(sys.loadjson(data .. "/hist.json").reboot_ts)
+  T.eq(sys.loadjson(data .. "/hist.json").crash_sig, "previous dump")
+  T.ok(L.reset_restart)
 end)

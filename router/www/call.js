@@ -45,16 +45,29 @@ class Failure extends Error {
     this.detail = typeof this.body.detail === 'string' ? this.body.detail : '';
   }
 }
-let authFn = null;
+let authFn = null, sessionFn = null;
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const cleanRev = v => typeof v === 'string' ? v.replace(/^\s*W\//, '').replace(/^\s*"|"\s*$/g, '').trim() : '';
 
 // one request: the reply's JSON, or a Failure. signIn: false for the sign-in itself.
 async function once(url, body, opt = {}) {
-  const init = { cache: 'no-store', credentials: 'same-origin', ...(opt.init || {}) };
+  const init = { cache: 'no-store', credentials: 'same-origin', redirect: 'manual', ...(opt.init || {}) };
   if (body) Object.assign(init, { method: 'POST', headers: { ...(init.headers || {}), 'Content-Type': 'application/json', 'X-Lookout': '1' }, body: JSON.stringify(body) });
   let r;
-  try { r = await G.fetch(url, init); } catch (e) { throw new Failure('network'); }
+  try { r = opt.prefetched ? await opt.prefetched : await G.fetch(url, init); } catch (e) { throw new Failure('network'); }
+  const hdr = k => r.headers && typeof r.headers.get === 'function' ? r.headers.get(k) : null;
+  const ct = (hdr('content-type') || '').toLowerCase();
+  if (r.type === 'opaqueredirect' || (r.status >= 300 && r.status < 400) || (r.ok && ct.startsWith('text/html'))) {
+    if (opt.signIn !== false && sessionFn) sessionFn();
+    throw new Failure('session', 'session', r.status || 0);
+  }
+  const rev = cleanRev(hdr('etag'));
+  if (rev && opt.onRev) opt.onRev(rev);
+  if (opt.onMeta) opt.onMeta({ stale: hdr('x-lookout-stale') === '1', rev: rev || null, ev: hdr('x-lookout-ev') || null });
+  if (r.status === 204) return { status: 204, j: null };
   const j = await r.json().catch(() => ({}));
+  // Aborting while the body is streaming must not turn a failed read into empty data.
+  if (init.signal?.aborted) throw new Failure('network');
   if (r.status === 401 && opt.signIn !== false) { if (authFn) authFn(); throw new Failure('auth', 'auth', 401, j); }
   if (!r.ok) throw new Failure(r.status === 401 ? 'auth' : 'refused', (j && typeof j.error === 'string' && j.error) || String(r.status), r.status, j);
   return { status: r.status, j: j && typeof j === 'object' ? j : {} };
@@ -62,8 +75,12 @@ async function once(url, body, opt = {}) {
 
 async function call(endpoint, op, body, query, o = {}) {
   const url = EP[endpoint]; if (!url) throw new Failure('refused', 'endpoint');
-  const opt = endpoint === 'lt' ? { signIn: false, init: { headers: { accept: 'application/json' }, redirect: 'error' } } : {};
-  let r = await once(url(op, query), body, opt);
+  const q = o.rev ? { ...(query || {}), rev: o.rev } : query;
+  const opt = endpoint === 'lt' ? { signIn: false, init: { headers: { accept: 'application/json' }, redirect: 'error' } }
+    : { onRev: o.onRev, onMeta: o.onMeta, prefetched: o.prefetched };
+  if (o.signal) opt.init = { ...opt.init, signal: o.signal };
+  let r = await once(url(op, q), body, opt);
+  if (r.status === 204) return null;
   for (let n = 0; endpoint === 'x' && r.status === 202 && typeof r.j.queued === 'string'; n++) {
     if (n >= C.QUEUED_TRIES * (o.long ? 6 : 1)) throw new Failure('timeout', 'queued');
     await wait(C.QUEUED_EVERY);
@@ -98,6 +115,12 @@ const login = body => once(EP.x('login'), body, { signIn: false }).then(r => r.j
    (Cloud sync explains its own refusals) says that. Pages may pass sentences of their own for codes
    that mean something special where they are. */
 const SAY = {
+  erase_days_incomplete: "Some daily files could not be read or updated. Device history may remain in them. Check history storage and try again.",
+  erase_incomplete: "Some device history may remain. Check history storage and try again.",
+  storage_read: "Could not read saved data. Check the storage drive and folder permissions.",
+  device_icon: "Choose a different PNG, JPEG or WebP image.",
+  icons_full: "Icon storage is full. Remove another device’s custom icon and try again.",
+  storage_write: "Could not save changes. Check free space and folder permissions.",
   network: "The router isn't answering. Check that this device is on its network and try again.",
   timeout: "lookout didn't get to it. Check that lookout is running on the router (lookout status).",
   op: 'This router runs an older lookout that cannot do this. Update lookout first.',
@@ -122,6 +145,11 @@ const SAY = {
   adguard_dns_port: "Another DNS server already answers on this router, so AdGuard Home isn't offered.",
   adguard_port_3000: "Something on the router already uses port 3000, which AdGuard Home's page needs.",
   adguard_running: 'An AdGuard Home set up outside lookout already runs on this router.',
+  dns_adguard_readonly: 'This AdGuard Home was set up outside lookout. Change its DNS servers on its own page.',
+  dns_unsupported: "This router can't change its DNS provider from the dashboard.",
+  dns_write: "The router couldn't save the DNS setting.",
+  dns_refused: "AdGuard Home isn't answering.",
+  dns_auth: "AdGuard Home refused lookout's sign-in.",
   geo_unpublished: 'The map data for this version has no published checksum yet, so it was not downloaded. Try again later.',
   // Settings → Cloud sync
   secret_again: 'The address changed. Enter the token or shared secret again; the saved one is only sent to the old address.',
@@ -145,7 +173,8 @@ const SAY = {
   marks_in_use: "Another tool on this router already decides which connection each device uses, in a way lookout can't share. Device routing stays with that tool.",
   // the hosted history (Insights and the map, older than 35 days)
   cloud_signin: 'Sign in again to see older days.',
-  cloud_down: 'The cloud copy is not answering.'
+  cloud_down: 'The cloud copy is not answering.',
+  session: 'Your remote access session has expired. Reload the page to sign in again.'
 };
 function say(f, own) {
   if (!f) return '';
@@ -157,5 +186,5 @@ function say(f, own) {
   return (own && own[k]) || bx(SAY[k]) || f.detail || `That didn't work (${f.code}). Try again.`;
 }
 
-G.LOOKOUT_CALL = { call, follow, login, say, Failure, onAuth: fn => { authFn = fn; }, config: C };
+G.LOOKOUT_CALL = { call, follow, login, say, Failure, onAuth: fn => { authFn = fn; }, onSession: fn => { sessionFn = fn; }, config: C };
 })();

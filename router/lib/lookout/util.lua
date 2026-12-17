@@ -85,4 +85,30 @@ function M.ip4_hex(hex, le)
   return a .. "." .. b .. "." .. c .. "." .. d
 end
 
+-- Sanitize and validate device hostnames / mDNS / NetBIOS names, rejecting control
+-- characters, interface defaults, and malformed tokens like "($o$)".
+local JUNK_EXACT = {
+  ["*"] = true, ["-"] = true, ["?"] = true, none = true, ["nil"] = true, null = true,
+  ["(null)"] = true, unknown = true, ["n/a"] = true, localhost = true,
+  ["localhost.localdomain"] = true, broadcasthost = true,
+}
+local JUNK_PATS = { "^wlan%d+$", "^eth%d+$", "^br%-lan$", "^phy%d+%-" }
+
+function M.clean_name(s, extra)
+  if type(s) ~= "string" then return nil end
+  if s:find("[%z\1-\31\127]") then return nil end
+  s = s:gsub("^%s+", ""):gsub("%s+$", "")
+  s = s:gsub('^"(.*)"$', "%1"):gsub("^'(.*)'$", "%1"):gsub("^%s+", ""):gsub("%s+$", "")
+  if s == "" or #s > 128 then return nil end
+  local low = s:lower()
+  if JUNK_EXACT[low] then return nil end
+  if s:find("[%$<>%{%}%[%]\\/|%%;]") or s:match("^%(.*%)$") then return nil end
+  if not s:find("[%w\128-\255]") then return nil end
+  for _, pat in ipairs(JUNK_PATS) do if s:match(pat) or low:match(pat) then return nil end end
+  if type(extra) == "table" then
+    for _, pat in ipairs(extra) do if s:match(pat) then return nil end end
+  end
+  return s
+end
+
 return M

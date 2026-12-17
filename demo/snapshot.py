@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, 'dev'))
 import mock
-mock.configure([])
+mock.configure(['--showcase'])   # every feature on: access points, roaming, VPN, VLANs, updates
 mock.time.sleep = lambda s: None     # the mock waits to look like a router
 
 
@@ -42,6 +42,7 @@ def ask(path):
 now = time.time()
 days = [time.strftime('%Y-%m-%d', time.localtime(now - 86400 * i)) for i in range(40)]
 paths = ['/api/x?op=ins', '/api/x?op=ins&map=1', '/api/x?op=wifi', '/api/x?op=channels', '/api/x?op=sync',
+         '/api/x?op=vpn', '/api/x?op=perf', '/api/x?op=update',
          '/api/x?op=history_hello', '/api/x?op=remote', '/api/x?op=doctor',
          '/lt/hello', f'/lt/days?from={days[-1]}',
          '/api/remote/status',

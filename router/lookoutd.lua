@@ -170,6 +170,8 @@ local PR
 local function run_doctor()
   local ok, rep, probes = pcall(RUNTIME.doctor, RUNTIME, { coverage = COV.state() })
   if not ok then io.stderr:write("lookout: doctor: " .. tostring(rep) .. "\n"); return end
+  if rep.topology == "router" then L._doc_topo = "router"
+  elseif not AP and L._doc_topo == "router" and rep.topology == "ap" then rep.topology = "router" end
   L.report, L.caps = rep, CAPS.reduce(rep)
   ST.state.tier = rep.tier
   if not PR then PR = probes; L.probes = probes end
@@ -191,9 +193,18 @@ local SP, NP, WIFI, HN, FW = PR.system, PR.net, PR.wifi, PR.hosts, PR.fw
 local EVERY = not AP and NP.read_topology ~= nil
 local HOLD4 = 600   -- seconds a device keeps its IPv4 address as its key after the entry goes (IPv6 still seen)
 local TM = { ct = -1e9, ping = -1e9, doc = sys.mono() }
-L.names   = loadjson(DATA .. "/names.json", {})     -- mac -> custom name
-L.blocked = loadjson(DATA .. "/blocked.json", {})   -- mac -> true
-L.privacy = loadjson(DATA .. "/privacy.json", {})   -- mac -> true
+L.loaded = {}
+local function load_checked(p, key, cur)
+  local t, why = sys.loadjson_checked(p)
+  if t then L.loaded[key] = true; return t end
+  io.stderr:write("lookout: storage: could not read " .. p .. " (" .. tostring(why) .. ")\n")
+  if cur ~= nil then return cur end
+  L.loaded[key] = false
+  return {}
+end
+L.names   = load_checked(DATA .. "/names.json", "names")       -- mac -> custom name
+L.blocked = load_checked(DATA .. "/blocked.json", "blocked")   -- mac -> true
+L.privacy = load_checked(DATA .. "/privacy.json", "privacy")   -- mac -> true
 local P = H.load(DATA)                              -- data/hist.json
 L.P = P
 
@@ -262,7 +273,7 @@ end
 if not ONESHOT and not AP then
   local okv, errv = pcall(L.vpn_load, true)
   if not okv then io.stderr:write("lookout: vpn: " .. tostring(errv) .. "\n") end
-  if not (okv and L.vpn) then local l = {}; for mac in pairs(L.blocked) do l[#l + 1] = mac end; FW:sync(l) end
+  if not (okv and L.vpn) and L.loaded.blocked then local l = {}; for mac in pairs(L.blocked) do l[#l + 1] = mac end; FW:sync(l) end
 end
 -- its Health items (vpn_down, vpn_missing), only while the engine runs
 HEALTH.register("vpn", function() return L.vpn and require("lookout.vpn.handlers").health_items(L.vpn) or {} end)
@@ -279,6 +290,21 @@ function L.fwd_step(t)
   for ip, mac in pairs(L.ip2mac or {}) do ip2mac[ip] = mac end
   L.fwd = PF.bymac(list, ip2mac)
 end
+function L.wifi_live(st)
+  if sys.replay or ONESHOT then return end
+  local want = sys.stat(RUN .. "/wifi.want")
+  if not want or sys.time() - want.mtime >= 15 then return end
+  local out = {}
+  for mac, s in pairs(st or {}) do
+    if not s.node and s.signal then
+      out[mac] = { sig = s.signal, avg = s.signal_avg, band = s.band or "2.4", ssid = s.ssid,
+                   link = s.tx_rate and s.tx_rate / 1e6, rx = s.rx_rate and s.rx_rate / 1e6,
+                   txp = s.tx_packets, txr = s.tx_retries, idle = s.inactive_ms }
+    end
+  end
+  writef(RUN .. "/wifi-live.json", json.stringify({ t = math.floor(sys.time()), sta = out }))
+end
+L.sw = require("lookout.switch").new(cfg)
 Days.init(L)
 DNS.init(L)
 US.init(L)
@@ -288,12 +314,20 @@ L.prev = { t = now(), m = sys.mono() }
 L.rad, L.ip2name, L.v6map, L.mac2ip, L.ip2mac = {}, {}, {}, {}, {}
 L.lat = {}
 -- the first hop that is pinged: the ISP's end of the line, or an access point's main router
+local function valid_hop(ip)
+  return type(ip) == "string" and ip:match("^%d+%.%d+%.%d+%.%d+$") and ip ~= "0.0.0.0" and not ip:match("^127%.") and ip ~= cfg.lan_ip and ip or nil
+end
 local function first_hop()
   local tp = NP:topology() or {}
   -- a bridge reaches the internet only when it has a default route (through the router behind it)
   if BRIDGE then L.routed = CONFIG.parse_proc_route(sys.readf("/proc/net/route")) ~= nil end
   if AP then return (tp.uplink and tp.uplink.gateway) or cfg.gateway end
-  return (tp.wan or {}).peer
+  local w = tp.wan or {}
+  local hop = valid_hop(w.peer) or valid_hop(w.gateway)
+  if hop then return hop end
+  local r = CONFIG.parse_proc_route(sys.readf("/proc/net/route"))
+  if r and r.ifname ~= cfg.lan then return valid_hop(r.gateway) end
+  return nil
 end
 L.isp_peer = first_hop()
 L.uplink = AP and { gateway = L.isp_peer, port = cfg.uplink_port } or nil
@@ -316,7 +350,7 @@ AB.init(L)
 RT.init(L)
 -- the Performance page (perf.lua): /proc and ubus reads the fixtures do not hold. Reached through L in step()
 -- (step is at Lua 5.1's limit of 60 upvalues)
-if not sys.replay and not ONESHOT then PF.init(L); L.perf_tick = PF.tick end
+if not sys.replay and not ONESHOT then PF.init(L); L.perf_tick, L.perf_save = PF.tick, PF.save end
 SW.init(L)
 PE.init(L)
 NODES.init(L)   -- the access points the owner named (Settings › Access points): up or down, latency
@@ -385,9 +419,10 @@ local function guard(t, m)
   local ev = ST.check(t)
   if ev == "lost" then
     -- the precious files are in memory: give the RAM copy of the data dir what reload() reads
-    writef(DATA .. "/names.json", json.stringify(L.names)); writef(DATA .. "/blocked.json", json.stringify(L.blocked))
-    writef(DATA .. "/privacy.json", json.stringify(L.privacy))
-    if L.vpn then writef(DATA .. "/vpn.json", json.stringify({ v = 1, devices = L.vpn.devs })) end
+    if L.loaded.names then writef(DATA .. "/names.json", json.stringify(L.names)) end
+    if L.loaded.blocked then writef(DATA .. "/blocked.json", json.stringify(L.blocked)) end
+    if L.loaded.privacy then writef(DATA .. "/privacy.json", json.stringify(L.privacy)) end
+    if L.vpn and L.vpn.loaded then writef(DATA .. "/vpn.json", json.stringify({ v = 1, devices = L.vpn.devs })) end
     pcall(PE.save)   -- and the other lookouts the owner confirmed
     E.event("router", "storage", "History storage (" .. tostring(ST.state.path) .. ") is missing. New history is kept in memory until it is back.")
   elseif ev == "back" then
@@ -398,7 +433,11 @@ end
 -- the measured byte coverage changes the flows.offload check and caps.flow_bytes (doctor.coverage)
 local function apply_coverage()
   for _, c in ipairs(L.report and L.report.checks or {}) do
-    if c.id == "flows.offload" then DOC.coverage(c, COV.state()); L.caps = CAPS.reduce(L.report) end
+    if c.id == "flows.offload" then
+      DOC.coverage(c, COV.state())
+      L.caps = CAPS.reduce(L.report)
+      if not sys.replay and not ONESHOT then writef(RUN .. "/doctor.json", json.stringify(L.report)) end
+    end
   end
 end
 
@@ -518,6 +557,45 @@ local function topology_watch(t)
   SETUPD.restart_wanted = true
 end
 
+-- Round trips from the router to the actual devices. Rotate a small batch and
+-- invalidate timeouts, stale samples and reassigned addresses.
+function L.device_latency(t)
+  if ONESHOT or sys.replay then return end
+  local path = RUN .. "/devlat.txt"
+  local results = readf(path)
+  L.devlat = L.devlat or {}
+  if results then
+    sys.remove(path)
+    for line in results:gmatch("[^%s]+") do
+      local mac, ip, at, ms = line:match("^([%x:]+)@([%d.]+)@(%d+)@([%d.]*)$")
+      if mac and L.mac2ip[mac] == ip then
+        L.devlat[mac] = tonumber(ms) and { ip = ip, at = tonumber(at), ms = U.r2(tonumber(ms)) } or nil
+      end
+    end
+  end
+  if L.next_ping and t < L.next_ping then return end
+  L.next_ping = t + 10
+  local macs, targets = {}, {}
+  for mac, ip in pairs(L.mac2ip) do
+    if not L.privacy[mac] and mac:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") and ip ~= cfg.lan_ip and ip:match("^%d+%.%d+%.%d+%.%d+$") then
+      macs[#macs + 1] = mac
+    end
+  end
+  table.sort(macs)
+  for mac in pairs(L.devlat) do if not L.mac2ip[mac] or L.privacy[mac] then L.devlat[mac] = nil end end
+  if #macs == 0 then return end
+  for i = 1, math.min(8, #macs) do
+    local mac = macs[((L.ping_cursor or 0) + i - 1) % #macs + 1]
+    targets[i] = mac .. "@" .. L.mac2ip[mac]
+  end
+  L.ping_cursor = ((L.ping_cursor or 0) + #targets) % #macs
+  local cmd = "(: > '" .. path .. ".tmp'; for target in " .. table.concat(targets, " ") .. "; do "
+    .. [=[(ms=$(ping -c 1 -W 1 "${target#*@}" 2>/dev/null | sed -n 's/.*time[=<]\([0-9.]*\).*/\1/p' | head -n1); ]=]
+    .. 'echo "$target@' .. math.floor(t) .. '@$ms" >> ' .. "'" .. path .. ".tmp') & done; wait; mv -f '"
+    .. path .. ".tmp' '" .. path .. "') </dev/null >/dev/null 2>&1 &"
+  sys.exec(cmd)
+end
+
 local function step()
   local t, m = sys.now(), sys.mono()
   local dt = m - (L.prev.m or m)
@@ -533,13 +611,7 @@ local function step()
   Days.roll()
 
   if tickn % 30 == 1 then
-    local ip2name, v6, lease4 = {}, {}, {}
-    for _, h in ipairs(HN:leases() or {}) do
-      if h.hostname and h.ip then if h.ip:find(":") then v6[h.ip] = h.hostname else ip2name[h.ip] = h.hostname end end
-      -- (a device on an access point that has not talked to this router lately has no neighbour
-      -- entry: its lease is this router's own record of its address, apfeed.lease_fill)
-      if h.mac and h.ip and not h.ip:find(":") then lease4[h.mac] = h.ip end
-    end
+    local ip2name, v6, lease4 = require("lookout.analytics.identity").leases(L, HN:leases() or {}, math.floor(t))
     L.lease4 = not AP and lease4 or nil
     -- access point: nobody leases addresses here; names the main router gave for the addresses
     -- found (analytics/sweep) fill in where there is none
@@ -561,7 +633,7 @@ local function step()
   -- after a reboot or Wi-Fi restart one radio can come up later than the collector; re-check every 3 cycles until both are there
   if tickn % 30 == 1 or #L.rad == 0 or (#L.rad < 2 and tickn % 3 == 0) then
     L.rad = WIFI:radios() or {}
-    if not L.isp_peer or AP then L.isp_peer = first_hop() or L.isp_peer end
+    L.isp_peer = first_hop() or L.isp_peer
     if tickn % 30 == 1 then local w = NP:topology().wan; pcall(G.sethome, w); pcall(L.find_isp, w); L.wan_phys = type(w) == "table" and w.phys_ifname or nil end
   end
   local mac2ip, ip2mac, mac2dev = {}, {}, {}
@@ -616,6 +688,7 @@ local function step()
   -- Wi-Fi ones. Every 5 cycles; nil on routers without one (hosts_neigh: no FDB)
   if tickn % 5 == 1 then
     L.ports, L.portmeta = HN:ports(); nlbw_rates(m)
+    if not AP and L.sw then pcall(L.sw.scan_arl, L.sw) end
     -- when each MAC was last in the table (an access point lists a host with a neighbour
     -- entry only while the bridge still sees it: the entry outlives a device that left)
     L.portseen = L.portseen or {}
@@ -634,6 +707,7 @@ local function step()
 
   local nd = NP:counters() or {}
   local st = WIFI:stations() or {}
+  if L.wifi_live then pcall(L.wifi_live, st) end
   -- access point: the devices seen here (on its Wi-Fi, in the bridge's table) with no address
   -- yet are asked for (analytics/sweep); a router knows them from its own leases
   if AP then
@@ -670,7 +744,10 @@ local function step()
   -- hardware flow offloading: the WAN port's own counters (the kernel's miss offloaded traffic;
   -- they include the Ethernet and PPPoE headers, a percent or two). A change of source skips one
   -- sample (prev.wan.src)
-  if not AP and L.wan_phys and NP.hw_bytes then
+  if not AP and cfg.wan_port and L.sw then
+    local ok, sw_wan = pcall(L.sw.sample_wan, L.sw)
+    if ok and sw_wan then wan = sw_wan end
+  elseif not AP and L.wan_phys and NP.hw_bytes then
     local ok, hw = pcall(NP.hw_bytes, NP, L.wan_phys)
     if ok and hw then wan = { rx = hw.rx, tx = hw.tx, src = "hw:" .. L.wan_phys } end
   end
@@ -714,6 +791,10 @@ local function step()
   if prev.wan and dt > 0 and prev.wan.src == wan.src and wan.src ~= "none" then
     if wan.src == "wifi" then
       drx = dwl; dtx = U.sum_delta(wlc, prev.wlc, "rx")
+    elseif wan.wrap32 then
+      local SWM = require("lookout.switch")
+      local is64 = L.sw and L.sw.is64 or false
+      drx = SWM.delta(wan.rx, prev.wan.rx, dt, is64); dtx = SWM.delta(wan.tx, prev.wan.tx, dt, is64)
     else
       drx = U.delta(wan.rx, prev.wan.rx); dtx = U.delta(wan.tx, prev.wan.tx)
     end
@@ -798,8 +879,20 @@ local function step()
   L.live.wanup = up_bps
   -- the stations of the connected access points join this router's own, one owner each (apfeed.lua)
   do local ok, m = pcall(APF.merge, nil, st, { mac2ip = mac2ip, v6only = L.v6only, now = t }); if ok then st = m else io.stderr:write("lookout: access point lists: " .. tostring(m) .. "\n") end end
+  if APF.take_wifi_bytes then H.add_wifi(APF.take_wifi_bytes()) end
   pcall(APF.lease_fill, st, mac2ip, ip2mac, L.lease4)   -- a quiet device on an access point: its address from its lease
-  local devs, offline, apps, retryhist = MOD.DV.step(t, dt, st)
+  local ports_eff = L.ports
+  if not AP and L.sw then
+    local ap_macs = {}
+    for _, x in ipairs(NODES.ubus_list(lk_) or {}) do
+      local m = x.addr and ip2mac[x.addr]
+      if m then ap_macs[m] = true end
+    end
+    local ok, sp = pcall(L.sw.step_lan, L.sw, dt, L.ports, st, prates, ap_macs)
+    if ok and sp then ports_eff = sp end
+  end
+  if live_ then L.device_latency(t) end
+  local devs, offline, apps, retryhist = MOD.DV.step(t, dt, st, ports_eff, prates, MOD.COV.good())
   L.here = st   -- the devices connected now (devices[]; the VPN Health count)
   local cpu_pct, up_s = MOD.RT.step(st, ctot, cidle, mt, ma, smp.uptime)
   if L.perf_tick then local ok, err = pcall(L.perf_tick, t); if not ok then io.stderr:write("lookout: performance: " .. tostring(err) .. "\n") end end
@@ -813,12 +906,28 @@ local function step()
                                down_bps = down_bps, up_bps = up_bps, devs = devs, offline = offline, apps = apps,
                                retryhist = retryhist, sync_state = sync_state, stations = st,
                                topo = NP:topology(), dns_status = L.probes.dns:status(), uplink = L.uplink,
-                               ports = L.ports, portmeta = L.portmeta, portseen = L.portseen, port_rates = prates,
+                               ports = ports_eff, portmeta = L.portmeta, portseen = L.portseen, port_rates = prates,
                                feeding = L.feed.doc(), lookouts = lk, nodes = (function() local ok, n = pcall(NODES.list, t, lk); return ok and n or nil end)(), lookouts_more = PE.more(t), lookouts_unlisted = PE.unlisted(t), lookouts_missing = PE.missing() })
     if oneshot then
       if prev.st then io.write(sys.json.stringify(state)); if MOD.Q.SYNC then tail_step(t, m, devs) end; return true end
     else
-      sys.writef(cfg.run_dir .. "/state.json", sys.json.stringify(state))
+      local run_dir = cfg.run_dir
+      sys.writef(run_dir .. "/state.json", sys.json.stringify(state))
+      if not sys.replay then
+        local evs = state.events
+        if type(evs) == "table" and #evs > 0 then
+          local first, last = evs[1], evs[#evs]
+          local evrev = tostring(#evs) .. "-" .. tostring(type(first) == "table" and first[1] or 0) .. "-"
+            .. tostring(type(last) == "table" and last[1] or 0) .. "-" .. tostring(type(last) == "table" and last[3] or "") .. "-"
+            .. tostring(type(last) == "table" and type(last[4]) == "string" and #last[4] or 0)
+          state.events = nil
+          sys.writef(run_dir .. "/state-slim.json", sys.json.stringify(state))
+          sys.writef(run_dir .. "/state.ev", evrev)
+          state.events = evs
+        else
+          sys.remove(run_dir .. "/state.ev")
+        end
+      end
     end
   end
   L.prev = { t = t, m = m, wan = { rx = wan.rx, tx = wan.tx, src = wan.src }, wlc = wlc, st = st, ctot = ctot, cidle = cidle, ports = pcount }
@@ -887,9 +996,11 @@ local function reload()
   if readf(RUN .. "/sync.reload") then sys.remove(RUN .. "/sync.reload"); local ok, err = pcall(Q.reload, L); if not ok then warn("sync: ", err) end end
   if readf(RUN .. "/reload") then
     sys.remove(RUN .. "/reload")
-    L.names = loadjson(DATA .. "/names.json", {}); L.blocked = loadjson(DATA .. "/blocked.json", {})
+    L.names = load_checked(DATA .. "/names.json", "names", L.names)
+    L.blocked = load_checked(DATA .. "/blocked.json", "blocked", L.blocked)
     pcall(PE.reload)   -- the other lookouts the owner confirmed: apply what op=peer_confirm asked for
     pcall(NODES.reload)   -- the access points the owner named (op=ap_add, ap_rename, ap_remove)
+    pcall(AB.reload)      -- re-read DNS upstream provider right after op=dns_provider
     pcall(feed_check)     -- paired with the main router, or not any more (op=feed_pair, feed_unpair)
     do local okv, errv = pcall(L.vpn_load); if not okv then warn("vpn: ", errv) end end   -- op=vpn_device, vpn_conn, a connection added or removed
     local ok, f = pcall(CONFIG.read_features, BASE)
@@ -957,7 +1068,13 @@ while true do
   end
   -- the spool before reload(): a rename or block queued from the dashboard shows in this cycle
   if not sys.replay then
-    ok, err = pcall(SPOOL.process, RUN, HANDLERS, { start = START }); if not ok then warn("spool: ", err) end
+    ok, err = pcall(SPOOL.process, RUN, HANDLERS, { start = START, collector = L }); if not ok then warn("spool: ", err) end
+    if L.reset_restart then
+      pcall(PE.stop)
+      sys.remove(PIDF)
+      restart_self()
+      break
+    end
     SETUPD.restart_asked(SPATHS)
   end
   remote_tick()
@@ -972,6 +1089,7 @@ while true do
   -- queued rows, then exit
   if readf(RUN .. "/stop") or (cfg.ticks and loops >= cfg.ticks) or SETUPD.restart_wanted then
     sys.remove(RUN .. "/stop"); writef(DATA .. "/hist.json", json.stringify(P)); Days.save(); I.save(now(), false, true)
+    if L.perf_save then pcall(L.perf_save) end   -- the Performance page's last minutes
     if not ONESHOT then local m = {}; for k, v in pairs(dns.old) do m[k] = v end; for k, v in pairs(dns.ip2dom) do m[k] = v end; writef(RUN .. "/ipdom.json", json.stringify(m)) end
     if not ONESHOT and I.q.floor then pcall(GP.prsave, DATA .. "/geoprobe.txt") end
     Q.stop()   -- rows still pending: one last batch for every sink, senders started
@@ -981,6 +1099,10 @@ while true do
     if SETUPD.restart_wanted then restart_self() end   -- "Run setup again" finished: start over with the new settings
     break
   end
-  if viewing() then sleep(TICK)
-  else for _ = 1, IDLE do sleep(1); pcall(PE.pump, now()); if viewing() then break end end end  -- wake within 1 s when someone opens it; another lookout's question is answered within that second too
+  if viewing() then
+    local ww = not sys.replay and sys.stat(RUN .. "/wifi.want")
+    if ww and sys.time() - ww.mtime < 15 and TICK >= 2 then
+      sleep(1); pcall(function() L.wifi_live(WIFI:stations() or {}) end); sleep(TICK - 1)
+    else sleep(TICK) end
+  else for _ = 1, IDLE do sleep(1); pcall(PE.pump, now()); if viewing() or sys.stat(RUN .. "/stop") then break end end end  -- wake within 1 s when someone opens it or a stop is asked (stop waits 8 s, a cycle is 10); another lookout's question is answered within that second too
 end

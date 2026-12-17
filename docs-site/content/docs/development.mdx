@@ -51,7 +51,30 @@ Run the full Lua unit tests, fixture replays, and OpenWrt 24.10 / 25.12 package 
 dev/test.sh
 ```
 
-This requires the `lookout-test:25.12.6` and `lookout-test:24.10.4` Docker images. Pull requests run CI automatically across UI, Worker, API contract, schema, shell syntax (`sh -n`), docs build/typecheck, and both OpenWrt test images.
+The script builds the `lookout-test:25.12.6` and `lookout-test:24.10.4` Docker images on first use. It also refreshes the default 24.10 image if the module for live access-point events is missing or the web server and its bus plugin have different versions. Pull requests run CI automatically across UI, Worker, API contract, schema, shell syntax (`sh -n`), docs build/typecheck, and both OpenWrt test images.
+
+To check access-point polling and live events on 24.10, run the following command and check that the summary shows zero skips.
+
+```bash
+LOOKOUT_IMAGES=lookout-test:24.10.4 sh dev/test.sh ap_link_test ap_listen_test ap_poll_test
+```
+
+## Test a change on staging
+
+Target the `staging` branch with changes that need testing on a router. Each push
+to `staging` runs the Staging workflow. To rebuild by hand, choose **Actions →
+Staging → Run workflow** and select the `staging` branch.
+
+After the publish job succeeds, the test build is available on `staging-dist`.
+Install it on a test router as root and check the version against the run summary.
+
+```sh
+wget -qO- https://raw.githubusercontent.com/TheRohit/lookout/staging-dist/install.sh | sh
+lookout version
+```
+
+Merge tested changes into `main` when they are ready. The Release workflow runs
+manually from `main` and publishes stable downloads to `dist`.
 
 ## Build packages and bundles
 

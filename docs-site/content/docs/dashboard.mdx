@@ -9,7 +9,9 @@ Lookout organizes network telemetry into focused views and loads completely offl
 
 ### Dashboard
 
-View router status, throughput history (`1H`, `1D`, `1W`, `1M`), top devices and apps, and Wi-Fi health. The page also tracks router health (CPU, memory, storage, kernel crashes) alongside DNS and ad-blocker stats.
+View router status, throughput history (`1H`, `1D`, `1W`, `1M`), top devices and apps, and Wi-Fi health. The Wi-Fi traffic series includes both the router's own radios and paired access points. The router card shows live ping to Cloudflare, Google, and your ISP (using the PPPoE peer or the WAN default gateway on static/DHCP IPv4), with your active DNS provider placed first on the left. The page also tracks router health (CPU, memory, storage free space on the active history drive, kernel crashes) alongside DNS and ad-blocker stats.
+
+**Fast link** counts devices linked at 24 Mbps or more on 2.4 GHz, or 100 Mbps or more on 5 and 6 GHz. These are Wi-Fi link rates, not internet speed tests. Devices with no reported band or speed are left out of this check. If none report both, the check shows a dash and does not affect Wi-Fi health.
 
 A DNS health warning appears when the resolver keeps answering lookups but no new lookups reach the query log, so app and site activity stops updating. It does not warn on quiet networks or when resolver counters are unavailable.
 
@@ -17,25 +19,59 @@ A DNS health warning appears when the resolver keeps answering lookups but no ne
 
 ### Devices
 
-Filter devices by status, Wi-Fi band, or type, and search by name, IP, MAC, or active app. Choose **Most traffic**, **Name A–Z**, or **Last seen** to sort the list. Open the Devices options menu and choose **Download shown devices (CSV)** to export the filtered list in the displayed order. Your current device carries a **You** badge whether you connect over IPv4, IPv6 (when present in the router's neighbour table), or dual-stack IPv4-mapped IPv6.
+Filter devices by status, Wi-Fi band, or type. Search by name, manufacturer, model, type, IP, MAC, or active app. Choose **Most traffic**, **Name A–Z**, or **Last seen** to sort the list. Open the Devices options menu and choose **Download shown devices (CSV)** to export the filtered list in the displayed order. Your current device carries a **You** badge whether you connect over IPv4, IPv6 (when present in the router's neighbour table), or dual-stack IPv4-mapped IPv6.
 
-Open any device to see:
+Select a device to open its details. Use the pencil beside its name or type to edit it.
 
-- Its path to the internet and **Using now** apps and sites (about 100 recognized apps)
-- A 24-hour signal and activity chart, connectivity logs, and active connections
-- Controls to rename the device, block its internet access, route it through a [per-device VPN](/docs/per-device-vpn), or capture 30 seconds of traffic as a `.pcap` file
+- **Overview** shows the route to the internet, apps in use, and a 24-hour signal and activity chart. The path follows each known access point and shows the device’s round-trip time to the router when it answers a ping. **Live traffic** plots up to a minute of download and upload speeds while the dashboard is open. Gaps mean a reading was unavailable. The chart stays in your browser and skips devices with recording paused.
+- **Activity** groups lookups and connections by app, domain or destination. Search by name, address, protocol or port. Sort by the available counts, data, name or time. **Pause** holds the live list in place while you search and sort. The router keeps recording and the device speeds keep updating. Choose **Resume** for the latest rows, or switch from **Live** to a saved date or range. Live connection sizes cover open connections. Saved connections show recent traffic samples, up to 150 per device per day. The router needs reliable connection counters and **Per-device site lists** to record them. A lookup alone does not prove that someone opened a site.
+- **Logs** lists connection changes and moves between access points. Search the event text, change the order, or choose a date or the last hour. You can pause lists that include current events.
+- **Controls** lets you block internet access, choose a [per-device VPN](/docs/per-device-vpn), capture 30 seconds of traffic, pause recording or erase the device’s history.
 
-Devices advertising over mDNS (AirPlay, Google Cast, HomeKit) appear by name instead of MAC address.
+[Live traffic on a phone](/screens/device-traffic.png) · [Paused activity](/screens/device-activity.png) · [Path through two access points](/screens/device-path.png)
 
-![Devices list with live bandwidth and active apps](/screens/devices.png)
+Devices show a brand logo when Lookout recognizes the brand and has its logo. Otherwise, they show a device type icon or a question mark if the type is unknown. The device header shows the type and manufacturer when known. Select **Daily usage** to open **Logs** filtered to that device.
+
+Lookout uses names from DHCPv4 and DHCPv6 leases and local announcements such as AirPlay, Google Cast and HomeKit. It also asks unnamed neighbours on the main LAN for their local hostname. When a device sleeps, changes IP address or stops announcing its name, Lookout can reuse details it learned for the same MAC address in the last 24 hours. A different reported hostname, manufacturer or model clears earlier details. Two devices using the same MAC address can still look alike when neither reports anything distinctive.
+
+If a device still has no name, open Lookout on that device over your home Wi-Fi and find the **You** badge. Rename it from the device page. Your name takes priority. A device that changes its private Wi-Fi address can appear as a new device.
+
+Select the pencil beside the type to open **Name and type**. The dialog shows the model and advertised services when available and explains how Lookout chose the type.
+
+- **Confirmed by you** means you chose the type.
+- **Identified** means the device reported a recognizable model, accessory category or service, such as printing.
+- **Likely** means clues such as the hostname or manufacturer suggest a type. For example, Lookout can recognize "Downlight TV left" as a light.
+- **Unknown device** means the clues are missing or conflict. A manufacturer can be known even when the type is not.
+
+To use a type icon, choose a **Device type** and select **Save**. The router remembers your choice by MAC address, even while the device is offline. Choose **Automatic** to restore type detection. Privacy mode hides your saved type until you turn privacy mode off. Leave the name blank to keep automatic naming. Renaming a device does not hide its original hostname from detection.
+
+To use your own image, choose **Upload icon** in **Name and type**. Pick a PNG, JPEG or WebP up to 5 MB, check the preview and select **Save**. The image replaces the logo or type icon without changing the type. Select **Change icon** to replace it or **Remove** and **Save** to restore the default icon. If saved icons fail to load, Lookout retries automatically. You can still edit the name and type while it retries.
+
+![Downlight TV left with its editable Light and WiZ label and Daily usage shortcut](/screens/device-recognition.png)
+
+[Wide desktop](/screens/device-wide.png) · [Phone](/screens/device-phone.png) · [Name and type](/screens/device-type.png) · [Custom icon preview](/screens/device-icon.png) · [Active apps](/screens/devices.png)
 
 ### Insights
 
-Review 30 days of network reliability at a glance: clean days, slow evenings, outages, weekly device presence, evening ping, and time in apps. With [cloud sync](/docs/cloud-sync) or the [long-term history Worker](/docs/long-term-history), Insights extends to 3 and 12 months.
+Review 30 days of network reliability at a glance: clean days, slow evenings, outages, weekly device presence, evening ping, and time in apps. Choose **Last 3 months** or **Last 12 months** in Insights or the Data map to review older days.
+
+#### Keep a year on USB
+
+1. Mount a writable USB drive on the router. Set it to mount at boot so history is available after a restart.
+2. Open **Settings → Recording & history → Storage → Change**. You can also open **Storage and history** from the period menu in Insights or the Data map when a longer range is unavailable. Select the drive and choose **12 months**. Setup checks that the estimated size fits within 80% of the free space.
+3. Review the changes and choose **Apply**. Lookout keeps 365 days of daily usage and summaries on the drive. Both long ranges work locally without cloud sync or a Worker.
+
+The device list follows the selected period. In Insights, **Download raw data** includes daily summaries and outages for that period.
+
+If you already keep 90 days, **Last 3 months** works locally too. Increasing retention keeps the history still available in the same folder. Older days that have expired cannot be recovered. If the drive disconnects, reconnect it to read the archive.
+
+With shorter local retention, [cloud sync](/docs/cloud-sync) or the [long-term history Worker](/docs/long-term-history) can supply longer ranges.
 
 ![30-day Insights summary](/screens/insights.png)
 
 ### Data map
+
+The **Home country** selector changes the map’s starting point and how it groups domestic and international traffic in this browser. Choose **Home country (auto)** to resume automatic detection.
 
 See a globe with arcs from home to every country your traffic reaches. Compare domestic versus international share, transit networks, and server operators.
 
@@ -47,11 +83,13 @@ See a globe with arcs from home to every country your traffic reaches. Compare d
 
 Walk from room to room with your phone to measure Wi-Fi signal strength. Lookout records the median of 10 readings per band (2.4 GHz, 5 GHz, and 6 GHz on tri-band routers), checks each room against a good-signal threshold, and recommends when to prefer 2.4 GHz over 5 or 6 GHz.
 
+Choose **Add room**, enter a name, then press Enter or tap outside the field to save it. Live updates pause while you type. If Lookout cannot read or save rooms, check that the history drive is mounted and has free space.
+
 ![Wi-Fi coverage measured by room](/screens/coverage.png)
 
 ### Wi-Fi radios
 
-Inspect 2.4 GHz, 5 GHz, and 6 GHz radios (through Wi-Fi 7 / 802.11be) with channel, width, transmit power, client count, average signal, and live traffic. Includes a channel map, signal distribution, per-device retries, and room coverage summaries.
+Inspect 2.4 GHz, 5 GHz, and 6 GHz radios (through Wi-Fi 7 / 802.11be) with channel, hardware-supported channel widths, transmit power, client count, average signal, and live traffic. Includes a channel map, signal distribution, per-device retries, and room coverage summaries. Channel recommendations only suggest widths that the radio's hardware actually supports.
 
 ![Wi-Fi radios overview](/screens/radios.png)
 
@@ -66,17 +104,71 @@ Trace the path from the internet through your router, radios, and switch ports t
 ### Live connections and logs
 
 - **Live connections**: Watch new outbound connections as they open, showing device, destination, protocol, port, and byte volume. Search by device, address, destination, protocol, or port, and narrow the results with the **Protocol** filter.
-- **Logs**: Inspect 30 days of per-device daily usage (bytes, apps, top sites) alongside the event feed for joins, leaves, weak signal alerts, and heavy downloads. In **Daily usage**, select a day and choose **Download usage totals (CSV)** from the options menu. It exports download, upload, and DNS totals for the selected day, not per-device, app, or site details.
+- **Logs**: Inspect saved per-device daily usage (bytes, apps, top sites) alongside the event feed for joins, leaves, weak signal alerts, and heavy downloads. In **Daily usage**, select a day and choose **Download usage totals (CSV)** from the options menu. It exports download, upload, and DNS totals for the selected day, not per-device, app, or site details.
 
 ![Live connections feed](/screens/live.png)
 
 ![Daily usage and event logs](/screens/logs.png)
 
+If **Daily usage**, **Insights**, room coverage, or device settings (names, blocks, or per-device VPN) report a storage read or write error even though files exist, check that the drive is mounted with free space and that the dashboard user (`lookout`) can traverse every parent folder of the history directory and read the saved files. On a USB drive formatted on another machine, the mount point (for example `/mnt/usb`) may be `0700`: running `chmod a+x /mnt/usb` lets the dashboard reach `/mnt/usb/lookout` without exposing other files on the drive. Lookout also checks this during setup and shows a storage health warning on the dashboard. If a saved JSON file (`names.json`, `blocked.json`, `wifi.json`, or `vpn.json`) was damaged by a power cut, Lookout leaves it untouched instead of overwriting it — back up and repair or remove the damaged file over SSH to resume saving.
+
+### Performance
+
+See how busy the processor is and where the memory goes, split by service: Wi-Fi, the ad blocker, Lookout, DHCP and DNS, the router's own system, any other service, and the kernel's work moving packets. The page shows the numbers now, charts of the last hour or 24 hours, each service's programs, the three busiest moments with the service behind each, and a warning when memory runs low. Open it from **Performance** on the Router health card, or under **More** on a phone.
+
+The temperature is the highest reading from the router’s thermal zones. If none are available, Lookout uses the highest reading from its hardware monitors.
+
+Open **Processor details** for individual cores, system time and interrupts. **Memory details** shows free memory, cache, buffers and swap use when the router reports them. Some readings overlap, so they do not add up to total memory.
+
+The big number is the processor right now; the note under it gives the **busiest minute** of the last hour (or the busiest 5 minutes of the day), so a busy moment now can read higher than it. A stretch with no readings, while Lookout was stopped or restarting, is shaded on both charts and labelled **No readings** where it is wide enough; point at it to see when it started and ended. Lookout saves this history every minute and when it stops, so a restart leaves a gap of about a minute. A reboot of the router starts the history over.
+
+![Performance page with processor and memory by service](/screens/performance.png)
+
 ### Settings
 
-Configure router details, recording options, [cloud sync](/docs/cloud-sync), [remote access](/docs/remote-access), the ad blocker (StevenBlack hosts updates and allowlist), blocked devices, theme, and updates. Opening **Run setup again** loads your current settings (including your active data folder and ad-blocker state) and lets you return to the dashboard at any time without re-running setup.
+Choose a section in the sidebar. On a phone, tap **Settings** above the section title to return to the list.
+
+| Section | What you can do |
+| --- | --- |
+| Network | Change interfaces and DNS provider, manage access points and review other lookouts. |
+| Recording & history | Check free space and available days, change storage or history length, enable per-device site lists and manage [cloud sync](/docs/cloud-sync). |
+| Blocking | Manage ad blocking, allowed and blocked domains, and blocked devices. |
+| Access & security | Change your password, manage [remote access](/docs/remote-access), check SSH status where available and sign out. |
+| System | Check for updates, view router details and resource use, change features or run setup again. |
+| Appearance | Choose a theme and hide sensitive details in this browser. |
+
+In **Recording & history**, choose the value beside **Keep history for** to see how much space each option needs. Select an available length and choose **Continue to setup**. Review the settings before applying them. **History available** counts days already recorded. Increasing the limit lets new days accumulate.
+
+**Delete history** clears local activity and pending uploads for every device. See [what gets erased](/docs/privacy-and-security).
+
+With the built-in blocker, **Blocked domains** applies to exact names even when the automatic block list is off. Remove a name from **Allowed domains** before blocking it. Your custom rules follow the history folder when you change storage in setup.
 
 ![Settings page](/screens/settings.png)
+
+#### Connect an existing AdGuard Home
+
+In **Settings → Blocking → Ad blocker**, choose **Connect existing DNS blocker**. If Lookout detects an installation on the router, choose **Connect** and check the suggested web address. When no address is configured, Lookout checks the default local port without sending a username or password. Enter the address yourself if Lookout can't confirm it. Lookout doesn't scan other devices. If the dashboard already reads this server, you don't need to sign in again.
+
+- For a server listening on the router's loopback interface, use its local web address, such as `http://127.0.0.1:3000`. Leave both fields blank only if that service allows access without a sign-in.
+- For a server listening only on a LAN address, use HTTPS, for example `https://dns.home.arpa:8443`. Use a private IPv4 address or a hostname that resolves to one. The router needs `curl` and must trust the server certificate. Enter both the username and password. Leave paths and sign-in details out of the address.
+
+Choose **Verify and connect** to see the version, protection and filtering status, enabled lists and rule count. **Refresh** checks again. **Reconnect** replaces the saved connection only after verification. **Disconnect** forgets it without stopping or uninstalling the server.
+
+If the server rejects a saved password, Lookout pauses automatic checks. Choose **Reconnect** to enter the current password. After three failed attempts at the same address, wait 15 minutes before trying again. A server rate limit also pauses checks for 15 minutes. You can then refresh without re-entering your password. The server may have its own limits across different addresses.
+
+[Connection form on a phone](/screens/adguard-connect.png) · [Connected status](/screens/adguard-status.png)
+
+This connection is read-only. It doesn't change which DNS server devices use, enable query logging or replace the built-in blocker. If Lookout installed AdGuard Home for you, use the existing controls instead. See [how the sign-in is stored](/docs/privacy-and-security#security-model).
+
+#### Recover an interrupted installation
+
+Choose **Retry installation** if it appears. Lookout can finish an unconfigured package that it installed itself. It leaves a preinstalled package or an existing server configuration alone.
+
+If you see **Setup files remain**, use SSH as root on the router. Keep the sign-in files private.
+
+1. Check `uci -q get lookout.adblock.adguard_managed`, `uci -q get adguardhome.config.config_file` and `uci changes dhcp`. If the first command prints `1`, use the managed controls in Settings. If the switch stopped with pending DNS changes, review them before restarting services. A reboot discards uncommitted changes, including unrelated edits.
+2. If the server already has a configuration, keep it. For an installation you started in Lookout, the generated username is `lookout`. Read the password privately with `cat /etc/lookout/adguard.pass`. Verify it in the server’s own web interface. Choose **Connect** for read-only status. This leaves DNS and ownership unchanged.
+3. If the install was abandoned, confirm that the package and service are gone, no server configuration remains and no DNS probe uses the password. Move only the leftover `/etc/lookout/adguard.pass` and `/etc/lookout/adguard-install.pending` files that exist into a private backup directory under `/root` with permissions `0700`. Restart Lookout with `/etc/init.d/lookout restart`, then reopen Settings. Keep the backup until you have verified DNS and the installation.
 
 ## What depends on your router
 
@@ -85,8 +177,8 @@ Run `lookout doctor` over SSH to check which capabilities your router supports a
 | Feature | Requirement | Behavior if missing |
 | --- | --- | --- |
 | Wi-Fi devices and signal | Station data from `hostapd`, the `iwinfo` fallback, or `iw` | Wired view only |
-| Wired devices per port | Bridge with port info (DSA switches) | Listed without switch port |
-| Per-app and per-device bytes | Conntrack byte counters | Estimated from connection counts (`nlbwmon` helps with hardware offload) |
+| Wired devices per port | Bridge with port info (DSA) or supported `swconfig` switch (`ar8xxx` / QCA8337 with `ar8xxx_mib_poll_interval` enabled, or manual `device_ports` in `config network 'network'`) | Listed without switch port |
+| Per-app and per-device bytes | Conntrack byte counters, or per-port DSA/`swconfig` counters for wired devices (`wan_port` in `config network 'network'` for shared-CPU WAN ports) | Estimated from connection counts (`nlbwmon` helps with hardware offload) |
 | Apps, sites, "Using now" | `dnsmasq` query logging (enabled during setup) | Devices and traffic only |
 | Ad blocker | `dnsmasq` or a running AdGuard Home (read-only) | Disabled |
 | Block a device | `nftables` (`fw4`) or `iptables` | Button hidden |

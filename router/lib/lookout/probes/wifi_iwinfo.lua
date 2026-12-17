@@ -6,7 +6,7 @@ local M = { DOMAIN = "wifi", SRC = "iwinfo", RETRIES = true }
 local P = {}
 P.__index = P
 
-local function access_points(wifi)
+local function access_points(wifi, mesh)
   local devs = sys.ubus("iwinfo", "devices")
   local out = {}
   if type(devs) ~= "table" or type(devs.devices) ~= "table" then return out end
@@ -18,9 +18,13 @@ local function access_points(wifi)
   local parse = require("lookout.aps").parse_info
   for _, ifn in ipairs(devs.devices) do
     if type(ifn) == "string" and #ifn <= 15 and ifn:match("^[%w][%w%._%-]*$") and not out[ifn]
-      and (not allowed or allowed[ifn]) then
+      and (mesh or not allowed or allowed[ifn]) then
       local info = parse(sys.ubus("iwinfo", "info", { device = ifn }))
-      if info and info.mode == "Master" then out[ifn] = info end
+      if info and info.mode == "Master" and (not allowed or allowed[ifn]) then out[ifn] = info end
+      if mesh and info and info.mode == "Mesh Point" then
+        local phy = info.phy or ifn:match("^(phy%d+)%-")
+        if phy then mesh[phy] = true end
+      end
     end
   end
   return out
@@ -39,14 +43,15 @@ function M.new(ctx)
 end
 
 function P:radios()
-  local aps, radios, byid = access_points(self.wifi), {}, {}
+  local mesh = {}
+  local aps, radios, byid = access_points(self.wifi, mesh), {}, {}
   self.bss = {}
   for _, ifn in ipairs(U.sorted_keys(aps)) do
     local x = aps[ifn]
     local id = x.phy or ifn
     local r = byid[id]
     if not r then
-      r = { id = id, phy = x.phy, band = U.band(x.freq_mhz), channel = x.channel, freq_mhz = x.freq_mhz,
+      r = { id = id, phy = x.phy, mesh = mesh[x.phy], band = U.band(x.freq_mhz), channel = x.channel, freq_mhz = x.freq_mhz,
         width_mhz = x.width_mhz, txpower_dbm = x.txpower_dbm, noise_dbm = x.noise_dbm, standard = x.standard, bss = {} }
       byid[id] = r
       radios[#radios + 1] = r

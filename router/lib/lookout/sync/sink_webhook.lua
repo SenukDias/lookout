@@ -27,6 +27,7 @@ local json = sys.json
 local SHA = require "lookout.sync.sha256"
 local LV = require "lookout.sync.levels"
 local SINKS = require "lookout.sync.sinks"
+local HTTPS = require "lookout.sync.https"
 
 local M = { WINDOW = 300, TRIES = 3, TIMEOUT_S = 30 }   -- TIMEOUT_S: one https POST
 local function shq(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
@@ -101,13 +102,8 @@ function M.verify(secret, ts, body, sig, now, window)
   return true
 end
 
-local function parse_resp(raw)
-  local head = (raw or ""):match("^(.-)\r\n\r\n") or raw or ""
-  return tonumber(head:match("^HTTP/%d%.?%d? (%d+)") or "")
-end
-
 -- one POST; returns the HTTP status, or nil and a reason
-function M.post(s, secret, body, now, run)
+local function post(s, secret, body, now, conn)
   local ts = now or sys.time()
   local h = { ["Content-Type"] = "application/json", ["X-Lookout-Timestamp"] = tostring(ts), ["X-Lookout-Signature"] = M.sign(secret, ts, body) }
   local ok, v = pcall(json.parse, body)
@@ -119,21 +115,12 @@ function M.post(s, secret, body, now, run)
     local st, err = sys.http(s.url, { method = "POST", headers = h, body = body, timeout = 20 })
     return st, err
   end
-  -- https: the request (headers and body; the signature, never the secret) in a mode-600 file,
-  -- sent through openssl s_client like turso-send.sh
-  local f = (run or "/tmp/lookout") .. "/hook-req." .. tostring(sys.getpid())
-  sys.exec("umask 077; : > " .. f)
-  local hs = { "POST " .. path .. " HTTP/1.1", "Host: " .. host .. ((port and port ~= 443) and (":" .. port) or ""), "Connection: close", "User-Agent: lookout", "Content-Length: " .. #body }
-  for k, x in pairs(h) do hs[#hs + 1] = k .. ": " .. x end
-  if not sys.writef(f, table.concat(hs, "\r\n") .. "\r\n\r\n" .. body) then return nil, "cannot write the request" end
-  -- the certificate must be valid for this host name (-verify_hostname), not just any trusted one
-  local raw, why = sys.run_for("openssl s_client -quiet -connect " .. host .. ":" .. (port or 443) .. " -servername " .. host ..
-    " -verify_hostname " .. host .. " -CAfile /etc/ssl/certs/ca-certificates.crt -verify_return_error < " .. f .. " 2>/dev/null", M.TIMEOUT_S)
-  sys.remove(f)
-  if why == "timeout" then return nil, "timeout" end
-  local st = parse_resp(raw)
-  if not st then return nil, raw == "" and "no answer" or "bad answer" end
-  return st
+  h["User-Agent"] = h["User-Agent"] or "lookout"
+  return HTTPS.post(conn, host, port or 443, path, h, body, M.TIMEOUT_S, M.MAX_BYTES or 524288)
+end
+
+function M.post(s, secret, body, now, run)
+  return post(s, secret, body, now, { run = run, https_client = s.https_client })
 end
 
 local function retryable(st) return not st or st == 408 or st == 429 or st >= 500 end
@@ -141,6 +128,7 @@ local function retryable(st) return not st or st == 408 or st == 429 or st >= 50
 -- every queued file, oldest first; stops at the first failure that should be retried later
 function M.send_dir(s, secret, o)
   local sent, err = 0, nil
+  local conn = { run = o.ctx and o.ctx.run, https_client = s.https_client }
   local files = {}
   for _, f in ipairs(sys.ls(o.outbox)) do if f:match("^%d+d?%.json$") then files[#files + 1] = f end end
   table.sort(files)
@@ -148,7 +136,7 @@ function M.send_dir(s, secret, o)
     local p = o.outbox .. "/" .. f
     local body = sys.readf(p)
     if body then
-      local st, why = M.post(s, secret, body, nil, o.ctx and o.ctx.run)
+      local st, why = post(s, secret, body, nil, conn)
       if st and st >= 200 and st < 300 then
         sys.remove(p); sys.remove(p .. ".tries"); sent = sent + 1
         sys.writef(o.status_ok, tostring(sys.time())); sys.remove(o.status_err)
@@ -176,7 +164,7 @@ function M.test(s, secret, rid, run)
   if not secret or secret == "" then return { ok = false, detail = "Enter the shared secret. The receiver uses it to check each batch." } end
   local body = json.stringify({ router_id = rid, schema = 1, seq = 0, sent_at = sys.time(), level = s.level, test = true, tables = {} })
   local st, why = M.post(s, secret, body, nil, run)
-  if not st then return { ok = false, detail = "No answer from the address: " .. tostring(why) .. ". Check it and that the server is running." } end
+  if not st then return { ok = false, detail = HTTPS.problem(why, s.https_client) or ("Couldn't reach the webhook (" .. tostring(why) .. "). Check the address and the server.") } end
   if st >= 200 and st < 300 then return { ok = true, status = st, detail = "The receiver accepted a signed test batch (HTTP " .. st .. ")." } end
   return { ok = false, status = st, detail = "The receiver answered HTTP " .. st .. ((st == 401 or st == 403) and ". Check that it uses the same shared secret." or ". Check the address and the receiver's logs.") }
 end

@@ -47,7 +47,8 @@ function M.newid()
   local r = 0
   local f = sys.open("/dev/urandom", "rb")
   if f then local b = f:read(3) or ""; f:close(); for i = 1, #b do r = r * 256 + b:byte(i) end end
-  return string.format("%d-%d-%d-%06x", sys.time(), sys.getpid(), seq, r % 0x1000000)
+  -- sys.ls sorts names lexically. Keep request 10 after 9 in the same second.
+  return string.format("%d-%d-%010d-%06x", sys.time(), sys.getpid(), seq, r % 0x1000000)
 end
 local function validid(id) return type(id) == "string" and #id <= 64 and id:match("^[%w%-]+$") ~= nil end
 
@@ -60,7 +61,8 @@ function M.submit(run, action, args)
   local id = M.newid()
   local body = sys.json.stringify({ v = 1, id = id, action = action, args = clean, ts = sys.time() })
   -- sys.writef writes <path>.tmp and renames it, so the collector never sees half a request
-  if not sys.writef(cmd .. "/" .. id .. ".json", body) then return nil, "spool" end
+  local write = action == "adguard_connection" and sys.writef_private or sys.writef
+  if not write(cmd .. "/" .. id .. ".json", body) then return nil, "spool" end
   return id
 end
 
@@ -143,10 +145,20 @@ function M.starter(o)
   return function(r)
     local spec = require("lookout.commands").spec(r.action)
     local lock = spec and type(spec.background) == "string" and spec.background or nil
-    if lock and locked(run, lock) then M.record(run, r.id, { ok = false, error = "busy" }, r.action); return true end
+    local function refuse(why)
+      M.record(run, r.id, { ok = false, error = why }, r.action)
+      return true
+    end
+    if lock and locked(run, lock) then return refuse(r.action == "adguard_connection" and "adguard_busy" or "busy") end
     local S = store(run)
-    if not S:put_secret(r.id, { action = r.action, args = r.args, lock = lock }) then return false end
-    if lock then sys.writef(lockpath(run, lock), "start " .. r.id) end
+    if not S:put_secret(r.id, { action = r.action, args = r.args, lock = lock }) then
+      if lock == "adguard" then return refuse("adguard_storage") end
+      return false
+    end
+    if lock and not sys.writef(lockpath(run, lock), "start " .. r.id) then
+      S:take_secret(r.id)
+      return refuse(lock == "adguard" and "adguard_storage" or "spool")
+    end
     sys.exec(env .. "LOOKOUT_RUN='" .. run .. "' LOOKOUT_BASE='" .. base .. "' lua '" .. script .. "' " .. r.id .. " </dev/null >/dev/null 2>&1 &")
     return true
   end
@@ -155,7 +167,17 @@ end
 function M.claim(run, id)
   local r = store(run):take_secret(id)
   if type(r) ~= "table" then return nil end
-  if type(r.lock) == "string" and r.lock:match("^[%w_]+$") then sys.writef(lockpath(run, r.lock), "pid " .. sys.getpid()) else r.lock = nil end
+  if type(r.lock) == "string" and r.lock:match("^[%w_]+$") then
+    local p = lockpath(run, r.lock)
+    local owner = sys.readf(p)
+    if owner ~= "start " .. id or not sys.writef(p, "pid " .. sys.getpid()) then
+      -- A delayed job can lose its startup reservation after START_S.
+      local err = r.lock == "adguard" and "adguard_storage" or "spool"
+      if owner ~= "start " .. id then err = r.action == "adguard_connection" and "adguard_busy" or "busy" end
+      M.record(run, id, { ok = false, error = err }, r.action)
+      return nil
+    end
+  else r.lock = nil end
   return r
 end
 function M.release(run, r) if r and r.lock then sys.remove(lockpath(run, r.lock)) end end
@@ -183,7 +205,9 @@ function M.process(run, handlers, o)
   local CMD = require "lookout.commands"
   for _, r in ipairs(reqs) do
     local spec = CMD.spec(r.action)
-    if not (o and o.start and spec and spec.background and o.start(r)) then
+    if o and o.collector and o.collector.reset_restart then
+      record(done, r.id, false, "History is being reset. Retry after the restart.")
+    elseif not (o and o.start and spec and spec.background and o.start(r)) then
       local out = CMD.run(handlers and handlers[r.action], r.args, r)
       record(done, r.id, out.ok, out.error, out.result, r.action)
     end

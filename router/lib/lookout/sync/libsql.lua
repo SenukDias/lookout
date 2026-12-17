@@ -12,9 +12,7 @@
 -- The queue (sync/queue.lua) and the day upload (insights.cloud) write layout 1 rows until this
 -- router has seen layout 2 (`<data_dir>/turso.layout`, written by test() and upgrade()).
 --
--- Transport: https:// (and libsql://) through `openssl s_client` like turso-send.sh, with the
--- request in a mode-600 file in the run dir (the token never on a command line); http:// through
--- sys.http (a self-hosted server on the LAN; the tests' stand-in).
+-- HTTPS, turso:// and libsql:// use sync/https.lua. Plain LAN HTTP uses sys.http.
 --
 -- Public:
 --   LAYOUT = 2, TABLES, PK
@@ -30,6 +28,7 @@
 --   convert_stmt(stmt, rid) convert_queue(dir, rid)   queued layout 1 requests -> layout 2
 local sys = require "lookout.sys"
 local json = sys.json
+local HTTPS = require "lookout.sync.https"
 
 local M = { LAYOUT = 2 }
 
@@ -62,13 +61,23 @@ M.INDEXES = {
 M.META = "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)"
 
 ------------------------------------------------------------------ config and transport
+function M.http_url(url)
+  local scheme = url:match("^(%a+)://")
+  if scheme then
+    local proto = scheme:lower()
+    if proto == "turso" or proto == "libsql" then proto = "https" end
+    url = proto .. url:sub(#scheme + 1)
+  end
+  return (url:gsub("/+$", ""))
+end
+
 function M.conf(cfg)
   local env = sys.readf(cfg.data_dir .. "/turso.env")
   if not env then return nil, "not_configured" end
   local url = env:match("TURSO_URL=['\"]?([^'\"\n]+)")
   local token = env:match("TURSO_TOKEN=['\"]?([^'\"\n]+)")
   if not url then return nil, "no_url" end
-  return { url = url:gsub("^libsql://", "https://"):gsub("/+$", ""), token = token, run = cfg.run_dir }
+  return { url = M.http_url(url), token = token, run = cfg.run_dir, https_client = require("lookout.sync.sinks").settings(cfg).https_client }
 end
 
 M.TIMEOUT_S = 30   -- one request; the collector waits for sync_test and the upgrade
@@ -80,19 +89,7 @@ local function ca_arg()
   return "-CApath /etc/ssl/certs"
 end
 
-local function parse_http(raw)
-  local status, body = sys._parse_http(raw, M.MAX_BYTES)
-  if not status then return nil, body end
-  return status, body
-end
-M.parse_http = parse_http
-
-local function is_ip4(h)
-  local a, b, c, d = h:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-  if not a then return false end
-  a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
-  return a <= 255 and b <= 255 and c <= 255 and d <= 255
-end
+M.parse_http = HTTPS.parse_http
 
 function M.post(c, req)
   local body = json.stringify(req)
@@ -113,23 +110,8 @@ function M.post(c, req)
     local portn = port ~= "" and tonumber(port) or 443
     if not portn or portn < 1 or portn > 65535 then return nil, "bad_url" end
     local hhost = v6 and ("[" .. host .. "]") or host
-    local f = (c.run or "/tmp/lookout") .. "/libsql-req." .. tostring(sys.getpid())
-    local qf = sys.shquote(f)
-    local ok = sys.writef_private(f, "POST " .. prefix .. "/v2/pipeline HTTP/1.1\r\nHost: " .. hhost .. (portn ~= 443 and (":" .. portn) or "") ..
-      "\r\nAuthorization: Bearer " .. (c.token or "") ..
-      "\r\nContent-Type: application/json\r\nContent-Length: " .. #body .. "\r\nConnection: close\r\n\r\n" .. body)
-    if not ok then sys.remove(f); return nil, "cannot write the request" end
-    -- RFC 6066 §3: literal IPv4/IPv6 addresses omit SNI and use -verify_ip; hostnames use -servername + -verify_hostname
-    local conn = hhost .. ":" .. portn
-    local varg = (v6 or is_ip4(host))
-      and ("-verify_ip " .. sys.shquote(host))
-      or ("-servername " .. sys.shquote(host) .. " -verify_hostname " .. sys.shquote(host))
-    local raw, why = sys.run_for("openssl s_client -quiet -connect " .. sys.shquote(conn) .. " " .. varg ..
-      " " .. ca_arg() .. " -verify_return_error < " .. qf .. " 2>/dev/null", M.TIMEOUT_S, M.MAX_BYTES + 16384)
-    sys.remove(f)
-    if why == "timeout" then return nil, "timeout" end
-    if why == "too_large" then return nil, "too_large" end
-    status, resp = parse_http(raw)
+    local h = { ["Content-Type"] = "application/json", Authorization = "Bearer " .. (c.token or "") }
+    status, resp = HTTPS.post(c, hhost, portn, prefix .. "/v2/pipeline", h, body, M.TIMEOUT_S, M.MAX_BYTES)
     if not status then return nil, resp end
   end
   if status ~= 200 then return nil, "http_" .. tostring(status) end

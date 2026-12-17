@@ -30,4 +30,24 @@ window.fetch = async (input, init) => {
   })?.[1];
   return hit ? reply(hit[0], hit[1]) : reply(404, { error: 'not in the demo' });
 };
+
+// The demo only: a link to the repository in the header, before "Update available". Outlined, so the
+// header's one blue control stays the update; on phones it is a round icon like the others.
+addEventListener('DOMContentLoaded', () => {
+  const bar = document.querySelector('header .tright');
+  if (!bar) return;   // setup.html has no header bar
+  const st = document.createElement('style');
+  st.textContent = `.ghbtn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px 0 10px;border-radius:var(--r-ctl,8px);
+    box-shadow:inset 0 0 0 1px var(--line);color:var(--t1);text-decoration:none;font-size:13px;font-weight:500;flex:none}
+  .ghbtn:hover{background:var(--hover)} .ghbtn:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+  .ghbtn svg{width:16px;height:16px;fill:currentColor;flex:none}
+  @media (max-width:600px){.ghbtn{width:38px;height:38px;padding:0;justify-content:center;border-radius:50%}.ghbtn span{display:none}.ghbtn svg{width:18px;height:18px}}`;
+  document.head.appendChild(st);
+  const a = document.createElement('a');
+  a.className = 'ghbtn'; a.href = 'https://github.com/TheRohit/lookout'; a.target = '_blank'; a.rel = 'noopener';
+  a.setAttribute('aria-label', 'lookout on GitHub');
+  const p = window.LOOKOUT_APPS && LOOKOUT_APPS.GitHub && LOOKOUT_APPS.GitHub.p;
+  a.innerHTML = (p ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>` : '') + '<span aria-hidden="true">GitHub</span>';
+  bar.insertBefore(a, bar.firstChild);
+});
 })();

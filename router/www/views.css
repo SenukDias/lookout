@@ -674,8 +674,7 @@
   #v-map .a-who .waf .dots{--wd:6px}
 }
 
-/* ---------- Settings: three columns of cards, each card as tall as its content ---------- */
-#v-settings .col{grid-template-columns:repeat(3,minmax(0,1fr))}
+/* ---------- Settings: controls and lists ---------- */
 #v-settings h1{grid-column:1 / -1}
 #v-settings .scol{display:flex; flex-direction:column; gap:var(--s4); min-width:0}
 #v-settings .scol > .card2{flex:none}
@@ -717,17 +716,7 @@
 #v-settings .seg2 button{height:28px; padding:0 14px; border:0; border-radius:var(--r-pill); background:none; color:var(--t2); font:inherit; font-weight:500; cursor:pointer}
 #v-settings .seg2 button[aria-pressed="true"]{background:var(--tile); color:var(--t1); box-shadow:0 0 0 1px var(--hair-2)}
 #v-settings .seg2 button:focus-visible{outline:2px solid var(--pin); outline-offset:1px}
-@media (max-width:1100px){
-  #v-settings .col{grid-template-columns:repeat(2,minmax(0,1fr))}
-  #v-settings .scol.c3{display:grid; grid-column:1 / -1; grid-template-columns:repeat(2,minmax(0,1fr))}
-  #v-settings #sBrowser{grid-column:1 / -1}
-  #v-settings #sBrowser .kv{grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:var(--s8)} #v-settings #sBrowser .kv > div{border-top:0}
-}
 @media (max-width:760px){
-  #v-settings .col{grid-template-columns:minmax(0,1fr)}
-  #v-settings .scol,#v-settings .scol.c3{display:flex; grid-column:auto}
-  #v-settings .scol > .card2.grow{flex:none}
-  #v-settings #sBrowser .kv{grid-template-columns:minmax(0,1fr)} #v-settings #sBrowser .kv > div + div{border-top:1px solid var(--hair)}
   #v-settings .kv .btn2.ghost,#v-settings .rows .btn2.ghost{height:36px}
   #v-settings .seg2 button{height:32px}
   #v-settings .xin{font-size:16px}
@@ -1044,36 +1033,37 @@
 .sw input:disabled{cursor:not-allowed} .sw input:disabled + i{opacity:.5}
 
 /* ---------- Settings → Cloud sync (sync.js): destinations | the one being edited, then exactly what it sends ---------- */
-#v-sync .col{grid-template-columns:clamp(320px,28vw,400px) minmax(0,1fr); grid-template-areas:"bar bar" "list edit" "prev prev"; align-items:start}
-#v-sync .col > .fbar{grid-area:bar}
-#v-sync .col .wait{grid-column:1 / -1}
-#v-sync .a-list{grid-area:list} #v-sync .a-edit{grid-area:edit} #v-sync .a-prev{grid-area:prev}
+#v-sync .col{max-width:1380px; grid-template-columns:clamp(292px,26vw,354px) minmax(0,1fr); align-items:start}
+#v-sync .col > .fbar,#v-sync .col .wait{grid-column:1 / -1}
 #v-sync .ytl{font-size:16px; line-height:24px; font-weight:600; margin:0 0 0 var(--s1); letter-spacing:-.01em}
-#v-sync .sks{display:grid; gap:var(--s2); margin:0 calc(-1 * var(--s3))}
-#v-sync .sk{display:grid; grid-template-columns:32px minmax(0,1fr) auto; grid-template-areas:"ic nm lv" "ic sub sub" "ic st st"; column-gap:var(--s3); row-gap:var(--s1); align-items:start; text-align:left; padding:var(--s3); border:0; border-radius:var(--r-in); background:none; color:var(--t1); font:inherit; cursor:pointer}
-#v-sync .sk:hover{background:var(--inset)}
-#v-sync .sk.on{background:color-mix(in srgb, var(--pin) 6%, var(--tile)); box-shadow:inset 0 0 0 1.5px var(--pin)}
-#v-sync .sk:focus-visible{outline:2px solid var(--pin); outline-offset:1px}
-#v-sync .sk .sq{grid-area:ic; align-self:start; width:32px; height:32px; border-radius:10px; background:var(--tile); box-shadow:0 0 0 1px var(--hair); display:grid; place-items:center; color:var(--t2)}
-#v-sync .sk .sn{display:contents}
-#v-sync .sk .sn > b{grid-area:nm; min-width:0} #v-sync .sk .sn > small{grid-area:sub; min-width:0; line-height:18px}
-#v-sync .sk .ss{margin-top:var(--s2)}   /* status is its own group: 8px off the name and type */
-#v-sync .sk .sn b{font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
-#v-sync .sk small{color:var(--t3); font-size:var(--fs-cap); line-height:16px}
-#v-sync .sk .hn{display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom}
-#v-sync .sk .ss{grid-area:st; display:grid; gap:var(--s1); color:var(--t2); font-size:var(--fs-cap); line-height:20px; min-width:0}
-#v-sync .sk .ss .l1{display:flex; align-items:flex-start; gap:6px} #v-sync .sk .ss .l1 .si{margin-top:4px}
-#v-sync .sk .ss > small{padding-left:18px}   /* follow-on lines sit under the status text, not under its icon (12px icon + 6px gap) */
-#v-sync .sk .sq.bm{box-shadow:none}
-#v-sync .sk .ss small{color:var(--t3)}
-#v-sync .lv{grid-area:lv; font-size:var(--fs-micro); font-weight:500; line-height:20px; padding:0 8px; border-radius:var(--r-pill); background:var(--inset); color:var(--t2); white-space:nowrap; justify-self:end}
-#v-sync .lv-full{color:var(--yellow-t); background:color-mix(in srgb, var(--slow) 16%, var(--tile))}
-#v-sync .a-list .chip.add{align-self:flex-start; box-shadow:none}
-#v-sync .a-list .chip.add.on{border-style:solid; border-color:var(--t2); color:var(--t1); background:none}
-#v-sync .facts{display:grid; gap:var(--s2); padding-top:var(--s3); border-top:1px solid var(--hair)}
-#v-sync .facts p{margin:0; color:var(--t2); font-size:var(--fs-cap); line-height:18px; text-wrap:pretty}
+#v-sync :is(.y-side,.y-main){display:grid; gap:var(--s4); min-width:0; grid-template-columns:minmax(0,1fr)}
+#v-sync .th h2{white-space:normal; overflow-wrap:anywhere}
+#v-sync .th .r{color:var(--t2); font-size:var(--fs-cap)}
+#v-sync .a-list .th .note{margin-left:auto}
+#v-sync .sks{display:grid; gap:4px; margin:0 -10px; grid-template-columns:minmax(0,1fr)}
+#v-sync .sk{display:grid; grid-template-columns:32px minmax(0,1fr); gap:5px 12px; text-align:left; padding:12px 10px; border:0; border-radius:var(--r-in); background:none; color:var(--t1); font:inherit; cursor:pointer}
+#v-sync .sk:hover{background:var(--hover)}
+#v-sync .sk.on{background:var(--soft)}
+#v-sync .sk:focus-visible{outline:2px solid var(--blue); outline-offset:1px}
+#v-sync .sq{align-self:start; width:32px; height:32px; border-radius:8px; background:var(--tile); box-shadow:0 0 0 1px var(--hair); display:grid; place-items:center; color:var(--t2)}
+#v-sync .sq.bm{box-shadow:none}
+#v-sync .sn{display:grid; min-width:0; gap:4px}
+#v-sync .sn b{font-weight:600; line-height:18px}
+#v-sync .sn > *{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+#v-sync .sn small,#v-sync .ss{color:var(--t2); font-size:var(--fs-cap); line-height:17px}
+#v-sync .ss{grid-column:2; display:flex; align-items:flex-start; gap:6px; overflow-wrap:anywhere}
+#v-sync .ss .si{margin-top:2px; flex:none}
+#v-sync .a-list .add{display:inline-flex; align-items:center; justify-content:center; width:100%; gap:6px}
 #v-sync .a-list .nod{justify-items:start; place-items:start; text-align:left; min-height:0; gap:4px}
-#v-sync .a-list .nod b{font-weight:500}
+#v-sync .facts{display:grid; gap:8px; padding:0 12px}
+#v-sync .facts p,#v-sync .a-client .note{margin:0; color:var(--t2); font-size:var(--fs-cap); line-height:18px; text-wrap:pretty}
+#v-sync .a-client{gap:12px}
+#v-sync .client-head{display:flex; align-items:baseline; justify-content:space-between; gap:8px}
+#v-sync .client-head b{font-weight:500}
+#v-sync .client-head span{color:var(--t2); font-size:var(--fs-cap)}
+#v-sync .seg2.clients{display:grid; grid-template-columns:1.35fr .8fr 1.1fr; align-self:stretch; margin-top:-4px}
+#v-sync .seg2.clients button{padding:0 6px}
+#v-sync .seg2.clients button:disabled{opacity:.55; cursor:not-allowed}
 #v-sync details.adv summary{cursor:pointer; color:var(--t2); font-size:var(--fs-cap); font-weight:500; width:max-content; list-style:none; display:inline-flex; align-items:center; gap:6px; border-radius:4px}
 #v-sync details.adv summary::-webkit-details-marker{display:none}
 #v-sync details.adv summary::before{content:""; width:6px; height:6px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(-45deg); transition:transform .15s; margin-right:2px}
@@ -1091,24 +1081,22 @@
 #v-sync .fl > span{color:var(--t2); font-size:var(--fs-cap); line-height:16px; font-weight:500}
 #v-sync .fl > span i{font-style:normal; color:var(--t3); font-weight:400; margin-left:4px}
 #v-sync .xin{width:100%; min-width:0; height:var(--ctl); padding:0 14px; border-radius:var(--r-ctl); border:0; box-shadow:inset 0 0 0 1px var(--hair-2); background:var(--inset); color:var(--t1); font:inherit}
-#v-sync select.xin{appearance:none; background-image:linear-gradient(45deg,transparent 50%,var(--t3) 50%),linear-gradient(135deg,var(--t3) 50%,transparent 50%); background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%; background-size:5px 5px; background-repeat:no-repeat; padding-right:32px}
+:root[data-redesign] #v-sync select.xin{cursor:pointer; appearance:none; background-image:linear-gradient(45deg,transparent 50%,var(--t3) 50%),linear-gradient(135deg,var(--t3) 50%,transparent 50%); background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%; background-size:5px 5px; background-repeat:no-repeat; padding-right:32px}
 #v-sync .xin::placeholder{color:var(--t3)}
 #v-sync .xin:focus-visible{outline:2px solid var(--pin); outline-offset:1px}
-#v-sync .lvls{border:0; margin:0; padding:0; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s2)}
-#v-sync .lvls legend{grid-column:1 / -1; display:flex; justify-content:space-between; gap:var(--s3); width:100%; padding:0; margin-bottom:var(--s2); color:var(--t2); font-size:var(--fs-cap); line-height:16px; font-weight:500}
+#v-sync .lvls{border:0; margin:4px 0 0; min-width:0; padding:0}
+#v-sync .lvls legend{display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; width:100%; padding:18px 0 8px; border-top:1px solid var(--hair); color:var(--t1); font-size:var(--fs-title); font-weight:600}
 #v-sync .lvls legend .note{font-weight:400}
-#v-sync .lvl{position:relative; display:grid; gap:4px; align-content:start; padding:var(--s3); border-radius:var(--r-in); background:var(--inset); box-shadow:inset 0 0 0 1px transparent; cursor:pointer; transition:box-shadow .15s}
-#v-sync .lvl:hover{box-shadow:inset 0 0 0 1px var(--hair-2)}
-#v-sync .lvl.on{box-shadow:inset 0 0 0 1.5px var(--pin); background:color-mix(in srgb, var(--pin) 6%, var(--tile))}
-#v-sync .lvl.off{cursor:not-allowed; opacity:.55}
-#v-sync .lvl input{position:absolute; opacity:0; pointer-events:none}
-#v-sync .lvl:has(input:focus-visible){outline:2px solid var(--pin); outline-offset:1px}
-#v-sync .lvl .lt{display:flex; justify-content:space-between; align-items:baseline; gap:var(--s2); flex-wrap:wrap}
-#v-sync .lvl b{font-weight:600}
+#v-sync .lvl{display:grid; grid-template-columns:16px minmax(0,1fr); gap:4px 12px; padding:12px; border-radius:var(--r-in); cursor:pointer}
+#v-sync .lvl:hover{background:var(--inset)}
+#v-sync .lvl.on{background:var(--soft)}
+#v-sync .lvl.off{cursor:not-allowed; color:var(--t2)}
+#v-sync .lvl input{width:15px; height:15px; margin:3px 0 0; accent-color:var(--blue); cursor:inherit}
+#v-sync .lvl .lt{display:flex; justify-content:space-between; align-items:baseline; gap:4px 12px; flex-wrap:wrap}
+#v-sync .lvl b{font-weight:500}
 #v-sync .lvl .mb{color:var(--t2); font-size:var(--fs-cap); font-variant-numeric:tabular-nums; white-space:nowrap}
-#v-sync .lvl small{color:var(--t3); font-size:var(--fs-cap); line-height:17px; text-wrap:pretty}
-#v-sync .lvl.on small{color:var(--t2)}
-#v-sync .acts{display:flex; gap:var(--s2); flex-wrap:wrap; align-items:center}
+#v-sync .lvl small{grid-column:2; color:var(--t2); font-size:var(--fs-cap); line-height:18px; text-wrap:pretty}
+#v-sync .acts{padding-top:16px; border-top:1px solid var(--hair); display:flex; gap:var(--s2); flex-wrap:wrap; align-items:center}
 #v-sync .acts .btn2[disabled]{opacity:.5; cursor:default}
 #v-sync .btn2.ghost.dng{color:var(--red-t); margin-left:auto}
 #v-sync .red2{color:var(--drop); font-size:var(--fs-cap); line-height:18px; margin:0}
@@ -1139,18 +1127,31 @@
 #v-sync td{color:var(--t1); font-variant-numeric:tabular-nums}
 #v-sync th.x,#v-sync td.x{display:none}
 #v-sync .gone{display:flex; flex-wrap:wrap; gap:4px var(--s2); align-items:center}
-#v-sync .gone s{color:var(--t3); font-size:var(--fs-cap); text-decoration-color:var(--drop); text-decoration-thickness:1.5px}
-@media (max-width:1100px){
-  #v-sync .lvls{grid-template-columns:minmax(0,1fr)}
-  #v-sync .lvl{grid-template-columns:minmax(0,1fr)}
+#v-sync .gone span{color:var(--t2); font-size:var(--fs-cap)}
+#v-sync .a-prev{gap:8px}
+#v-sync .a-prev .th{flex-wrap:wrap; gap:4px 12px}
+#v-sync .a-prev .th .note{margin-left:auto}
+@media (max-width:960px){
+  #v-sync .col{grid-template-columns:minmax(0,1fr)}
+  #v-sync .y-side,#v-sync .y-main{display:contents}
+  #v-sync .a-client{order:1}
+  #v-sync .a-prev{order:2}
+  #v-sync .facts{order:3}
+  #v-sync .sks{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr))}
 }
 @media (max-width:760px){
-  #v-sync .col{grid-template-columns:minmax(0,1fr); grid-template-areas:"bar" "list" "edit" "prev"}
   #v-sync .fls{grid-template-columns:minmax(0,1fr)}
   #v-sync .xin{font-size:16px}
   #v-sync .seg2{align-self:stretch} #v-sync .seg2 button{flex:1; height:34px; padding:0 8px}
-  #v-sync .acts .btn2{height:40px}
-  #v-sync .btn2.ghost.dng{margin-left:0}
+  #v-sync .acts .btn2{height:36px; padding:0 12px}
+  #v-sync .acts{gap:8px}
+  #v-sync .acts .dng{flex:1; overflow-wrap:anywhere; white-space:normal; height:auto; min-height:36px}
+  #v-sync .sn small{display:none}
+  #v-sync .sk{gap:4px 10px; padding:10px}
+  #v-sync .sk .sq{grid-row:1 / 3; align-self:center}
+  #v-sync .lvl{gap:4px 8px; padding:12px 8px}
+  #v-sync .a-prev .th .note{margin-left:0}
+  #v-sync .btn2.ghost.dng{margin-left:auto}
 }
 /* ---------- Settings → Remote access (remote.js): a card per way in; setup, progress and state inside it ---------- */
 #v-remote .rtitle{font-size:16px; line-height:24px; font-weight:600; letter-spacing:-.01em; margin:0 0 0 var(--s1)}

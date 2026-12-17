@@ -7,14 +7,20 @@ Lookout splits data collection and web serving into two lightweight components s
 
 ```text
 browser ──HTTP──▶ uhttpd (or tcpsvd + httpd.lua) ──┬──▶ www/      plain HTML, CSS, JS (no build step)
-                   as the lookout user             └──▶ api.lua ──reads──▶ /tmp/lookout/state.json
+                   as the lookout user             └──▶ api.lua ──reads──▶ /tmp/lookout/state.json (+ wifi-live.json)
                                                                                     ▲
 lookoutd.lua (one long-running process, root) ─────────────────────────────────────┘
-  probes: counters, Wi-Fi stations, conntrack, DNS log, neighbours, leases, bridge ports, pstore
+  probes: counters, Wi-Fi stations, conntrack, DNS log, neighbours, leases, bridge/switch ports, pstore
   ──▶ history in data dir (hist.json, days/*.json)   ──▶ optional cloud sync queue
 ```
 
-The Wi-Fi probes support 2.4 GHz, 5 GHz, and 6 GHz radios (through IEEE 802.11be / Wi-Fi 7) and can use local `iwinfo` on ubus if `hostapd` is unavailable, before falling back to `iw`.
+The Wi-Fi probes support 2.4 GHz, 5 GHz, and 6 GHz radios (through IEEE 802.11be / Wi-Fi 7) and can use local `iwinfo` on ubus if `hostapd` is unavailable, before falling back to `iw`. While the Wi-Fi coverage view is active, `lookoutd.lua` writes a 1-second local station snapshot (`wifi-live.json`) so the unprivileged web server can show live signal strength without extra `ubus` permissions. Packaged builds stamp each HTML page with its build version (`lookout-version`) and content hashes on every script and stylesheet; if a browser or reverse proxy serves a stale page after an upgrade, the dashboard reloads once to fetch the current assets.
+
+## Device recognition
+
+The dashboard matches device details against a bundled rule set in the browser. It uses the hostname, MAC prefix and information already announced over mDNS. It does not send addresses to a manufacturer lookup service or add network requests to devices. Manual choices take precedence and are saved with device names on the router.
+
+Standard builds include a compact manufacturer list. For a larger build, set `LOOKOUT_OUI_FILE` to the absolute path of a local IEEE MA-L `oui.txt` when staging the package or tarball. This requires Python 3 on the build machine only. Extra entries supply manufacturer names, not device types. Rebuild with an updated file to refresh them.
 
 ## Resource footprint
 
@@ -41,12 +47,14 @@ The Wi-Fi probes support 2.4 GHz, 5 GHz, and 6 GHz radios (through IEEE 802.11be
 | Data | Retention |
 | --- | --- |
 | Throughput graphs (`1H` / `1D` / `1W` / `1M`) | 60 × 1 min / 144 × 10 min / 168 × 1 h / 120 × 6 h |
-| Daily per-device usage (Logs) | 31 days |
+| Daily per-device usage (Logs) | 31 days by default, up to 365 on USB |
 | Per-device 24-hour chart | 24 hours |
 | Event feed | Last 400 events |
 | Kernel crash records | Last 10 crashes |
-| Insights and Data map | 35 days (up to 1 year with [cloud sync](/docs/cloud-sync) or [Worker](/docs/long-term-history)) |
+| Insights and Data map | 35 days by default, up to 365 with [USB history](/docs/dashboard#keep-a-year-on-usb), [cloud sync](/docs/cloud-sync) or a [Worker](/docs/long-term-history) |
 | Live connections | Last 80 connections (RAM only) |
+
+With 90 or 365 days on USB, the collector keeps the most recent 35 days in `ins.json` and saves completed summaries in `ins-days/`. The dashboard requests up to 31 archived days at a time when you open a long range. The throughput graphs keep their usual time limits.
 
 ## Package vs. standalone layout
 

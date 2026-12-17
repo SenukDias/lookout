@@ -37,6 +37,33 @@ function K.name(v)   -- a device name; empty clears it (no control chars, <, > o
   if type(v) ~= "string" and type(v) ~= "number" then return nil, "name" end
   return (tostring(v):gsub("[%c<>\"]", ""):sub(1, 40))
 end
+-- The browser rasterizes into a 48 x 48 PNG. Check the signature, IHDR dimensions
+-- and base64 envelope without decoding user images on the router. The URL-safe
+-- alphabet avoids expanding slashes when the spool serializes the request.
+function K.device_icon(v)
+  if v == "" then return v end
+  if type(v) ~= "string" or #v < 80 or #v > 13312 or #v % 4 ~= 0
+    or not v:match("^iVBORw0KGgoAAAANSUhEUgAAADAAAAAw[%w_%-]+=?=?$") then
+    return nil, "device_icon"
+  end
+  return v
+end
+function M.read_rooms(data)
+  local w, why = sys.loadjson_checked(data .. "/wifi.json")
+  if not w then return nil, why end
+  if w.rooms ~= nil and type(w.rooms) ~= "table" then return nil, "storage_read" end
+  if w.rooms == nil then w.rooms = {} end
+  return w
+end
+local device_types = { auto = true, pc = true, laptop = true, phone = true, tablet = true, tv = true,
+  light = true, camera = true, speaker = true, plug = true, climate = true, console = true,
+  printer = true, server = true, gw = true, iot = true, wearable = true, vacuum = true, appliance = true,
+  media = true, hub = true, sensor = true, lock = true, network = true, storage = true, board = true,
+  vehicle = true, energy = true, audio = true, reader = true }
+function K.device_type(v)
+  if not device_types[v] then return nil, "device_type" end
+  return v
+end
 function K.room(v)   -- a Wi-Fi coverage room name
   local n = tostring(v or ""):gsub("[%c<>\"]", ""):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, 32)
   if n == "" then return nil, "room" end
@@ -92,6 +119,10 @@ function K.ap_id(v)
   if type(v) ~= "string" or not v:match("^%x%x%x%x%x%x%x%x$") then return nil, "id" end
   return v:lower()
 end
+function K.dns_provider(v)
+  if type(v) == "string" and (v == "google" or v == "cloudflare" or v == "isp") then return v end
+  return nil, "provider"
+end
 -- Settings switches: { per_device_domains = true } (config.FEATURES: name -> Lua type)
 function K.features(v)
   if type(v) ~= "table" then return nil, "features" end
@@ -111,13 +142,15 @@ M.COMMANDS = {
   block = { args = { mac = "mac" } },
   unblock = { args = { mac = "mac" } },
   kick = { args = { mac = "mac" } },
-  rename = { args = { mac = "mac", name = "name?" } },
+  rename = { args = { mac = "mac", icon = "device_icon?", name = "name?", device_type = "device_type?" } },
   device_privacy = { args = { mac = "mac", enabled = "bool" }, queue = true },
   erase_history = { args = { mac = "mac" }, queue = true },
+  reset_all = { args = {}, queue = true },
   capture = { args = { mac = "mac", ip = "ip4?" } },   -- no ip: a device with IPv6 addresses only
   adblock = { args = { on = "bool" } },
   adblock_update = { args = {} },
   adblock_allow = { args = { domain = "domain", allow = "bool?" } },
+  adblock_deny = { args = { domain = "domain", block = "bool?" } },
   -- the data map's location table (Map page): `lookout geo update` in its own process (a 5 MB
   -- download, checked against the published checksum); the page waits for the outcome
   geo_update = { args = {}, queue = true, background = "geo_update" },
@@ -128,6 +161,7 @@ M.COMMANDS = {
   adguard_remove = { args = {}, queue = true, background = "adguard" },
   adguard_login = { args = {} },
   adguard_drop_list = { args = {} },
+  dns_provider = { args = { provider = "dns_provider" } },
   -- Settings › Updates "Check now": `lookout update check` (update.lua) in its own process; the
   -- page waits for the answer, the same document as op=update
   update_check = { args = {}, queue = true, background = "update" },
@@ -213,33 +247,63 @@ function M.new(ctx)
 
   function H.block(a)
     if ap() then return nil, AP_MODE end
-    local b = loadjson(DATA .. "/blocked.json")
+    local b, why = sys.loadjson_checked(DATA .. "/blocked.json"); if not b then return nil, why end
+    local had = b[a.mac]
     b[a.mac] = true
-    local fw = probe("fw")
-    fw:block(a.mac, fw.flush and addrs(a.mac) or nil)
+    if not sys.writef(DATA .. "/blocked.json", json.stringify(b)) then return nil, "storage_write" end
+    local ok, err = pcall(function()
+      local fw = probe("fw")
+      fw:block(a.mac, fw.flush and addrs(a.mac) or nil)
+    end)
+    if not ok then
+      b[a.mac] = had
+      sys.writef(DATA .. "/blocked.json", json.stringify(b))
+      error(err)
+    end
     -- kick it off Wi-Fi so flows already in the hardware fast path are dropped too
-    probe("wifi"):kick(a.mac)
-    sys.writef(DATA .. "/blocked.json", json.stringify(b)); touch()
+    pcall(function() probe("wifi"):kick(a.mac) end)
+    touch()
     return { ok = true, blocked = true }
   end
 
   function H.unblock(a)
-    local b = loadjson(DATA .. "/blocked.json")
+    local b, why = sys.loadjson_checked(DATA .. "/blocked.json"); if not b then return nil, why end
+    local had = b[a.mac]
     b[a.mac] = nil
-    probe("fw"):unblock(a.mac)
-    sys.writef(DATA .. "/blocked.json", json.stringify(b)); touch()
+    if not sys.writef(DATA .. "/blocked.json", json.stringify(b)) then return nil, "storage_write" end
+    local ok, err = pcall(function() probe("fw"):unblock(a.mac) end)
+    if not ok then
+      b[a.mac] = had
+      sys.writef(DATA .. "/blocked.json", json.stringify(b))
+      error(err)
+    end
+    touch()
     return { ok = true, blocked = false }
   end
 
   function H.kick(a) probe("wifi"):kick(a.mac); return { ok = true, kicked = true } end
   function H.device_privacy(a) return require("lookout.analytics.privacy").set(ctx.collector, a.mac, a.enabled) end
   function H.erase_history(a) return require("lookout.analytics.privacy").erase(ctx.collector, a.mac) end
+  function H.reset_all() return require("lookout.analytics.privacy").erase_all(ctx.collector) end
 
   function H.rename(a)
-    local names = loadjson(DATA .. "/names.json")
+    local names, why = sys.loadjson_checked(DATA .. "/names.json"); if not names then return nil, why end
     local name = a.name or ""
     if name == "" then names[a.mac] = nil else names[a.mac] = name end
-    sys.writef(DATA .. "/names.json", json.stringify(names)); touch()
+    -- Keep plain MAC keys readable by older releases. Save all edits in one write.
+    if a.device_type then names["type:" .. a.mac] = a.device_type ~= "auto" and a.device_type or nil end
+    if a.icon ~= nil then
+      names["icon:" .. a.mac] = a.icon ~= "" and a.icon or nil
+      if a.icon ~= "" then
+        local bytes = 0
+        for k, v in pairs(names) do
+          if type(k) == "string" and k:match("^icon:") and type(v) == "string" then bytes = bytes + #v end
+        end
+        if bytes > 256 * 1024 then return nil, "icons_full" end
+      end
+    end
+    if not sys.writef(DATA .. "/names.json", json.stringify(names)) then return nil, "storage_write" end
+    touch()
     return { ok = true, name = name }
   end
 
@@ -362,6 +426,13 @@ function M.new(ctx)
     if not r then return nil, "adguard_" .. tostring(why) end
     return r
   end
+  function H.dns_provider(a)
+    if ap() then return nil, AP_MODE end
+    local r, why = require("lookout.dns_provider").apply({ cfg = cfg, base = BASE, data = DATA, run = RUN }, a.provider)
+    if not r then return nil, why or "dns_write" end
+    touch()
+    return r
+  end
 
   function H.adblock_allow(a)
     if ap() then return nil, AP_MODE end
@@ -372,14 +443,24 @@ function M.new(ctx)
     return { ok = true, allowed = a.allow ~= false }
   end
 
+  function H.adblock_deny(a)
+    if ap() then return nil, AP_MODE end
+    local ab = probe("adblock")
+    if ab.read_only then return nil, ADGUARD end
+    if not ab.deny then return nil, "unsupported" end
+    local ok, why = ab:deny(a.domain, a.block ~= false)
+    if not ok then return nil, why or "domain" end
+    return { ok = true, blocked = a.block ~= false }
+  end
+
   -- Wi-Fi coverage rooms (www/wifi.js)
-  local function rooms()
-    local W = loadjson(DATA .. "/wifi.json"); if type(W.rooms) ~= "table" then W.rooms = {} end
+  local function save_rooms(W)
+    if not sys.writef(DATA .. "/wifi.json", json.stringify(W)) then return nil, "storage_write" end
     return W
   end
   local function find(W, n) for i, r in ipairs(W.rooms) do if r.n == n then return i end end end
   function H.wifi_save(a)
-    local W = rooms()
+    local W, why = M.read_rooms(DATA); if not W then return nil, why end
     if not a.only and (not a.band or not a.sig or a.sig < -100 or a.sig > -10) then return nil, "reading" end
     local i = find(W, a.room)
     if not i then
@@ -391,12 +472,11 @@ function M.new(ctx)
       r.r[a.band] = { sig = math.floor(a.sig + .5), link = a.link and math.floor(a.link) or nil,
                       rt = a.rt and math.floor(a.rt * 10 + .5) / 10 or nil, dev = a.dev, t = sys.time(), node = a.node }   -- (node: measured by that access point)
     end
-    sys.writef(DATA .. "/wifi.json", json.stringify(W))
-    return W
+    return save_rooms(W)
   end
   function H.wifi_del(a)
-    local W = rooms()
-    local i = find(W, a.room); if i then table.remove(W.rooms, i); sys.writef(DATA .. "/wifi.json", json.stringify(W)) end
+    local W, why = M.read_rooms(DATA); if not W then return nil, why end
+    local i = find(W, a.room); if i then table.remove(W.rooms, i); return save_rooms(W) end
     return W
   end
 

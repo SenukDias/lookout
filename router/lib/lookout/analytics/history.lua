@@ -273,4 +273,12 @@ function M.tick(t, drx, dtx, dwl, conns)
   end
 end
 
+function M.add_wifi(b)
+  if not b or b <= 0 or not acc then return end
+  for _, s in ipairs(SPECS) do
+    local a = acc[s.k]
+    if a then a.w = a.w + b end
+  end
+end
+
 return M

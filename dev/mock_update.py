@@ -10,6 +10,8 @@ the way update.parse() does it.
          'failed': available, and the last "Update now" stopped at the install (its reason and log)
          'rolledback': available, the last one did not start and the old version was put back
          'stuck': an update runs and lookout never comes back (the page gives up after 5 minutes)
+         'available@X.Y.Z': X.Y.Z is the newest release and the one before it is installed (the public
+         demo pins the release it shows this way)
   POST update_install (available): a job that downloads (3 s), installs (3 s), restarts (op=update
   answers 503 for 6 s, the way the router is away), then runs the newest release ('updated').
   LOOKOUT_MOCK_INSTALL=fail makes it stop at the install instead."""
@@ -73,12 +75,16 @@ def parse(text, current=None, latest=None):
     return out, more
 
 def versions():
-    return re.findall(r'^## (\d+\.\d+\.\d+)', open(os.path.join(HERE, '..', 'CHANGELOG.md'), encoding='utf-8').read(), re.M)
+    v = re.findall(r'^## (\d+\.\d+\.\d+)', open(os.path.join(HERE, '..', 'CHANGELOG.md'), encoding='utf-8').read(), re.M)
+    return v[v.index(S['pin']):] if S.get('pin') in v else v
 
 def reset(mode):
+    mode, _, pin = mode.partition('@')
+    S['pin'] = None
+    if pin and (mode != 'available' or pin not in versions()): raise SystemExit('mock.py: --update=available@X.Y.Z takes a release in CHANGELOG.md')
     if mode not in MODES: raise SystemExit('mock.py: --update is ' + '|'.join(MODES))
     now = int(time.time())
-    S.clear(); S.update({'mode': mode, 'auto': mode != 'off', 'tried': 0, 'checked': 0, 'job': None})
+    S.clear(); S.update({'mode': mode, 'auto': mode != 'off', 'tried': 0, 'checked': 0, 'job': None, 'pin': pin or None})
     if mode in ('failed', 'rolledback', 'stuck'):
         S['mode'] = 'available'
         S['job'] = {'t0': now - (600 if mode != 'stuck' else 0), 'outcome': 'stuck' if mode == 'stuck' else mode}
@@ -131,10 +137,10 @@ def view():
     if j and j['outcome'] == 'ok' and time.time() - j['t0'] >= 12 and S['mode'] == 'available':
         S['mode'] = 'updated'   # the new version answers
     mode = S['mode']
-    cur = v[2] if mode == 'available' else v[0]
+    cur = (v[1] if S.get('pin') else v[2]) if mode == 'available' else v[0]
     o = {'v': 1, 'current': 'dev' if mode == 'dev' else cur, 'auto': S['auto'], 'newer': False, 'notes': [], 'more': 0, 'command': COMMAND, 'link': LINK}
     if mode == 'dev': o['status'] = 'dev'; return o
-    jv = job(v[2], v[0])
+    jv = job(v[1] if S.get('pin') else v[2], v[0])
     running = jv is not None and not jv['done']
     o['install'] = {'can': mode == 'available' and not running, 'job': jv}
     if not o['install']['can']: o['install']['why'] = 'running' if running else 'no_update'

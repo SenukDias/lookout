@@ -323,6 +323,20 @@ T.test("steps: moving history keeps ad blocking enabled in the new folder", func
   T.same(probe.new({ cfg = cfg }):status().allow, {}, "moving back must not unblock a re-blocked domain")
 end)
 
+T.test("steps: moving storage carries custom rules even with the download off", function()
+  local b = install("complete")
+  local old, data = b .. "/data", b .. "/new"
+  T.writef(old .. "/adblock.deny", "blocked.example\n")
+  local job = SETUP.job_new("0123abcd", { actions = {
+    { id = "data_dir", text = "Create the data folder" },
+  } }, {})
+  SETUP.run_job(job, { base = b, run = b .. "/run", cfg = { data_dir = old },
+    draft = { storage = { data_dir = data } } })
+  T.ok(SETUP.job_public(job).ok)
+  T.eq(T.readf(data .. "/adblock.deny"), "blocked.example\n")
+  T.eq(T.readf(data .. "/adblock.on"), nil)
+end)
+
 T.test("steps: a missing history drive leaves the destination ad blocker allowlist intact", function()
   local b = install("complete")
   local data = b .. "/data"
@@ -407,10 +421,33 @@ T.test("steps: Continue without it leaves the failed optional step out and lets 
   T.eq(job.steps[1].status, "failed"); T.eq(job.steps[2].status, "pending")
   T.eq(SETUP.job_public(job).done, true)
   T.ok(SETUP.skip(job))
-  T.eq(job.steps[1].status, "skipped"); T.ok(job.steps[1].detail:match("^Left out: "))
+  T.eq(job.steps[1].status, "skipped"); T.eq(job.steps[1].detail, "Left out: Not on the list of packages lookout installs.")
   T.eq(job.steps[2].status, "pending")
   local pub = SETUP.job_public(job)
   T.eq(pub.done, false, "the restart runs next"); T.eq(pub.ok, false)
+end)
+
+T.test("steps: a left-out DNS step names the command to run, not the Retry that is gone", function()
+  -- a dnsmasq that keeps its old pid (survived) or is gone after the restart and the start (stopped)
+  local function dns_job(after)
+    local pids = { 100 }
+    local probe = {}
+    function probe:setup() return { changes = { "uci commit dhcp" }, restart = "/etc/init.d/dnsmasq restart" } end
+    function probe:pids() local c = {}; for i, p in ipairs(pids) do c[i] = p end; return c end
+    local exec, sleep, now, clock = sys.exec, sys.sleep, sys.now, 0
+    sys.exec = function(cmd) if cmd:match("^/etc/init%.d/dnsmasq ") then pids = after end; return 0 end
+    sys.sleep = function(s) clock = clock + s end
+    sys.now = function() return clock end
+    local ok, job = pcall(SETUP.run_job, { steps = { { id = "dns_restart", status = "pending" }, { id = "restart", status = "pending" } } }, { probes = { dns_setup = probe } })
+    sys.exec, sys.sleep, sys.now = exec, sleep, now
+    assert(ok, job)
+    T.eq(job.steps[1].status, "failed"); T.match(job.steps[1].detail, "then retry%.$")
+    T.ok(SETUP.skip(job))
+    T.eq(job.steps[1].status, "skipped"); T.eq(job.steps[2].status, "pending")
+    return job.steps[1].detail
+  end
+  T.eq(dns_job({ 100 }), "Left out: dnsmasq did not restart and still runs with its previous settings, so query logging is not on yet. Run /etc/init.d/dnsmasq restart on the router.")
+  T.eq(dns_job({}), "Left out: dnsmasq stopped and did not start again, so new devices cannot get an address. Run /etc/init.d/dnsmasq start on the router.")
 end)
 
 T.test("install step: only packages on the list", function()
@@ -1021,4 +1058,36 @@ T.test("steps: a data dir visible under a missing USB mount keeps the destinatio
   T.ok(SETUP.job_public(job).ok)
   T.eq(T.readf(data .. "/adblock.allow"), "allowed.example\n")
   sys.exec("rmdir " .. old)
+end)
+
+T.test("setup: one year needs a writable USB candidate and room for the selected features", function()
+  local path = "/mnt/usb/lookout"
+  local inv, d = inv_fixture({ dir = path }), draft({ dir = path, password = "correct-horse-1" })
+  local c = inv.storage[1]
+  d.storage.mode, d.storage.preset = "usb", "year"
+  d = assert(SETUP.clean_draft(d))
+  local function plan() return SETUP.plan(d, REPORT, inv, { state = "new" }) end
+  c.free_bytes = 700 * 1048576
+  T.eq(plan().valid, false, "a claimed USB mode cannot turn flash into a drive")
+  c.kind = "usb"
+  local est = SETUP.estimate(d, inv)
+  T.ok(est.candidates[1].presets.year.ok)
+  T.eq(est.candidates[2].presets.year.ok, false)
+  T.eq(est.space_mb, 479.5)
+  T.ok(plan().valid)
+  d.features.per_device_domains = true
+  T.eq(plan().valid, false, "larger per-device history no longer fits")
+  c.free_bytes = 16000 * 1048576
+  c.writable = false; T.eq(plan().valid, false)
+  c.writable, c.kind = true, "usb_fat"
+  T.ok(plan().valid)
+  local st = SETUP.apply_config(S.load(nil, { backend = "memory" }), d)
+  S.set(st, "setup", "setup", "state", "complete")
+  T.eq(S.get(st, "history", "days"), "365")
+  T.eq(S.get(st, "history", "insights_days"), "365")
+  T.eq(S.get(st, "storage", "mode"), "usb")
+  T.eq(SETUP.proposal(REPORT, inv, st).storage.preset, "year")
+  T.eq(SETUP.proposal(REPORT, inv).storage.preset, "standard")
+  d.storage.data_dir, d.storage.mode = inv.storage[2].path, "ram"
+  T.eq(plan().valid, false)
 end)

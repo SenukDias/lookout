@@ -113,6 +113,17 @@ def mock_states():
     spec = importlib.util.spec_from_file_location('lookout_mock', os.path.join(HERE, 'mock.py'))
     mock = importlib.util.module_from_spec(spec); spec.loader.exec_module(mock)
     sw = list(mock.SWITCHES)
+    mock.configure([])
+    state = mock.state()
+    for group in ('devices', 'offline'):
+        mac = state[group][0]['mac']
+        for choice in ('light', 'auto'):
+            args, why = mock.mock_spool.validate('rename', {'mac': mac, 'device_type': choice})
+            assert not why and mock.write('rename', args)[0] == 200
+            state = mock.state()
+            device = next(d for d in state[group] if d['mac'] == mac)
+            assert device.get('device_type') == ('light' if choice == 'light' else None)
+            yield 'mock.py rename ' + group + ' ' + choice, state
     for dev in ('airtel', 'generic'):
         for combo in [()] + [(s,) for s in sw] + [tuple(sw)]:
             argv = ['--device', dev] + [f'--{s}' for s in combo]
@@ -121,7 +132,7 @@ def mock_states():
         for extra in (['--nodes=3'], ['--ap', '--nodes=3'], ['--nodes=5'], ['--ap', '--nodes=17'], ['--nodes=4', '--names=dup', '--same-id'], ['--ap', '--nodes=4', '--names=long', '--same-id'], ['--nodes=20', '--confirmed=all'], ['--nodes=5', '--confirmed=none', '--same-id'], ['--nodes=30', '--confirmed=mix', '--same-id=2'], ['--nodes=3', '--confirmed=all', '--same-id=2'], ['--nodes=4', '--missing=3'], ['--nodes=1', '--missing=2'], ['--aps=1'], ['--aps=3'], ['--empty', '--aps=2'], ['--ap', '--nodes=3', '--aps=2'], ['--nodes=5', '--confirmed=all', '--aps=8'], ['--aps=6', '--ubus'], ['--empty', '--aps=6', '--ubus'], ['--ap', '--aps=3', '--ubus'], ['--aps=3', '--ubus', '--roams'], ['--empty', '--aps=3', '--ubus', '--roams'], ['--nodes=3', '--confirmed=all', '--aps=8', '--ubus'], ['--aps=6', '--feeder'], ['--empty', '--aps=5', '--feeder', '--roams'], ['--ap', '--feeder'], ['--aps=3', '--ubus', '--live'], ['--aps=6', '--ubus', '--live', '--roams'], ['--empty', '--aps=3', '--ubus', '--live'], ['--aps=6', '--feeder', '--live'], ['--ap-states', '--roams'], ['--ap-states=moved,old,invalid,unsupported,https_only,waiting,small,feed', '--ap-slow'],
                       ['--aps=3', '--ubus', '--ap-sibling', '--ap-quiet', '--ap-nearby', '--no-hostapd', '--you-on-ap'], ['--aps=6', '--feeder', '--ap-quiet', '--no-hostapd'],
                       ['--empty', '--aps=3', '--ubus', '--ap-sibling', '--ap-quiet'], ['--no-wifi', '--aps=3', '--ubus', '--ap-quiet'],
-                      ['--aps=3', '--ap-chain'], ['--aps=5', '--ap-chain', '--live', '--roams'], ['--empty', '--aps=3', '--ap-chain']):   # other lookouts on the network, access points
+                      ['--aps=3', '--ap-chain'], ['--aps=5', '--ap-chain', '--live', '--roams'], ['--empty', '--aps=3', '--ap-chain'], ['--showcase']):   # other lookouts on the network, access points
             argv = ['--device', dev] + extra
             mock.configure(argv)
             yield 'mock.py ' + ' '.join(argv), mock.state()

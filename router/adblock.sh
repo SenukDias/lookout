@@ -12,9 +12,10 @@ B=${LOOKOUT_BASE:-$(cd "$H" && pwd)}; D=${LOOKOUT_DATA:-$B/data}; R=${LOOKOUT_RU
 URL=https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
 LIST=$D/adblock.list     # last good download, one domain per line (flash)
 ALLOW=$D/adblock.allow   # domains you unblocked, one per line
+DENY=$D/adblock.deny     # custom blocked domains, one per line
 ACT=${LOOKOUT_ABHOSTS:-$R/adblock.hosts}  # what dnsmasq reads; empty when off (OpenWrt: /tmp/hosts/)
 ST=$R/adblock.status
-LOCK=$R/adblock.lock     # a directory, $LOCK.d, holding the updater's pid
+LOCK=$R/adblock.lock     # kernel advisory lock file ($LOCK.lk) held across update
 mkdir -p "$R" "$D" "${ACT%/*}"
 
 st() {  # st <busy 0|1> <message>
@@ -37,58 +38,45 @@ hup() {
   return 0
 }
 
-# one update at a time: mkdir is atomic where "test, then write a pid file" is not. A lock whose
-# pid is gone (power cut, kill -9) is taken over.
+# one update at a time: a kernel advisory lock (POSIX lockf via nixio) held across execve,
+# automatically released by the kernel on exit, crash, or SIGKILL (no stale-lock race).
 BUSY_SET=0
-lock() {
-  if ! mkdir "$LOCK.d" 2>/dev/null; then
-    if ! mkdir "$LOCK.rec" 2>/dev/null; then
-      rp=$(cat "$LOCK.rec/pid" 2>/dev/null)
-      if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null; then return 1; fi
-      sleep 1
-      rp=$(cat "$LOCK.rec/pid" 2>/dev/null)
-      if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null; then return 1; fi
-      rm -rf "$LOCK.rec"
-      mkdir "$LOCK.rec" 2>/dev/null || return 1
-    fi
-    echo $$ > "$LOCK.rec/pid"
-    p=$(cat "$LOCK.d/pid" 2>/dev/null)
-    if [ -z "$p" ]; then sleep 1; p=$(cat "$LOCK.d/pid" 2>/dev/null); fi   # just made, pid not yet in
-    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
-      rm -rf "$LOCK.rec"; return 1
-    fi
-    rm -rf "$LOCK.d"
-    if ! mkdir "$LOCK.d" 2>/dev/null; then
-      rm -rf "$LOCK.rec"; return 1
-    fi
-    echo $$ > "$LOCK.d/pid" || { rm -rf "$LOCK.d" "$LOCK.rec"; return 1; }
-    rm -rf "$LOCK.rec"
-  else
-    echo $$ > "$LOCK.d/pid" || { rm -rf "$LOCK.d"; return 1; }
-  fi
-  trap unlock EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-}
-unlock() {
+cleanup() {
   if [ "${BUSY_SET:-0}" = 1 ]; then BUSY_SET=0; st 0 ""; fi
-  rm -f "$R/adblock.allow.$$" "$R/adblock.hosts.$$" "$R/adblock.dl.$$" "$R/adblock.new.$$" "$ST.tmp.$$"
-  [ "$(cat "$LOCK.d/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK.d"
-  [ "$(cat "$LOCK.rec/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK.rec"
+  rm -f "$R/adblock.allow.$$" "$R/adblock.hosts.$$" "$R/adblock.hosts.$$.count" "$R/adblock.dl.$$" "$R/adblock.new.$$" "$ST.tmp.$$"
   trap - EXIT HUP INT TERM
 }
 
 apply() {
-  if [ -f "$D/adblock.on" ] && [ -s "$LIST" ]; then
-    { echo '#'; cat "$ALLOW" 2>/dev/null; } > "$R/adblock.allow.$$"
-    awk -v cnt="$R/adblock.count" 'NR==FNR { a[$1] = 1; next }
-         !($1 in a) { print "0.0.0.0 " $1; print ":: " $1; n++ }
-         END { print n + 0 > cnt }' "$R/adblock.allow.$$" "$LIST" > "$R/adblock.hosts.$$"
-    rm -f "$R/adblock.allow.$$"
+  if { [ -f "$D/adblock.on" ] && [ -s "$LIST" ]; } || [ -s "$DENY" ]; then
+    # Keep only custom rules in RAM. Stream the downloaded list straight from disk.
+    allow=/dev/null; deny=/dev/null; list=/dev/null
+    [ -f "$ALLOW" ] && allow=$ALLOW
+    [ -f "$DENY" ] && deny=$DENY
+    [ -f "$D/adblock.on" ] && [ -s "$LIST" ] && list=$LIST
+    tmp="$R/adblock.hosts.$$"
+    if ! awk -v cnt="$tmp.count" '
+         !NF { next }
+         FILENAME == ARGV[1] { allowed[$1] = 1; next }
+         $1 in allowed { next }
+         FILENAME == ARGV[2] { if ($1 in custom) next; custom[$1] = 1 }
+         FILENAME == ARGV[3] && ($1 in custom) { next }
+         { print "0.0.0.0 " $1; print ":: " $1; n++ }
+         END { print n + 0 > cnt }' "$allow" "$deny" "$list" > "$tmp"; then
+      rm -f "$tmp" "$tmp.count"
+      BUSY_SET=0
+      st 0 "Could not build the block list."
+      return 1
+    fi
     # in place, not mv: where dnsmasq's jail mounts this one file (an addnhosts entry rather than
     # a file in /tmp/hosts), a new inode would stay unseen until dnsmasq restarts
-    cat "$R/adblock.hosts.$$" > "$ACT"; rm -f "$R/adblock.hosts.$$"; hup
+    if ! cat "$tmp" > "$ACT" || ! mv -f "$tmp.count" "$R/adblock.count"; then
+      rm -f "$tmp" "$tmp.count"
+      BUSY_SET=0
+      st 0 "Could not save the block list."
+      return 1
+    fi
+    rm -f "$tmp"; hup
   elif [ -s "$ACT" ] || [ ! -f "$ACT" ]; then
     : > "$ACT"; echo 0 > "$R/adblock.count"; hup
   fi
@@ -111,20 +99,33 @@ domains() {
 }
 
 update() {
-  lock || return 0
+  lua -e '
+    local n = require "nixio"
+    local f = n.open(arg[1], n.open_flags("rdwr", "creat"), "0600")
+    if not f or not f:lock("tlock") then os.exit(0) end
+    n.exec("/bin/sh", arg[2], "_update")
+    os.exit(127)
+  ' "$LOCK.lk" "$0"
+}
+
+_update() {
+  trap cleanup EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   BUSY_SET=1
   st 1 ""
   if uclient-fetch -q -T 60 -O "$R/adblock.dl.$$" "$URL" 2>/dev/null; then
     domains "$R/adblock.dl.$$" > "$R/adblock.new.$$"
     if [ "$(wc -l < "$R/adblock.new.$$")" -gt 10000 ]; then
       mv -f "$R/adblock.new.$$" "$LIST"; date +%s > "$D/adblock.updated"
-      rm -f "$R/adblock.dl.$$"; apply ""; unlock; return
+      rm -f "$R/adblock.dl.$$"; apply ""; rc=$?; cleanup; return "$rc"
     fi
   fi
   rm -f "$R/adblock.dl.$$" "$R/adblock.new.$$"
   logger -t lookout "adblock: list download failed"
   apply "Could not download the block list.$([ -s "$LIST" ] && echo ' Still using the last good copy.')"
-  unlock
+  rc=$?; cleanup; return "$rc"
 }
 
 case "${1:-}" in
@@ -132,5 +133,6 @@ case "${1:-}" in
   off) rm -f "$D/adblock.on"; apply "" ;;
   apply) apply "" ;;
   update) update ;;
+  _update) _update ;;
   *) echo "usage: $0 on|off|apply|update"; exit 1 ;;
 esac

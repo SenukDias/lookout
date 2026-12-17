@@ -359,6 +359,19 @@ T.test("apfeed: off (replay, one shot, an access point's own lookout) does nothi
 end)
 
 ------------------------------------------------------------------ the merge
+T.test("apfeed: logical and physical radio names across two SSIDs resolve to one radio", function()
+  local F = rig().F
+  local d = doc({ up = 95, stations = { [PHONE] = sta({ radio = "radio0" }),
+    [LAPTOP] = sta({ ifname = "phy1-ap1", radio = "phy1", ssid = "Guest" }) } })
+  d.radios[2].id, d.radios[2].mesh = "radio0", true
+  d.radios[2].bss[2] = { ifname = "phy1-ap1", ssid = "Guest" }
+  have(F, ID, "Upstairs", d)
+  local out = F.merge(100, {}, { now = 1000 })
+  local r = F.radios(out)[2]
+  T.eq(out[PHONE].radio, r.id); T.eq(out[LAPTOP].radio, r.id)
+  T.eq(r.bss[1].stations, 1); T.eq(r.bss[2].stations, 1); T.eq(r.mesh, true)
+end)
+
 T.test("apfeed: an access point's stations join this router's; link fields, age and its radios with node and busy", function()
   local R = rig()
   local F = R.F
@@ -1114,4 +1127,36 @@ T.test("devices: another access point's station with no address here is listed, 
   Days.DAY = day
   os.execute("rm -rf " .. tmp)
   if not ok then error(err, 0) end
+end)
+
+T.test("apfeed: take_wifi_bytes aggregates validated AP station download bytes and drains cleanly", function()
+  local F = require "lookout.apfeed"
+  local tmp = T.tmpdir()
+  F.init({ cfg = { run_dir = tmp, base = tmp } }, { exec = function() end, mono = function() return 100 end, event = function() end, on = true })
+  local MAC = "02:00:5e:00:00:11"
+  local UP = "02:00:5e:00:00:99"
+  F.rate_step("ap1", { stations = {
+    [MAC] = { read_at = 100, read_ap = 100, rx_bytes = 1000, tx_bytes = 10000, ifname = "wlan0", assoc_id = 1, tx_rate = 866e6, rx_rate = 866e6 },
+    [UP]  = { read_at = 100, read_ap = 100, rx_bytes = 1000, tx_bytes = 10000, ifname = "wlan0", assoc_id = 1, uplink = true },
+  } })
+  T.eq(F.take_wifi_bytes(), 0, "first reading has no prior sample")
+  F.rate_step("ap1", { stations = {
+    [MAC] = { read_at = 110, read_ap = 110, rx_bytes = 2000, tx_bytes = 5010000, ifname = "wlan0", assoc_id = 1, tx_rate = 866e6, rx_rate = 866e6 },
+    [UP]  = { read_at = 110, read_ap = 110, rx_bytes = 2000, tx_bytes = 9010000, ifname = "wlan0", assoc_id = 1, uplink = true },
+  } })
+  T.eq(F.take_wifi_bytes(), 5000000, "validated client TX bytes counted, uplink ignored")
+  T.eq(F.take_wifi_bytes(), 0, "drained to zero")
+  -- Wireless-backhaul AP (WDS/repeater with uplink station in st.up) is excluded to avoid double-counting
+  have(F, "ap2", "Repeater", doc({ up = 120, stations = {
+    [UP] = sta({ uplink = true, read_at = 110, read_ap = 110 }),
+  } }))
+  F.merge(120, {}, { now = 120 })
+  F.rate_step("ap2", { stations = {
+    [MAC] = { read_at = 100, read_ap = 100, rx_bytes = 1000, tx_bytes = 10000, ifname = "wlan0", assoc_id = 1, tx_rate = 866e6, rx_rate = 866e6 },
+  } })
+  F.rate_step("ap2", { stations = {
+    [MAC] = { read_at = 110, read_ap = 110, rx_bytes = 2000, tx_bytes = 3010000, ifname = "wlan0", assoc_id = 1, tx_rate = 866e6, rx_rate = 866e6 },
+  } })
+  T.eq(F.take_wifi_bytes(), 0, "wireless-backhaul AP bytes excluded so main router Wi-Fi TX is not double-counted")
+  os.execute("rm -rf " .. tmp)
 end)

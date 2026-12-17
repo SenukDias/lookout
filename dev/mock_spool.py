@@ -5,7 +5,7 @@ contract examples (tests/contract/api.json, dev/contract_test.py).
   validate(action, args) -> (clean, None) | (None, why)
   submit(answer) -> id      --queue: the write is answered 202 { queued: id }; op=result&id= gives
   result(id) -> (status, body) | None     the answer, as the collector would have written it"""
-import re, time, itertools
+import re, time, itertools, ipaddress
 
 CTL = re.compile(r'[\x00-\x1f\x7f]')
 
@@ -23,6 +23,11 @@ def name(v):
 def room(v):
     n = re.sub(r'[\x00-\x1f\x7f<>"]', '', str(v if v is not None else '')).strip()[:32]
     return (n, None) if n else (None, 'room')
+def device_icon(v):
+    if v == '' or (isinstance(v, str) and 80 <= len(v) <= 13312 and len(v) % 4 == 0 and
+                   re.fullmatch(r'iVBORw0KGgoAAAANSUhEUgAAADAAAAAw[A-Za-z0-9_-]+={0,2}', v)):
+        return v, None
+    return None, 'device_icon'
 def domain(v):
     d = v.lower().strip() if isinstance(v, str) else ''
     return (d, None) if len(d) <= 253 and re.fullmatch(r'[a-z0-9][a-z0-9.\-_]*', d) else (None, 'domain')
@@ -32,6 +37,14 @@ def peer_id(v): return (v.lower(), None) if isinstance(v, str) and re.fullmatch(
 def band(v):
     v = '' if v is None else str(v)
     return (v, None) if v in ('2.4', '5', '6') else (None, 'band')
+def device_type(v):
+    choices = ('auto', 'pc', 'laptop', 'phone', 'tablet', 'tv', 'light', 'camera', 'speaker', 'plug',
+               'climate', 'console', 'printer', 'server', 'gw', 'iot', 'wearable', 'vacuum', 'appliance',
+               'media', 'hub', 'sensor', 'lock', 'network', 'storage', 'board', 'vehicle', 'energy', 'audio', 'reader')
+    return (v, None) if v in choices else (None, 'device_type')
+
+def dns_provider(v):
+    return (v, None) if isinstance(v, str) and v in ('google', 'cloudflare', 'isp') else (None, 'provider')
 def num(v):
     try: v = float(v)
     except (TypeError, ValueError): return None, 'number'
@@ -193,12 +206,14 @@ def vpn_conf(v):
 
 # spool.lua ACTIONS, the dashboard's part ("?": optional)
 ACTIONS = {
-    'block': {'mac': mac}, 'unblock': {'mac': mac}, 'rename': {'mac': mac, 'name?': name}, 'capture': {'mac': mac, 'ip?': ip4},
-    'device_privacy': {'mac': mac, 'enabled': boolean}, 'erase_history': {'mac': mac},
+    'block': {'mac': mac}, 'unblock': {'mac': mac}, 'rename': {'mac': mac, 'icon?': device_icon, 'name?': name, 'device_type?': device_type}, 'capture': {'mac': mac, 'ip?': ip4},
+    'device_privacy': {'mac': mac, 'enabled': boolean}, 'erase_history': {'mac': mac}, 'reset_all': {},
+    'adblock_deny': {'domain': domain, 'block?': boolean},
     'adblock': {'on': boolean}, 'adblock_update': {}, 'adblock_allow': {'domain': domain, 'allow?': boolean},
-    'geo_update': {}, 'update_check': {}, 'update_install': {}, 'adguard_install': {}, 'adguard_remove': {}, 'adguard_login': {}, 'adguard_drop_list': {},
+    'geo_update': {}, 'update_check': {}, 'update_install': {}, 'adguard_install': {}, 'adguard_remove': {}, 'adguard_login': {}, 'adguard_drop_list': {}, 'dns_provider': {'provider': dns_provider},
     'wifi_save': {'room': room, 'band?': band, 'sig?': num, 'link?': num, 'rt?': num, 'dev?': mac, 'only?': boolean, 'node?': ap_id},
     'wifi_del': {'room': room}, 'features': {'set': features},
+    'sync_client': {'install?': boolean, 'client': lambda v: (v, None) if v in ('auto', 'curl', 'openssl') else (None, 'client')},
     'sync_apply': {'sink': sink, 'token?': token, 'consents?': consents}, 'sync_remove': {'id': sinkid, 'forget_queue?': boolean},
     'sync_test': {'sink': sink, 'token?': token}, 'sync_history': {'from?': date},
     'chan_set': {'band': band, 'ch?': num, 'width?': num, 'restore?': boolean},
@@ -214,7 +229,39 @@ ACTIONS = {
     'vpn_keygen': {'forget?': boolean},
 }
 
+def adguard_url(url):
+    """Synthetic LAN DNS only. Never resolve a name or contact the submitted address."""
+    m = isinstance(url, str) and re.fullmatch(r'(https?)://([a-zA-Z0-9.-]{1,253})(?::([0-9]{1,5}))?/?', url)
+    if not m: return False
+    scheme, host, port = m.groups()
+    host = host.lower()
+    if port and not 1 <= int(port) <= 65535: return False
+    if scheme == 'http': return bool(port) and host in ('127.0.0.1', 'localhost')
+    if re.fullmatch(r'[0-9.]+', host):
+        try: ip = ipaddress.IPv4Address(host)
+        except ValueError: return False
+        return any(ip in ipaddress.IPv4Network(net) for net in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8'))
+    return (('.' not in host or host.endswith(('.lan', '.local', '.home.arpa'))) and
+            all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in host.split('.')))
+
+def adguard_connection(args):
+    invalid = None, 'adguard_invalid'
+    if not isinstance(args, dict): return invalid
+    action = args.get('action')
+    if action in ('status', 'disconnect') and len(args) == 1: return {'action': action}, None
+    if action != 'connect' or not adguard_url(args.get('url')): return invalid
+    user, password = args.get('user'), args.get('password')
+    for value, limit in ((user, 128), (password, 512)):
+        if not isinstance(value, str) or CTL.search(value): return invalid
+        try:
+            if len(value.encode()) > limit: return invalid
+        except UnicodeEncodeError: return invalid
+    if ':' in user or bool(user) != bool(password) or len(args) != 4: return invalid
+    if not user and not args['url'].startswith('http://'): return invalid
+    return {'action': action, 'url': args['url'].rstrip('/'), 'wrong': password == 'wrong'}, None
+
 def validate(action, args):
+    if action == 'adguard_connection': return adguard_connection(args)
     spec = ACTIONS.get(action)
     if spec is None: return None, 'action'
     if not isinstance(args, dict): return None, 'args'

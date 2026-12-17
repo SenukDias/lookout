@@ -1,8 +1,9 @@
 #!/bin/sh
 # Push queued batches (oldest first) to Turso or a self-hosted libSQL server (POST /v2/pipeline).
-# Uses openssl s_client for TLS (some vendor firmware lacks working curl) and nixio sockets for
-# plain http:// (LAN servers, no nc needed), with process-group deadline control and strict
-# RFC 9112 + RFC 8259 Hrana verification. One run per sink at a time.
+# LOOKOUT_HTTPS_CLIENT selects auto (prefer HTTPS-capable curl), curl, or openssl.
+# Plain http:// (LAN servers) uses direct nixio sockets (no nc needed); TLS runs curl or openssl
+# in its own process group with monotonic deadline control and strict RFC 9112 + RFC 8259 Hrana
+# verification. One run per sink at a time, coordinated via a kernel advisory lock (<lock>.lk).
 #   turso-send.sh                                    the sink "turso" from <data>/turso.env:
 #                                                    queue <run>/q, status <run>/sent.ok|sent.err
 #   turso-send.sh <queue dir> <token file> <url> <sink id> <layout file>   any libsql sink
@@ -19,8 +20,8 @@ read_env_val() {
 }
 if [ $# -ge 5 ]; then
   Q=$1; LAYOUT=$5; TURSO_URL=$3
-  if [ "$4" = "turso" ]; then ST=$RUN/sent; L=$RUN/send.lock
-  else ST=$RUN/sent-$4; L=$RUN/send-$4.lock; fi
+  ST=$RUN/sent-$4; L=$RUN/send-$4.lock
+  mkdir -p "$RUN"
   [ -f "$2" ] || { echo "$(date +%s) no token file" > "$ST.err"; exit 0; }
   TURSO_TOKEN=$(read_env_val "$2" TURSO_TOKEN)
   [ -n "$TURSO_TOKEN" ] || TURSO_TOKEN=$(head -n 1 "$2" | tr -d ' \r\n')
@@ -31,55 +32,7 @@ else
   TURSO_URL=$(read_env_val "$D/turso.env" TURSO_URL)
   TURSO_TOKEN=$(read_env_val "$D/turso.env" TURSO_TOKEN)
 fi
-
-# One run per sink. mkdir "$L.d" is atomic; stale-lock recovery is serialized through "$L.rec"
-# so two contenders cannot both observe a dead owner and remove a newly-acquired lock.
-# "$L" still holds the pid for sync/queue.lua (erase waits for a send) and `lookout sync upgrade`.
-mkdir -p "$RUN"
-p=$(cat "$L" 2>/dev/null)
-if [ -n "$p" ] && [ "$p" != "$$" ] && kill -0 "$p" 2>/dev/null; then exit 0; fi
-if ! mkdir "$L.d" 2>/dev/null; then
-  if ! mkdir "$L.rec" 2>/dev/null; then
-    rp=$(cat "$L.rec/pid" 2>/dev/null)
-    if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null; then exit 0; fi
-    sleep 1
-    rp=$(cat "$L.rec/pid" 2>/dev/null)
-    if [ -n "$rp" ] && kill -0 "$rp" 2>/dev/null; then exit 0; fi
-    rm -rf "$L.rec"
-    mkdir "$L.rec" 2>/dev/null || exit 0
-  fi
-  echo $$ > "$L.rec/pid"
-  p=$(cat "$L.d/pid" 2>/dev/null)
-  if [ -z "$p" ]; then sleep 1; p=$(cat "$L.d/pid" 2>/dev/null); fi
-  if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
-    rm -rf "$L.rec"; exit 0
-  fi
-  p2=$(cat "$L" 2>/dev/null)
-  if [ -n "$p2" ] && [ "$p2" != "$$" ] && kill -0 "$p2" 2>/dev/null; then
-    rm -rf "$L.rec"; exit 0
-  fi
-  rm -rf "$L.d"
-  if ! mkdir "$L.d" 2>/dev/null; then
-    rm -rf "$L.rec"; exit 0
-  fi
-  echo $$ > "$L.d/pid" || { rm -rf "$L.d" "$L.rec"; exit 0; }
-  echo $$ > "$L" || { rm -rf "$L.d" "$L.rec"; exit 0; }
-  rm -rf "$L.rec"
-else
-  echo $$ > "$L.d/pid" || { rm -rf "$L.d"; exit 0; }
-  echo $$ > "$L" || { rm -rf "$L.d"; exit 0; }
-fi
-
-unlock() {
-  [ "$(cat "$L" 2>/dev/null)" = "$$" ] && rm -f "$L"
-  [ "$(cat "$L.d/pid" 2>/dev/null)" = "$$" ] && rm -rf "$L.d"
-  [ "$(cat "$L.rec/pid" 2>/dev/null)" = "$$" ] && rm -rf "$L.rec"
-  trap - EXIT HUP INT TERM
-}
-trap unlock EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+mkdir -p "$RUN" "$Q/bad"
 
 # the CA bundle: OpenWrt and Debian keep one file, Alpine/BSD-style systems cert.pem, others only
 # the hashed directory
@@ -88,38 +41,58 @@ for c in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem; do
   if [ -s "$c" ]; then CAO=-CAfile; CAV=$c; break; fi
 done
 
-# Self-contained Lua 5.1 + nixio runner for one batch:
+# Self-contained Lua 5.1 + nixio sender:
+#   - acquires kernel advisory lock (<lock>.lk) and writes PID to <lock> (auto-released on crash)
+#   - probes curl/openssl once with a bounded deadline (never falls back mid-batch)
 #   - validates URL, port (1..65535), CR/LF/NUL, and batch JSON before connecting
-#   - plain http:// via nixio.socket (no nc needed); https:// & libsql:// via openssl in its own
-#     process group with monotonic deadline + hard byte cap (2 MiB) and unlinked 0600 stdin file
-#   - strict RFC 9112 HTTP/1.x response parser + low-memory O(n) RFC 8259 JSON Hrana verifier
-# Prints one of:
-#   ok:
-#   bad:<sanitized message>   (complete verified 200 Hrana response with >=1 statement error)
-#   err:<sanitized reason>    (transport, deadline, framing, malformed, or incomplete -> keep batch)
+#   - plain http:// via nixio.socket; https:// & libsql:// via curl or openssl in its own process
+#     group with monotonic deadline + nonblocking waitpid + hard byte cap + unlinked 0600 req fd
+#   - strict RFC 9112 HTTP/1.x response parser (interim 1xx, empty-TE guard, close-delimited check)
+#     and strict O(n) RFC 8259 UTF-8 JSON + Hrana execute/close/error verifier
 SEND_LUA='
 local nixio = require "nixio"
+local fs = require "nixio.fs"
 require "nixio.util"
+
 local url = os.getenv("S_URL") or ""
 local tok = os.getenv("S_TOK") or ""
-local bpath = os.getenv("S_BATCH") or ""
+local qdir = os.getenv("S_Q") or ""
 local run_dir = os.getenv("S_RUN") or "/tmp/lookout"
+local lock_path = os.getenv("S_LOCK") or (run_dir .. "/send.lock")
+local ok_path = os.getenv("S_OK") or (run_dir .. "/sent.ok")
+local err_path = os.getenv("S_ERR") or (run_dir .. "/sent.err")
+local layout_path = os.getenv("S_LAYOUT") or ""
+local client_mode = os.getenv("S_MODE") or "auto"
 local cao, cav = os.getenv("S_CAO") or "-CApath", os.getenv("S_CAV") or "/etc/ssl/certs"
 local wait_s = tonumber(os.getenv("S_WAIT") or "30") or 30
 if wait_s < 1 then wait_s = 1 end
 
-local MAX_RESP = 2097152
-local MAX_REQ  = 4194304
+local MAX_REQ = 4194304
 local MAX_DEPTH = 32
+local MY_PID = tostring(nixio.getpid())
+
+local function write_file(p, s)
+  local t = p .. "." .. MY_PID .. ".tmp"
+  local f = io.open(t, "wb")
+  if not f then return false end
+  local ok = f:write(s)
+  local cl = f:close()
+  if not ok or not cl or not os.rename(t, p) then os.remove(t); return false end
+  return true
+end
+
+local function read_file(p, lim)
+  local f = io.open(p, "rb")
+  if not f then return nil end
+  local d = lim and f:read(lim) or f:read("*a")
+  f:close()
+  return d
+end
 
 local function clean_msg(m)
   m = tostring(m or ""):gsub("[%c]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
   if #m > 160 then m = m:sub(1, 160) end
   return m
-end
-local function emit(kind, msg)
-  io.write(kind, ":", clean_msg(msg), "\n")
-  os.exit(0)
 end
 
 local function mono()
@@ -132,11 +105,106 @@ local function mono()
   return os.time()
 end
 
-if url:match("[\r\n%z]") or tok:match("[\r\n%z]") then emit("err", "bad url or token") end
+-- Kernel advisory lock (POSIX lockf): never races on stale recovery and is released automatically
+-- by the kernel on crash or SIGKILL. Also maintains the PID file for queue.lua and cli.lua.
+local lkfd = nixio.open(lock_path .. ".lk", nixio.open_flags("rdwr", "creat"), "0600")
+if not lkfd or not lkfd:lock("tlock") then
+  if lkfd then lkfd:close() end
+  os.exit(0)
+end
+local old_pid = tonumber((read_file(lock_path, 32) or ""):match("^(%d+)"))
+if old_pid and tostring(old_pid) ~= MY_PID and nixio.kill(old_pid, 0) then
+  lkfd:close()
+  os.exit(0)
+end
+write_file(lock_path, MY_PID .. "\n")
+
+local function finish(code)
+  local cur = (read_file(lock_path, 32) or ""):match("^(%d+)")
+  if cur == MY_PID then os.remove(lock_path) end
+  if lkfd then lkfd:close(); lkfd = nil end
+  os.exit(code or 0)
+end
+
+local function fail_err(msg)
+  write_file(err_path, tostring(os.time()) .. " " .. clean_msg(msg ~= "" and msg or "empty response") .. "\n")
+  finish(0)
+end
+
+local function wait_reap(pid, deadline)
+  while true do
+    local p, kind, rc = nixio.waitpid(pid, "nohang")
+    if p == pid then return kind, rc, false end
+    if p == nil then return nil, nil, false end
+    if mono() >= deadline then
+      nixio.kill(-pid, 9); nixio.kill(pid, 9)
+      local _, k2, r2 = nixio.waitpid(pid)
+      return k2, r2, true
+    end
+    nixio.nanosleep(0, 20000000)
+  end
+end
+
+local function run_proc(secs, max_bytes, infd, prog, ...)
+  local args = { ... }
+  local r, w = nixio.pipe()
+  if not r then return nil, "pipe", nil, nil end
+  local mk_pgrp = nixio["set" .. "sid"]
+  local pid = nixio.fork()
+  if pid == 0 then
+    if mk_pgrp then mk_pgrp() end
+    r:close()
+    if infd then
+      nixio.dup(infd, nixio.stdin); infd:close()
+    else
+      local null_in = nixio.open("/dev/null", "r")
+      if null_in then nixio.dup(null_in, nixio.stdin); null_in:close() end
+    end
+    nixio.dup(w, nixio.stdout); w:close()
+    local null = nixio.open("/dev/null", "w")
+    if null then nixio.dup(null, nixio.stderr); null:close() end
+    nixio.execp(prog, unpack(args))
+    os.exit(127)
+  end
+  w:close()
+  if not pid then r:close(); return nil, "fork", nil, nil end
+  local parts, got, why, deadline = {}, 0, nil, mono() + secs
+  local ev = nixio.poll_flags("in", "hup", "err")
+  while true do
+    local left = deadline - mono()
+    if left <= 0 then why = "timed out"; nixio.kill(-pid, 9); nixio.kill(pid, 9); break end
+    local n = nixio.poll({ { fd = r, events = ev } }, math.max(1, math.floor(left * 1000)))
+    if n and n > 0 then
+      local d = r:read(8192)
+      if not d or d == "" then break end
+      got = got + #d
+      if max_bytes and got > max_bytes then why = "Response too large"; nixio.kill(-pid, 9); nixio.kill(pid, 9); break end
+      parts[#parts + 1] = d
+    end
+  end
+  r:close()
+  local kind, rc, late
+  if why then
+    _, kind, rc = nixio.waitpid(pid)
+  else
+    kind, rc, late = wait_reap(pid, deadline)
+    if late then why = "timed out" end
+  end
+  return table.concat(parts), why, kind, rc
+end
+
+local function log_msg(msg)
+  run_proc(3, 4096, nil, "logger", "-t", "lookout", msg)
+end
+
+-- Validate URL and token before probing or connecting
+if url:match("[\r\n%z]") or tok:match("[\r\n%z]") then fail_err("bad url or token") end
 local scheme, rest = url:match("^(%a[%w+%-%.]*)://(.+)$")
-if not scheme then emit("err", "bad url") end
+if not scheme then fail_err("Invalid database URL") end
 scheme = scheme:lower()
-if scheme ~= "http" and scheme ~= "https" and scheme ~= "libsql" then emit("err", "bad url") end
+if scheme ~= "http" and scheme ~= "https" and scheme ~= "libsql" and scheme ~= "turso" then
+  fail_err("Invalid database URL")
+end
 local def_p = scheme == "http" and 80 or 443
 local host, port_s, prefix, v6
 if rest:sub(1, 1) == "[" then
@@ -146,9 +214,9 @@ else
   host, port_s, prefix = rest:match("^([%w%.%-]+):?(%d*)(/?[^%s]*)$")
   v6 = false
 end
-if not host or host == "" then emit("err", "bad host or port") end
+if not host or host == "" then fail_err("bad host or port") end
 local port = port_s ~= "" and tonumber(port_s) or def_p
-if not port or port < 1 or port > 65535 then emit("err", "bad host or port") end
+if not port or port < 1 or port > 65535 then fail_err("bad host or port") end
 prefix = (prefix or ""):gsub("/+$", "")
 local hhost = v6 and ("[" .. host .. "]") or host
 local host_hdr = hhost .. (port ~= def_p and (":" .. port) or "")
@@ -160,7 +228,32 @@ local function is_ip4(h)
   return a <= 255 and b <= 255 and c <= 255 and d <= 255
 end
 
--- Strict O(n), low-memory RFC 8259 JSON parser
+-- Probe HTTPS client once with a bounded deadline (never fall back after uncertain delivery)
+local client
+if scheme == "http" then
+  client = "http"
+else
+  if client_mode ~= "openssl" then
+    local out, why, kind, rc = run_proc(3, 65536, nil, "curl", "-q", "--version")
+    if not why and kind == "exited" and rc == 0 and out:match("^curl ") and out:match("\nProtocols:[^\n]*%shttps%f[%s]") then
+      client = "curl"
+    end
+  end
+  if not client and client_mode ~= "curl" then
+    local out, why, kind, rc = run_proc(3, 65536, nil, "openssl", "version")
+    if not why and kind == "exited" and rc == 0 and out:match("^OpenSSL ") then
+      client = "openssl"
+    end
+  end
+  if not client then
+    fail_err("HTTPS client unavailable (" .. client_mode .. ")")
+  end
+end
+
+local MAX_CURL_BODY = 65536
+local MAX_RESP = client == "curl" and (MAX_CURL_BODY + 4) or 2097152
+
+-- Strict O(n) RFC 8259 JSON parser with RFC 8259 §8.1 UTF-8 validation
 local NULL = {}
 local ARR_MT = { __arr = true }
 local function is_arr(t) return type(t) == "table" and getmetatable(t) == ARR_MT end
@@ -229,8 +322,41 @@ local function parse_json(s)
         run = pos
       elseif b < 32 then
         return nil
-      else
+      elseif b < 128 then
         pos = pos + 1
+      else
+        -- Strict RFC 3629 / RFC 8259 §8.1 UTF-8 validation
+        if b >= 0xC2 and b <= 0xDF then
+          local b2 = s:byte(pos + 1)
+          if not b2 or b2 < 0x80 or b2 > 0xBF then return nil end
+          pos = pos + 2
+        elseif b == 0xE0 then
+          local b2, b3 = s:byte(pos + 1), s:byte(pos + 2)
+          if not b2 or not b3 or b2 < 0xA0 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then return nil end
+          pos = pos + 3
+        elseif (b >= 0xE1 and b <= 0xEC) or (b >= 0xEE and b <= 0xEF) then
+          local b2, b3 = s:byte(pos + 1), s:byte(pos + 2)
+          if not b2 or not b3 or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then return nil end
+          pos = pos + 3
+        elseif b == 0xED then
+          local b2, b3 = s:byte(pos + 1), s:byte(pos + 2)
+          if not b2 or not b3 or b2 < 0x80 or b2 > 0x9F or b3 < 0x80 or b3 > 0xBF then return nil end
+          pos = pos + 3
+        elseif b == 0xF0 then
+          local b2, b3, b4 = s:byte(pos + 1), s:byte(pos + 2), s:byte(pos + 3)
+          if not b2 or not b3 or not b4 or b2 < 0x90 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then return nil end
+          pos = pos + 4
+        elseif b >= 0xF1 and b <= 0xF3 then
+          local b2, b3, b4 = s:byte(pos + 1), s:byte(pos + 2), s:byte(pos + 3)
+          if not b2 or not b3 or not b4 or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then return nil end
+          pos = pos + 4
+        elseif b == 0xF4 then
+          local b2, b3, b4 = s:byte(pos + 1), s:byte(pos + 2), s:byte(pos + 3)
+          if not b2 or not b3 or not b4 or b2 < 0x80 or b2 > 0x8F or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then return nil end
+          pos = pos + 4
+        else
+          return nil
+        end
       end
     end
     return nil
@@ -327,221 +453,288 @@ local function parse_json(s)
   return v
 end
 
--- Read & validate the queued batch before opening a connection
-local bf = io.open(bpath, "rb")
-if not bf then emit("err", "cannot read batch") end
-local bdata = bf:read(MAX_REQ + 1) or ""; bf:close()
-if #bdata == 0 or #bdata > MAX_REQ then emit("err", "bad batch size") end
-local bdoc = parse_json(bdata)
-if not is_obj(bdoc) or not is_arr(bdoc.requests) or bdoc.requests.n < 1 then
-  emit("err", "bad batch json")
-end
-local req_types = {}
-for i = 1, bdoc.requests.n do
-  local r = bdoc.requests[i]
-  if not is_obj(r) or type(r.type) ~= "string" then emit("err", "bad batch request") end
-  req_types[i] = r.type
-end
-
-local req_hdr = "POST " .. prefix .. "/v2/pipeline HTTP/1.1\r\nHost: " .. host_hdr ..
-  "\r\nAuthorization: Bearer " .. tok ..
-  "\r\nContent-Type: application/json\r\nContent-Length: " .. #bdata ..
-  "\r\nConnection: close\r\n\r\n"
-local req_wire = req_hdr .. bdata
-
-local raw
-if scheme == "http" then
-  local s = nixio.socket(v6 and "inet6" or "inet", "stream")
-  if not s then emit("err", "socket") end
-  local deadline = mono() + wait_s
-  s:setopt("socket", "rcvtimeo", wait_s); s:setopt("socket", "sndtimeo", wait_s)
-  if not s:connect(host, port) then s:close(); emit("err", "refused") end
-  if not s:writeall(req_wire) then s:close(); emit("err", "send") end
-  local parts, got = {}, 0
-  while true do
-    local rem = deadline - mono()
-    if rem <= 0 then s:close(); emit("err", "timed out") end
-    s:setopt("socket", "rcvtimeo", math.max(1, math.ceil(rem)))
-    local d, err = s:read(8192)
-    if not d then
-      s:close()
-      emit("err", (err == nixio.const.EAGAIN or err == nixio.const.EWOULDBLOCK) and "timed out" or "read")
-    end
-    if d == "" then break end
-    got = got + #d
-    if got > MAX_RESP then s:close(); emit("err", "response too large") end
-    parts[#parts + 1] = d
-  end
-  s:close()
-  raw = table.concat(parts)
-else
-  local tmp = run_dir .. "/.turso-req." .. tostring(nixio.getpid())
+local function make_req_fd(data)
+  local tmp = run_dir .. "/.turso-req." .. MY_PID
   os.remove(tmp)
   local infd = nixio.open(tmp, nixio.open_flags("rdwr", "creat", "excl"), "0600")
-  if not infd then emit("err", "cannot create request") end
+  if not infd then return nil, "cannot create request" end
   os.remove(tmp)
-  local okw = infd:writeall(req_wire)
-  if not okw then infd:close(); emit("err", "cannot write request") end
+  local okw = infd:writeall(data)
+  if not okw then infd:close(); return nil, "cannot write request" end
   infd:seek(0, "set")
-
-  local r, w = nixio.pipe()
-  if not r then infd:close(); emit("err", "pipe") end
-  local mk_pgrp = nixio["set" .. "sid"]
-  local pid = nixio.fork()
-  if pid == 0 then
-    if mk_pgrp then mk_pgrp() end
-    r:close()
-    nixio.dup(infd, nixio.stdin); infd:close()
-    nixio.dup(w, nixio.stdout); w:close()
-    local null = nixio.open("/dev/null", "w")
-    if null then nixio.dup(null, nixio.stderr); null:close() end
-    local conn = hhost .. ":" .. tostring(port)
-    if v6 or is_ip4(host) then
-      nixio.execp("openssl", "s_client", "-quiet", "-connect", conn, "-verify_ip", host, cao, cav, "-verify_return_error")
-    else
-      nixio.execp("openssl", "s_client", "-quiet", "-connect", conn, "-servername", host, "-verify_hostname", host, cao, cav, "-verify_return_error")
-    end
-    os.exit(127)
-  end
-  infd:close(); w:close()
-  if not pid then r:close(); emit("err", "fork") end
-  local parts, got, why, deadline = {}, 0, nil, mono() + wait_s
-  local ev = nixio.poll_flags("in", "hup", "err")
-  while true do
-    local left = deadline - mono()
-    if left <= 0 then why = "timed out"; nixio.kill(-pid, 9); nixio.kill(pid, 9); break end
-    local n = nixio.poll({ { fd = r, events = ev } }, math.max(1, math.floor(left * 1000)))
-    if n and n > 0 then
-      local d = r:read(8192)
-      if not d or d == "" then break end
-      got = got + #d
-      if got > MAX_RESP then why = "response too large"; nixio.kill(-pid, 9); nixio.kill(pid, 9); break end
-      parts[#parts + 1] = d
-    end
-  end
-  r:close()
-  nixio.waitpid(pid)
-  if why then emit("err", why) end
-  raw = table.concat(parts)
+  return infd
 end
 
-if #raw == 0 then emit("err", "empty response") end
-
--- Strict RFC 9112 HTTP/1.x response parser
 local TCHAR = "^[!#$%%&'\''*+%-.^_`|~%w]+$"
-local sep_a = raw:match("^(.-)\r\n\r\n")
-if not sep_a then emit("err", "incomplete headers") end
-local hdr, body = sep_a, raw:sub(#sep_a + 5)
-
-local first = hdr:match("^([^\r\n]*)") or ""
-local code = first:match("^HTTP/1%.[01] (%d%d%d)$") or first:match("^HTTP/1%.[01] (%d%d%d)[ \t][^\r\n]*$")
-if code ~= "200" then emit("err", first ~= "" and first or "bad status") end
-
-local cl, te_list = nil, {}
-local pos = #first + 3
-while pos <= #hdr do
-  local line = hdr:match("^([^\r\n]*)", pos) or ""
-  local k, v = line:match("^([^:]+):[ \t]*(.-)[ \t]*$")
-  if not k or not k:match(TCHAR) then emit("err", "bad header") end
-  k = k:lower()
-  if k == "content-length" then
-    if cl ~= nil then emit("err", "duplicate content-length") end
-    cl = v
-  elseif k == "transfer-encoding" then
-    for tok_te in v:gmatch("[^,]+") do
-      local t = tok_te:match("^[ \t]*(.-)[ \t]*$"):lower()
-      if t ~= "" then te_list[#te_list + 1] = t end
-    end
-  end
-  pos = pos + #line + 2
-end
-
-if #te_list > 0 and cl ~= nil then emit("err", "conflicting framing") end
-if #te_list > 0 then
-  if #te_list ~= 1 or te_list[1] ~= "chunked" then emit("err", "unsupported transfer-encoding") end
-  local out, i, blen = {}, 1, #body
-  while true do
-    if i > blen then emit("err", "truncated chunk") end
-    local hex, ext, e = body:match("^(%x+)([^\r\n]*)\r\n()", i)
-    if not hex or #hex > 7 then emit("err", "bad chunk header") end
-    if ext ~= "" and not ext:match("^[ \t]*;") then emit("err", "bad chunk ext") end
-    local sz = tonumber(hex, 16)
-    if not sz then emit("err", "bad chunk size") end
-    if sz == 0 then
-      while true do
-        if body:sub(e, e + 1) == "\r\n" then
-          if e + 2 <= blen then emit("err", "trailing chunk bytes") end
-          break
-        end
-        local line, ne = body:match("^([^\r\n]+)\r\n()", e)
-        if not line then emit("err", "missing chunk end") end
-        local tk = line:match("^([^:]+):")
-        if not tk or not tk:match(TCHAR) then emit("err", "bad chunk trailer") end
-        e = ne
+local function parse_http_resp(raw, clean_eof)
+  if not raw or #raw == 0 then return nil, "empty response" end
+  local rem, hdr, body, first, code = raw, nil, nil, nil, nil
+  for _ = 1, 9 do
+    local sep_h = rem:match("^(.-)\r\n\r\n")
+    if not sep_h then return nil, "incomplete headers" end
+    hdr = sep_h
+    body = rem:sub(#sep_h + 5)
+    first = hdr:match("^([^\r\n]*)") or ""
+    code = first:match("^HTTP/1%.[01] (%d%d%d)$") or first:match("^HTTP/1%.[01] (%d%d%d)[ \t][^\r\n]*$")
+    local status = tonumber(code or "")
+    if not status then return nil, first ~= "" and first or "bad status" end
+    -- RFC 9110 §15.2: skip bounded interim 1xx responses (e.g. 100 Continue, 103 Early Hints)
+    if status >= 100 and status <= 199 and status ~= 101 then
+      local pos = #first + 3
+      while pos <= #hdr do
+        local line = hdr:match("^([^\r\n]*)", pos) or ""
+        local k = line:match("^([^:]+):[ \t]*.-$")
+        if not k or not k:match(TCHAR) then return nil, "bad header" end
+        pos = pos + #line + 2
       end
+      rem = body
+    else
       break
     end
-    if e + sz + 1 > blen then emit("err", "truncated chunk body") end
-    if body:sub(e + sz, e + sz + 1) ~= "\r\n" then emit("err", "missing chunk crlf") end
-    out[#out + 1] = body:sub(e, e + sz - 1)
-    i = e + sz + 2
   end
-  body = table.concat(out)
-elseif cl ~= nil then
-  if not cl:match("^%d+$") then emit("err", "bad content-length") end
-  local need = tonumber(cl)
-  if #body < need then emit("err", "truncated body") end
-  if #body > need then emit("err", "extra body bytes") end
-end
+  if code ~= "200" then return nil, first ~= "" and first or "bad status" end
 
-local doc = parse_json(body)
-if not is_obj(doc) or not is_arr(doc.results) then emit("err", "malformed json") end
-if doc.results.n ~= #req_types then emit("err", "incomplete results") end
+  local cl, te_list, has_te = nil, {}, false
+  local pos = #first + 3
+  while pos <= #hdr do
+    local line = hdr:match("^([^\r\n]*)", pos) or ""
+    local k, v = line:match("^([^:]+):[ \t]*(.-)[ \t]*$")
+    if not k or not k:match(TCHAR) then return nil, "bad header" end
+    k = k:lower()
+    if k == "content-length" then
+      if cl ~= nil then return nil, "duplicate content-length" end
+      cl = v
+    elseif k == "transfer-encoding" then
+      has_te = true
+      for tok_te in v:gmatch("[^,]+") do
+        local t = tok_te:match("^[ \t]*(.-)[ \t]*$"):lower()
+        if t ~= "" then te_list[#te_list + 1] = t end
+      end
+    end
+    pos = pos + #line + 2
+  end
 
-local first_err
-for i = 1, doc.results.n do
-  local r = doc.results[i]
-  if not is_obj(r) then emit("err", "bad result entry") end
-  if r.type == "error" then
-    if not is_obj(r.error) then emit("err", "bad error entry") end
-    if not first_err then
-      first_err = type(r.error.message) == "string" and r.error.message or "statement error"
+  if has_te and cl ~= nil then return nil, "conflicting framing" end
+  if has_te then
+    if #te_list ~= 1 or te_list[1] ~= "chunked" then return nil, "unsupported transfer-encoding" end
+    local out, i, blen = {}, 1, #body
+    while true do
+      if i > blen then return nil, "truncated chunk" end
+      local hex, ext, e = body:match("^(%x+)([^\r\n]*)\r\n()", i)
+      if not hex or #hex > 7 then return nil, "bad chunk header" end
+      if ext ~= "" and not ext:match("^[ \t]*;") then return nil, "bad chunk ext" end
+      local sz = tonumber(hex, 16)
+      if not sz then return nil, "bad chunk size" end
+      if sz == 0 then
+        while true do
+          if body:sub(e, e + 1) == "\r\n" then
+            if e + 2 <= blen then return nil, "trailing chunk bytes" end
+            break
+          end
+          local line, ne = body:match("^([^\r\n]+)\r\n()", e)
+          if not line then return nil, "missing chunk end" end
+          local tk = line:match("^([^:]+):")
+          if not tk or not tk:match(TCHAR) then return nil, "bad chunk trailer" end
+          e = ne
+        end
+        break
+      end
+      if e + sz + 1 > blen then return nil, "truncated chunk body" end
+      if body:sub(e + sz, e + sz + 1) ~= "\r\n" then return nil, "missing chunk crlf" end
+      out[#out + 1] = body:sub(e, e + sz - 1)
+      i = e + sz + 2
     end
-  elseif r.type == "ok" then
-    if not is_obj(r.response) or r.response.type ~= req_types[i] then
-      emit("err", "mismatched response type")
-    end
+    return table.concat(out), nil
+  elseif cl ~= nil then
+    if not cl:match("^%d+$") then return nil, "bad content-length" end
+    local need = tonumber(cl)
+    if #body < need then return nil, "truncated body" end
+    if #body > need then return nil, "extra body bytes" end
+    return body, nil
   else
-    emit("err", "unexpected result type")
+    if not clean_eof then return nil, "truncated transfer" end
+    return body, nil
   end
 end
 
-if first_err then emit("bad", first_err) end
-emit("ok", "")
+local function send_one(bpath)
+  local bdata = read_file(bpath, MAX_REQ + 1)
+  if not bdata then return "err", "cannot read batch" end
+  if #bdata == 0 or #bdata > MAX_REQ then return "err", "bad batch size" end
+  local bdoc = parse_json(bdata)
+  if not is_obj(bdoc) or not is_arr(bdoc.requests) or bdoc.requests.n < 1 then
+    return "err", "bad batch json"
+  end
+  local req_types = {}
+  for i = 1, bdoc.requests.n do
+    local r = bdoc.requests[i]
+    if not is_obj(r) or type(r.type) ~= "string" then return "err", "bad batch request" end
+    req_types[i] = r.type
+  end
+
+  local req_wire = "POST " .. prefix .. "/v2/pipeline HTTP/1.1\r\nHost: " .. host_hdr ..
+    "\r\nAuthorization: Bearer " .. tok ..
+    "\r\nContent-Type: application/json\r\nContent-Length: " .. #bdata ..
+    "\r\nConnection: close\r\n\r\n" .. bdata
+
+  local body
+  if scheme == "http" then
+    local s = nixio.socket(v6 and "inet6" or "inet", "stream")
+    if not s then return "err", "socket" end
+    local deadline = mono() + wait_s
+    s:setopt("socket", "rcvtimeo", wait_s); s:setopt("socket", "sndtimeo", wait_s)
+    if not s:connect(host, port) then s:close(); return "err", "refused" end
+    if not s:writeall(req_wire) then s:close(); return "err", "send" end
+    local parts, got = {}, 0
+    while true do
+      local rem = deadline - mono()
+      if rem <= 0 then s:close(); return "err", "timed out" end
+      s:setopt("socket", "rcvtimeo", math.max(1, math.ceil(rem)))
+      local d, err = s:read(8192)
+      if not d then
+        s:close()
+        return "err", (err == nixio.const.EAGAIN or err == nixio.const.EWOULDBLOCK) and "timed out" or "read"
+      end
+      if d == "" then break end
+      got = got + #d
+      if got > MAX_RESP then s:close(); return "err", "Response too large" end
+      parts[#parts + 1] = d
+    end
+    s:close()
+    local perr
+    body, perr = parse_http_resp(table.concat(parts), true)
+    if not body then return "err", perr end
+  elseif client == "curl" then
+    local infd, ierr = make_req_fd("Authorization: Bearer " .. tok .. "\n")
+    if not infd then return "err", ierr end
+    local out, why, kind, rc = run_proc(wait_s, MAX_RESP, infd, "curl", "-q", "-s", "--globoff", "--proto", "=https",
+      "--max-time", tostring(wait_s), "-H", "@-", "-H", "Content-Type: application/json",
+      "--data-binary", "@" .. bpath, "-w", "\n%{http_code}", "https://" .. host_hdr .. prefix .. "/v2/pipeline")
+    infd:close()
+    if why then return "err", why end
+    if kind ~= "exited" then return "err", "curl transfer failed" end
+    if rc == 60 or rc == 77 then return "err", "tls_verify" end
+    if rc ~= 0 then return "err", "curl transfer failed" end
+    local resp_body, code = out:match("^(.*)\n(%d%d%d)$")
+    if not code then return "err", "Invalid database response" end
+    if code ~= "200" then return "err", "HTTP " .. code end
+    if #resp_body > MAX_CURL_BODY then return "err", "Response too large" end
+    body = resp_body
+  else
+    local infd, ierr = make_req_fd(req_wire)
+    if not infd then return "err", ierr end
+    local conn = hhost .. ":" .. tostring(port)
+    local out, why, kind, rc
+    if v6 or is_ip4(host) then
+      out, why, kind, rc = run_proc(wait_s, MAX_RESP, infd, "openssl", "s_client", "-quiet",
+        "-connect", conn, "-verify_ip", host, cao, cav, "-verify_return_error")
+    else
+      out, why, kind, rc = run_proc(wait_s, MAX_RESP, infd, "openssl", "s_client", "-quiet",
+        "-connect", conn, "-servername", host, "-verify_hostname", host, cao, cav, "-verify_return_error")
+    end
+    infd:close()
+    if why then return "err", why end
+    local perr
+    body, perr = parse_http_resp(out, kind == "exited" and rc == 0)
+    if not body then return "err", perr end
+  end
+
+  local doc = parse_json(body)
+  if not is_obj(doc) or not is_arr(doc.results) then return "err", "Invalid database response" end
+  if doc.results.n ~= #req_types then return "err", "incomplete results" end
+
+  local first_err
+  for i = 1, doc.results.n do
+    local r = doc.results[i]
+    if not is_obj(r) then return "err", "bad result entry" end
+    if r.type == "error" then
+      if not is_obj(r.error) or type(r.error.message) ~= "string" or r.error.message == "" then
+        return "err", "bad error entry"
+      end
+      if not first_err then first_err = r.error.message end
+    elseif r.type == "ok" then
+      if not is_obj(r.response) or r.response.type ~= req_types[i] then
+        return "err", "mismatched response type"
+      end
+      if req_types[i] == "execute" then
+        local res = r.response.result
+        if not is_obj(res) or not is_arr(res.cols) or not is_arr(res.rows) then
+          return "err", "bad execute result"
+        end
+      end
+    else
+      return "err", "unexpected result type"
+    end
+  end
+
+  if first_err then return "bad", first_err end
+  return "ok", ""
+end
+
+local function order_list(t, less)
+  for i = 2, #t do
+    local v, j = t[i], i - 1
+    while j >= 1 and less(v, t[j]) do t[j + 1] = t[j]; j = j - 1 end
+    t[j + 1] = v
+  end
+end
+
+local function prune_bad(bdir)
+  local list = {}
+  local it = fs.dir(bdir)
+  if not it then return end
+  for name in it do
+    local p = bdir .. "/" .. name
+    local st = fs.stat(p)
+    if st and st.type == "reg" then list[#list + 1] = { p = p, mtime = st.mtime or 0, name = name } end
+  end
+  order_list(list, function(a, b)
+    if a.mtime ~= b.mtime then return a.mtime > b.mtime end
+    return a.name > b.name
+  end)
+  for i = 6, #list do os.remove(list[i].p) end
+end
+
+local files = {}
+local it = fs.dir(qdir)
+if it then
+  for name in it do
+    if name:sub(-5) == ".json" then
+      local st = fs.stat(qdir .. "/" .. name)
+      if st and st.type == "reg" then files[#files + 1] = name end
+    end
+  end
+end
+order_list(files, function(a, b) return a < b end)
+
+for _, name in ipairs(files) do
+  local fpath = qdir .. "/" .. name
+  local kind, msg = send_one(fpath)
+  if kind == "ok" then
+    os.remove(fpath)
+    os.remove(err_path)
+    write_file(ok_path, tostring(os.time()) .. "\n")
+  elseif kind == "bad" then
+    -- the database moved to table layout 2 (`lookout sync upgrade` on another router): write
+    -- layout 2 from now on (the collector rewrites what is still queued at its next save).
+    -- A day-summary batch (*d.json) is only INSERT OR REPLACE, so it is kept and sent again.
+    local cur_lay = (read_file(layout_path, 16) or ""):match("^(%d+)")
+    if cur_lay ~= "2" and (msg:match("ON CONFLICT clause") or msg:match("NOT NULL constraint failed: [a-z]*%.router")) then
+      write_file(layout_path, "2\n")
+      log_msg("the cloud database uses table layout 2; switching")
+      if name:sub(-6) == "d.json" then break end
+    end
+    os.rename(fpath, qdir .. "/bad/" .. name)
+    prune_bad(qdir .. "/bad")
+    log_msg("turso rejected a batch: " .. clean_msg(msg))
+  else
+    fail_err(msg)
+  end
+end
+
+finish(0)
 '
 
-mkdir -p "$Q/bad"
-for f in "$Q"/*.json; do
-  [ -f "$f" ] || continue
-  VER=$(S_URL="$TURSO_URL" S_TOK="$TURSO_TOKEN" S_BATCH="$f" S_RUN="$RUN" S_CAO="$CAO" S_CAV="$CAV" S_WAIT="$WAIT" lua -e "$SEND_LUA" 2>/dev/null)
-  case "$VER" in
-    ok:*)
-      rm -f "$f" "$ERR"; date +%s > "$OK" ;;
-    bad:*)
-      MSG=${VER#bad:}
-      # the database moved to table layout 2 (`lookout sync upgrade` on another router): write
-      # layout 2 from now on (the collector rewrites what is still queued at its next save).
-      # A day-summary batch (*d.json) is only INSERT OR REPLACE, so it is kept and sent again.
-      if [ "$(cat "$LAYOUT" 2>/dev/null)" != 2 ] && printf '%s\n' "$MSG" | grep -q -e 'ON CONFLICT clause' -e 'NOT NULL constraint failed: [a-z]*\.router'; then
-        echo 2 > "$LAYOUT"
-        logger -t lookout "the cloud database uses table layout 2; switching"
-        case "$f" in *d.json) break ;; esac
-      fi
-      mv "$f" "$Q/bad/"; ls -t "$Q"/bad/* 2>/dev/null | tail -n +6 | while read -r x; do rm -f "$x"; done
-      logger -t lookout "turso rejected a batch: $MSG" ;;
-    *)
-      MSG=${VER#err:}
-      echo "$(date +%s) ${MSG:-empty response}" > "$ERR"; break ;;
-  esac
-done
-unlock
+S_URL="$TURSO_URL" S_TOK="$TURSO_TOKEN" S_Q="$Q" S_RUN="$RUN" S_LOCK="$L" S_OK="$OK" S_ERR="$ERR" \
+  S_LAYOUT="$LAYOUT" S_MODE="${LOOKOUT_HTTPS_CLIENT:-auto}" S_CAO="$CAO" S_CAV="$CAV" S_WAIT="$WAIT" \
+  exec lua -e "$SEND_LUA"

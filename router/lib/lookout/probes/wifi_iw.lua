@@ -106,8 +106,16 @@ function P:radios()
     local r = M.parse_info(ifn, o)
     if r then
       rad[#rad + 1] = r
+      local phy = o:match("wiphy (%d+)")
+      local widths
+      if phy and not sys.replay then
+        self.phy_txt = self.phy_txt or {}
+        local p = "phy" .. phy
+        if self.phy_txt[p] == nil then self.phy_txt[p] = sh("iw phy " .. p .. " info") or "" end
+        widths = require("lookout.probes.wifienv_iw").parse_phy_widths(self.phy_txt[p], bandstr(r.band))
+      end
       out[#out + 1] = { id = r.ifname, band = bandstr(r.band), channel = r.channel,
-                        freq_mhz = tonumber(o:match("channel %d+ %((%d+) MHz")), width_mhz = r.width, txpower_dbm = r.txpower,
+                        freq_mhz = tonumber(o:match("channel %d+ %((%d+) MHz")), width_mhz = r.width, widths_mhz = widths, txpower_dbm = r.txpower,
                         bss = { { ifname = r.ifname, ssid = r.ssid ~= "" and r.ssid or nil,
                                   bssid = o:match("addr (%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)"), segment = "lan" } } }
     end

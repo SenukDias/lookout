@@ -1,8 +1,8 @@
 # lookout history Worker (deploy your own)
 
 An optional Cloudflare Worker that reads lookout's daily summaries back from your Turso (libSQL)
-database, so the Insights and Map pages can show 3 and 12 months instead of the 35 days kept on
-the router. You only need it if:
+database for the 3- and 12-month ranges in Insights and the map. A year of local USB history
+works without a Worker. Consider the Worker if:
 
 - lookout's cloud sync uploads to a Turso database (each finished day becomes a row in `days`), and
 - you open the dashboard through a hostname on Cloudflare, behind Cloudflare Access (see
@@ -89,5 +89,4 @@ list of ids (`/lt/hello` shows them). Rows uploaded before the column existed ar
 npx wrangler delete lookout-history
 ```
 
-The dashboard then offers 35 days again when opened through that hostname. Nothing on the router
-changes.
+The dashboard can still use local history and any database read through the router.

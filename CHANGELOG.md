@@ -3,6 +3,224 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## Unreleased
+
+### Added
+
+- **6 GHz Wi-Fi room coverage**: tri-band routers measure and compare 6 GHz alongside 5 GHz
+  and 2.4 GHz in room coverage, with band-pinned measurements and tri-band advice.
+- **Automated CI checks**: continuous integration across browser module tests, API contract,
+  state schema, shell syntax, documentation builds, and OpenWrt 24.10 / 25.12 test suites.
+
+### Changed
+
+- **Offline system fonts**: the dashboard loads only local assets with system fonts and makes no
+  external font requests.
+- **Monotonic timing and portability**: collector loops, throughput rates, and HTTP/process
+  deadlines use `/proc/uptime`; UCI/route parsing, endianness detection, counter-wrap deltas,
+  and IPv6 normalization are centralized across generic and vendor firmware.
+
+### Fixed
+
+- **Cloud sync & HTTP hardening**: stricter HTTP/1.x framing, O(n) cookie parsing,
+  process-group timeout cleanup, full database response verification before deleting queued
+  batches, IPv6 TLS certificate verification, private IPv6 sink guards, and advisory file locking
+  for cloud sync and adblock updates.
+- **Wi-Fi and counter accuracy**: fixed HT MCS 32 spatial streams, 6 GHz frequency alignment,
+  per-interface Wi-Fi byte deltas, and WAN-absent baseline resets.
+
+## 1.0.7: a year of history on a USB drive, and a deeper device page
+
+### Added
+
+- **History on a USB drive**: keep up to 12 months of daily usage, Insights and Data map
+  history on a USB drive, without cloud sync. Setup checks the drive has room first.
+- **Settings → Recording & history** shows free space, how many days fit, and how much space
+  each history length needs. Without a USB drive you can keep up to 90 days on the router if
+  it has room, or 7 days in memory.
+- **Use the AdGuard Home you already run** (Settings → Blocking): lookout shows whether it is
+  protecting, filtering and how big its lists are, without changing your DNS or reinstalling it.
+- **A device's page has four tabs**: Overview (route, apps, live speeds), Activity (lookups and
+  connections you can search, sort and pause), Logs (joins, leaves, band and access point
+  changes) and Controls (block, VPN, capture, pause recording, erase history).
+- **Erase all history** (Settings → Recording) clears saved activity and pending uploads for
+  every device. Network settings and privacy choices stay.
+- **Blocked domains**: block exact site names with the built-in blocker, even with the
+  automatic list off.
+- **VPN**: open Connection details on a VPN card for its address, endpoint, last handshake,
+  speeds and totals.
+- **Performance**: Processor details (each core) and Memory details (free, cache, buffers, swap).
+- **Data map**: choose your home country. It sets where the map starts and what counts as
+  international.
+
+### Changed
+
+- Settings is split into six sections. Pick one from the sidebar, or from the list on a phone.
+- Device names: a name you set comes first, then the router's DHCP name, then names the device
+  announces. Garbled names are ignored.
+- Router temperature uses the hardware sensors when the router has no thermal zones.
+
+### Fixed
+
+- Cloud sync to Turso said "nothing sent yet" for destinations added in Settings, even while
+  uploads worked. It now shows the last upload and any error.
+- If an ad blocker install is cut off, you can retry it before setup ends. Packages and settings
+  you already had are left alone.
+- Connectivity Logs were empty on some routers.
+- On phones, tapping a device sometimes did nothing while the list refreshed.
+- Data map's Today showed the wrong day when your time zone is ahead of UTC.
+
+### Development
+
+- Test downloads build from the staging branch; stable releases build from main.
+
+## 1.0.6
+
+### Changed
+
+- **Devices** (#28, #69, #75) uses local names, models and advertised services to
+  identify devices. Search by manufacturer or model and open **Name and type** to
+  see why a device matched, choose a different type or upload a custom icon.
+- **Daily usage** opens logs filtered to the selected device.
+- **Privacy mode** hides the saved device type until you turn it off. Renaming a
+  private device preserves that choice.
+- **Cloud sync** (#70, #80) lets you choose Automatic, curl or OpenSSL for databases
+  and webhooks. Automatic prefers curl with HTTPS support and falls back to OpenSSL.
+  On supported routers, you can install a missing client directly from **Advanced**.
+- Destination switches take effect immediately. Turning a destination on saves the
+  current form, including the data sharing level. Turning it off stops uploads and
+  keeps unfinished edits in the form.
+
+### Fixed
+
+- Lookout keeps complete records from partial device announcements and can still
+  identify a device when it reports a blank manufacturer.
+- Only offline devices with a valid MAC address and no current type clues can use a
+  remembered type. Failed icon loads retry automatically without blocking edits.
+- Dropdown arrows have consistent spacing across the dashboard and setup.
+- **Turso** URLs starting with `turso://` work on the router and in the Worker,
+  including URLs with a trailing slash. **Test connection** reports invalid addresses
+  before asking you to re-enter a saved token.
+- **Cloud sync** refreshes status during saves and installs and avoids repeated HTTPS
+  client checks. Clicking the status text no longer toggles a destination. The editor
+  locks while removing a destination.
+
+## 1.0.5
+
+- **USB history free-space check** (#57): check storage space on the active history drive (`data_dir` / USB mount) instead of router flash, eliminating false "low space" warnings when history is stored on USB.
+- **Wired device & WAN speed on `swconfig` routers with flow offloading** (#57): read single-MAC `swconfig` LAN ports via `arl_table` + MIB counters, accumulate daily/minute/sparkline bytes for wired devices, and support optional `wan_port` and `device_ports` in `config network 'network'`.
+- **Wi-Fi hardware channel widths** (#57): detect actual HT/VHT/HE/EHT supported widths from `iw phy <phy> info` so unsupported widths (such as 160 MHz on 802.11ac Wave 1 / QCA9880 radios) are hidden from radio cards, excluded from channel suggestions, and rejected by `chan_set`.
+- **Dashboard Wi-Fi traffic with Access Points** (#57): include validated client Wi-Fi download bytes from wired-backhaul paired access points in the main dashboard's Wi-Fi traffic history and totals.
+- **ISP ping on Static/DHCP IPv4 WAN** (#57): fall back to the WAN default-route gateway when no PPPoE peer address exists.
+- **Wi-Fi coverage on the router's own Wi-Fi** (#57): serve 1-second local station readings from the root collector (`wifi-live.json`) so the unprivileged `lookout` web user no longer shows a blank gauge; normalize `::ffff:` IPv4-mapped IPv6 addresses, skip incomplete ARP entries, and resolve IPv6 clients.
+- **Stale dashboard HTML after upgrade & transient topology guard** (#57): stamp build version into packaged HTML and emit `version` in `state.json` for a single cache-busting reload when stale HTML is cached; preserve configured router topology across transient missing WAN probes.
+- **Setup dnsmasq recovery** (#65): verify a new dnsmasq daemon is running after enabling DNS query logging, recover a stopped dnsmasq automatically, and make **Retry failed step** redo the restart cleanly.
+
+## 1.0.4
+
+### Changed
+
+- **Using now** (device page and Home tiles): ranks apps and sites by live per-destination speed on
+  routers where connection byte counters are complete (`caps.flow_bytes.ok`), showing live Mbps on
+  each active chip and attributing heavy downloads to whichever app or mirror site actually carries
+  the traffic.
+- Added domain recognition for `netflix.net`, `ggpht.com` (YouTube), `pvp.net` (Riot Games),
+  `claudeusercontent.com`, `t3coderelay.com`, `t.co` (X), `steampipe.akamaized.net` (Steam), TCL TV
+  system domains (`leiniao.com`, `tcllauncher.com`, `cedock.com`), and debrid CDNs (TorBox,
+  Real-Debrid, AllDebrid, Premiumize).
+- Remote access over Cloudflare Tunnel:
+  - API responses larger than 1 KB are now gzip-compressed on the router before crossing the tunnel,
+    cutting typical `op=state` and `op=ins` uploads by roughly 5×.
+  - Conditional polling (`ETag` / `?rev=`) answers `204 No Content` when `state`, `ins`, `perf`,
+    `channels` or `doctor` snapshots have not changed, and repeat `op=state` polls omit unchanged
+    event history (`state-slim.json`, `?ev=`), shrinking steady-state polls to ~9 KB gzipped.
+  - Faster first paint: `index.html` starts `op=state&fast=1` in parallel with page scripts (serving
+    recent state immediately while waking the collector), removes the serial `/api/setup/status`
+    boot round-trip, defers brand icons and update checks, lazy-loads Performance and VPN styles,
+    and loads view scripts and map data in parallel.
+  - Adaptive polling slows live refreshes on higher-latency links and non-live pages, pauses
+    background remote-status and remote Wi-Fi coverage polls, and detects expired Cloudflare Access
+    sessions with a one-click reload prompt instead of showing "Reconnecting" indefinitely.
+  - Persistent HTTP/1.1 keep-alive for `httpd.lua` (with cached API module and gzipped static files)
+    and a 60 s keep-alive timeout on `uhttpd` (`-k 60`).
+  - Documented recommended Cloudflare Cache Rules (1-year cache on `?v=` assets, bypass on HTML and
+    `/api/*`).
+
+### Fixed
+
+- **Setup**: turning on DNS query logging now checks that a new dnsmasq is running after the
+  restart, instead of trusting the restart's exit code. If a running dnsmasq stops during the
+  restart, setup starts it once. **Retry failed step** now restarts or starts dnsmasq again
+  where the step left it, rather than reporting query logging as on while the old dnsmasq still
+  runs. Failure messages say what state dnsmasq is in and give the command to run on the router.
+- The wizard and the DNS check now say a dnsmasq restart stops DNS for a few seconds, not about
+  one second.
+- **Setup**: after **Continue without it**, a left-out DNS step now says what happened and the one
+  command to run on the router, instead of telling you to press a Retry button that is no longer
+  there.
+- **Setup**: after `lookout setup --reset`, opening the new setup link in the same browser tab now
+  starts setup from the first step, instead of showing the earlier run's result or First data.
+- **Using now** and **Insights**: idle background apps keeping control sockets open (such as
+  Netflix or YouTube on a TV) no longer steal streaming attribution from active apps or mirror
+  streams; major streaming and download apps now require an open media-delivery connection when
+  per-app speeds are estimated, and Insights drops stale sticky video sessions once the media
+  connection closes.
+- Per-app daily byte totals (`app_bytes`): retained connection baselines across transient
+  `/proc/net/nf_conntrack` `seq_file` skips so long-lived flows are no longer re-counted on every
+  missed read, and excluded local ULA IPv6 (`fc00::/7`) destinations from internet flows.
+- `caps.flow_bytes`: added plain-language reasons in the UI for every offload/measurement state and
+  refreshed `doctor.json` immediately when a coverage measurement completes.
+- Remote access: fixed `bad argument #2 to 'format' (integer expected, got number)` on OpenWrt
+  Lua 5.1 during daily Cloudflare Tunnel checks.
+- Insights and Map: `op=history_hello` returns 404 immediately when no database sync destination is
+  configured instead of spooling a background job, and the browser skips the router check altogether
+  when cloud sync is off.
+- Map: avoided an immediate duplicate `op=ins&map=1` fetch right after the page's parallel prefetch.
+
+## 1.0.3
+
+### Added
+
+- Settings → Router: choose the router's upstream DNS provider (**Google**, **Cloudflare**, or your
+  ISP's automatic servers). Works with OpenWrt's built-in `dnsmasq`, Lookout-managed AdGuard Home,
+  and the Airtel AOT5222ZY watcher, and preserves the chosen provider when switching between
+  AdGuard Home and the built-in blocklist.
+- Home: the active DNS provider's ping time now shows first on the left of the ping bar.
+
+### Fixed
+
+- AdGuard Home: new installs now turn off the default 20 queries/sec `/24` LAN rate limit (which
+  silently dropped DNS bursts across devices on the network), turn on optimistic caching and EDNS
+  Client Subnet, and skip redundant DNSSEC lookups.
+- Performance: a restart of lookout lost up to 5 minutes of the page's history, because it was saved
+  only every 5 minutes. It is now saved every minute and when lookout stops, so a restart leaves a
+  gap of about a minute.
+- Stopping or restarting lookout while nobody had the dashboard open could cut it off before it saved
+  its history: it now notices the stop within a second instead of finishing a 10-second wait.
+- Performance: every stretch with no readings is shaded on both charts, and pointing at one says when
+  it started and ended. Before, a gap narrower than its label had nothing to explain it.
+- Performance: the note under the processor says **busiest minute** instead of **peak**, so a busy
+  moment now that reads higher than it no longer looks like a contradiction.
+- Remote access: the daily check of a Cloudflare Tunnel that lookout runs never started on OpenWrt,
+  and logged an error every minute instead.
+
+### Development
+
+- `dev/mock.py --perf=restart`: lookout restarted twice in the last hour.
+
+## 1.0.2: Performance charts that keep to their hour or day
+
+### Fixed
+
+- Performance: after lookout stopped for a while, the Last hour chart stretched back to the readings
+  from before the stop, and its time labels piled on top of each other. Each chart now always spans
+  one hour or one day, ending at the router's last reading; older readings no longer count toward the
+  peak, the averages or Busiest moments, and a stretch with no readings says so.
+
+### Development
+
+- `dev/mock.py --perf=gap`: lookout stopped for 10 hours, with readings from before the stop.
+
 ## 1.0.1: a VPN for single devices, and a Performance page
 
 Send one device, or a few, through a VPN while the rest of the network keeps the normal

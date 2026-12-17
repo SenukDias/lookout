@@ -60,19 +60,38 @@ local function res(status, json, o)
   o.status, o.json = status, json
   return o
 end
--- MAC of a LAN address from the neighbour table
-local function mac_of(ip)
+-- MAC of a LAN address from ARP / IPv6 neighbour table; optional state.json fallback (wifi() only)
+local function mac_of(ip, allow_state)
+  if type(ip) ~= "string" or ip == "" then return nil end
   if ip:find(":", 1, true) then
     local full6 = require("lookout.util").full6
     local target, hosts = full6(ip), probe("hosts")
     local neighbours = hosts and hosts.neighbours and hosts:neighbours({ family = 6 })
     for _, n in ipairs(neighbours or {}) do
-      if n.ip and n.mac and full6(n.ip) == target then return n.mac end
+      if n.ip and n.mac and n.mac ~= "00:00:00:00:00:00" and full6(n.ip) == target then return n.mac end
     end
-    return nil
+  else
+    local arp = readf("/proc/net/arp") or ""
+    for line in arp:gmatch("[^\n]+") do
+      local a, _, flags, mac = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
+      if a == ip and flags ~= "0x0" and mac ~= "00:00:00:00:00:00" then return mac end
+    end
   end
-  local arp = readf("/proc/net/arp") or ""
-  return arp:match("\n" .. ip:gsub("%.", "%%.") .. "%s+%S+%s+%S+%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
+  if not allow_state then return nil end
+  local st = sys.loadjson(RUN .. "/state.json", nil)
+  if type(st) == "table" and type(st.devices) == "table" then
+    local full6 = ip:find(":", 1, true) and require("lookout.util").full6 or nil
+    local target = full6 and full6(ip) or ip
+    for _, d in ipairs(st.devices) do
+      if type(d) == "table" and d.mac then
+        if not full6 and d.ip4 == ip then return d.mac end
+        if full6 and type(d.ip6) == "table" then
+          for _, a in ipairs(d.ip6) do if type(a) == "string" and full6(a) == target then return d.mac end end
+        end
+      end
+    end
+  end
+  return nil
 end
 local function validmac(m) return m and m:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") and m:lower() end
 local function you(req)
@@ -89,7 +108,9 @@ local function you(req)
     ip = prefix .. string.format("%x:%x", a * 256 + b, c * 256 + d)
   end
   if not literal.ip6(ip) then return nil end
-  local hi, lo = require("lookout.util").full6(ip):match("^0000:0000:0000:0000:0000:ffff:(%x+):(%x+)$")
+  local f6 = require("lookout.util").full6(ip)
+  if f6 == "0000:0000:0000:0000:0000:0000:0000:0001" then return nil end
+  local hi, lo = f6:match("^0000:0000:0000:0000:0000:ffff:(%x+):(%x+)$")
   if hi then
     hi, lo = tonumber(hi, 16), tonumber(lo, 16)
     return string.format("%d.%d.%d.%d", math.floor(hi / 256), hi % 256, math.floor(lo / 256), lo % 256)
@@ -110,6 +131,20 @@ local function with_you(s, value)
   return s:sub(1, pos - 1) .. '"you":' .. jsonc.stringify(value) .. comma .. s:sub(pos)
 end
 local function key_cookie(req, v, age) return EDGE.cookie("lookout_key", v, age, req.secure) end
+local function rev_of(st, extra) return st and (tostring(st.mtime) .. "-" .. tostring(st.size) .. (extra or "")) or nil end
+local function clean_rev(v)
+  if type(v) ~= "string" then return nil end
+  v = v:gsub("^%s*W/", ""):gsub('^%s*"(.-)"%s*$', "%1"):gsub("^%s*(.-)%s*$", "%1")
+  return v ~= "" and v or nil
+end
+local function rev_match(req, rev)
+  if not rev then return false end
+  local q = clean_rev(req.q("rev"))
+  if q and q == rev then return true end
+  local inm = clean_rev(req.if_none_match)
+  return inm ~= nil and inm == rev
+end
+local function unchanged(rev) return res("204 No Content", nil, { raw = "", headers = { ETag = '"' .. rev .. '"' } }) end
 
 ------------------------------------------------------------------ ops
 local function login(req)
@@ -151,74 +186,181 @@ local function state(req)
   local stale = not st or now_s - st.mtime > 4
   local vw = sys.stat(RUN .. "/viewer")
   if stale or not vw or now_s - vw.mtime >= 10 then sys.touch(RUN .. "/viewer") end
+  local fast = req.q("fast") == "1"
+  local served_stale = false
   if st and now_s - st.mtime > 4 then
-    for _ = 1, 25 do sys.sleep(0.1); local n = sys.stat(RUN .. "/state.json"); if n and n.mtime ~= st.mtime then break end end
+    if fast and now_s - st.mtime <= 600 then
+      served_stale = true
+    else
+      for _ = 1, 25 do sys.sleep(0.1); local n = sys.stat(RUN .. "/state.json"); if n and n.mtime ~= st.mtime then st = n; break end end
+    end
   end
-  local s = readf(RUN .. "/state.json")
-  if not s then return res("503 Service Unavailable", { error = "collector not running" }) end
-  -- tell the page which device is looking at it, so it can mark "You"
   local ip = you(req)
-  if req.q("v") == "1" then
+  local v1 = req.q("v") == "1"
+  local rev = rev_of(st, (ip and (":" .. ip) or "") .. (v1 and ":1" or ""))
+  if not served_stale and rev_match(req, rev) then return unchanged(rev) end
+  local evrev = not v1 and readf(RUN .. "/state.ev") or nil
+  if evrev then evrev = evrev:gsub("%s+$", ""); if evrev == "" then evrev = nil end end
+  local want_slim = not v1 and evrev ~= nil and req.q("ev") == evrev
+  local s
+  if want_slim then
+    local sst = sys.stat(RUN .. "/state-slim.json")
+    if sst and st and math.abs(sst.mtime - st.mtime) <= 1 then s = readf(RUN .. "/state-slim.json") end
+  end
+  if not s then s = readf(RUN .. "/state.json") end
+  if not s then return res("503 Service Unavailable", { error = "collector not running" }) end
+  local hdrs = {}
+  if rev then hdrs.ETag = '"' .. rev .. '"' end
+  if served_stale then hdrs["X-Lookout-Stale"] = "1" end
+  if evrev then hdrs["X-Lookout-Ev"] = evrev end
+  -- tell the page which device is looking at it, so it can mark "You"
+  if v1 then
     local ok, doc = pcall(jsonc.parse, s)
     if not ok or type(doc) ~= "table" then return res("503 Service Unavailable", { error = "state not readable" }) end
     if doc.schema ~= nil then s = jsonc.stringify(require("lookout.v1").from_v2(doc)) end   -- (a v1 file from an old collector passes through)
     if ip then s = with_you(s, ip) end
-    return res("200 OK", s)
+    return res("200 OK", s, { headers = hdrs })
   end
   if ip then
-    s = with_you(s, { ip = ip, mac = validmac(mac_of(ip)) })
+    local mac = not ip:match("^127%.") and validmac(mac_of(ip)) or nil
+    s = with_you(s, { ip = ip, mac = mac })
   end
-  return res("200 OK", s)
+  return res("200 OK", s, { headers = hdrs })
 end
 
 local function day(req)
   local d = req.q("date") or ""
   if not d:match("^%d%d%d%d%-%d%d%-%d%d$") then return res("400 Bad Request", { error = "date" }) end
-  local s = readf(DATA .. "/days/" .. d .. ".json")
+  local s, why = sys.read_checked(DATA .. "/days/" .. d .. ".json")
+  if why == "unreadable" then return res("503 Service Unavailable", { error = "storage_read" }) end
   if not s then return res("404 Not Found", { error = "no data for that day" }) end
   return res("200 OK", s)
 end
 
 -- the collector's doctor report (plan 16.3): checks with status, reason and fix
-local function doctor()
+local function doctor(req)
+  local st = sys.stat(RUN .. "/doctor.json")
+  local rev = rev_of(st)
+  if rev_match(req, rev) then return unchanged(rev) end
   local s = readf(RUN .. "/doctor.json")
   if not s then return res("404 Not Found", { error = "no doctor report yet" }) end
-  return res("200 OK", s)
+  return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
+end
+
+-- The active store, including auto-detected USB, comes from the collector.
+local retention = math.min(365, tonumber(cfg.insights_days) or 0)
+local function ins_store()
+  -- The standalone server can reuse this handler across disconnects.
+  local storage = require("lookout.store").attach(cfg)
+  local archived = storage and storage.mode == "usb" and retention >= 90
+  if archived and storage.fallback then return 35, false end
+  return retention, archived
+end
+local function ins_archive(req)
+  local from = req.q("from") or ""
+  if not from:match("^%d%d%d%d%-%d%d%-%d%d$") then return res("400 Bad Request", { error = "from=YYYY-MM-DD" }) end
+  local _, archived = ins_store()
+  if not archived then return res("503 Service Unavailable", { error = "storage_read" }) end
+  local page = require("lookout.ins_archive").page(DATA, from, retention)
+  if not page then return res("503 Service Unavailable", { error = "storage_read" }) end
+  return res("200 OK", page)
 end
 
 -- Insights rollups (see "insights" in lookoutd.lua): the /tmp copy is the freshest
 local function ins(req)
-  local s = readf(RUN .. "/ins.json") or readf(DATA .. "/ins.json")
-  if not s then return res("404 Not Found", { error = "no insights yet" }) end
-  -- the map page asks with map=1: the collector measures server locations only while it's open
-  if req.q("map") == "1" then
+  local local_days, archived = ins_store()
+  local map = req.q("map") == "1"
+  local pqst
+  if map then
     sys.touch(RUN .. "/mapview")
+    pqst = sys.stat(RUN .. "/probe.json")
+  end
+  local hcc = type(cfg.home_cc) == "string" and cfg.home_cc:match("^%u%u$") and cfg.home_cc or nil
+  local p = RUN .. "/ins.json"
+  local st = sys.stat(p)
+  local from_data = false
+  if not st then p = DATA .. "/ins.json"; st = sys.stat(p); from_data = true end
+  local extra = local_days >= 90 and (":d" .. local_days .. (archived and "u" or "")) or ""
+  local rev = rev_of(st, extra .. (pqst and (":p" .. pqst.mtime .. "-" .. pqst.size) or "") .. (hcc and (":" .. hcc) or ""))
+  if rev_match(req, rev) then return unchanged(rev) end
+  local s, why
+  if from_data then
+    s, why = sys.read_checked(p)
+    if why == "unreadable" then return res("503 Service Unavailable", { error = "storage_read" }) end
+  else
+    s = readf(p)
+    if not s then
+      s, why = sys.read_checked(DATA .. "/ins.json")
+      if why == "unreadable" then return res("503 Service Unavailable", { error = "storage_read" }) end
+    end
+  end
+  if not s then return res("404 Not Found", { error = "no insights yet" }) end
+  if local_days >= 90 then
+    s = s:gsub("^{", '{"local_days":' .. local_days .. ',' .. (archived and '"archive":true,' or ''), 1)
+  end
+  -- the map page asks with map=1: the collector measures server locations only while it's open
+  if map then
     local pq = readf(RUN .. "/probe.json")
     if pq and pq:match("^{[%w\":,]*}$") then s = s:gsub("^{", '{"pq":' .. pq .. ',', 1) end
   end
   -- the configured home country for the map (www/map.js); without one the map uses wan.home_cc
-  if type(cfg.home_cc) == "string" and cfg.home_cc:match("^%u%u$") then s = s:gsub("^{", '{"home_cc":"' .. cfg.home_cc .. '",', 1) end
-  return res("200 OK", s)
+  if hcc then s = s:gsub("^{", '{"home_cc":"' .. hcc .. '",', 1) end
+  return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
+end
+
+local function sta_from_collector(mac)
+  local now = sys.time()
+  local wl = sys.loadjson(RUN .. "/wifi-live.json", nil)
+  if type(wl) == "table" and tonumber(wl.t) and now - wl.t <= 10 and type(wl.sta) == "table" then
+    local s = wl.sta[mac]
+    if type(s) == "table" and s.sig then return s end
+  end
+  local st = sys.loadjson(RUN .. "/state.json", nil)
+  if type(st) == "table" and tonumber(st.ts) and now - st.ts <= 15 and type(st.devices) == "table" then
+    for _, d in ipairs(st.devices) do
+      if type(d) == "table" and d.mac == mac and not d.node and type(d.link) == "table" and d.link.type == "wifi" and d.link.signal_dbm then
+        local lk = d.link
+        return { sig = lk.signal_dbm, band = lk.band or "2.4", ssid = lk.ssid,
+                 link = lk.tx_rate_bps and lk.tx_rate_bps / 1e6, rx = lk.rx_rate_bps and lk.rx_rate_bps / 1e6,
+                 idle = lk.inactive_ms }
+      end
+    end
+  end
+  return nil
+end
+
+local function sta_from_probe(mac)
+  local ok, e = pcall(function() return probe("wifi"):station(mac) end)
+  if ok and e and e.signal then
+    return { sig = e.signal, avg = e.signal_avg, band = e.band or "2.4", ssid = e.ssid,
+             link = e.tx_rate and e.tx_rate / 1e6, rx = e.rx_rate and e.rx_rate / 1e6,
+             txp = e.tx_packets, txr = e.tx_retries, idle = e.inactive_ms }
+  end
+  return nil
 end
 
 -- Wi-Fi coverage (www/wifi.js): the saved rooms plus the requesting device's link as the router
 -- hears it (one reading; the page takes ten, a second apart, and keeps the median). Only works
 -- on the home LAN, where the router can tell which device is asking.
 local function wifi(req)
-  local W = sys.loadjson(DATA .. "/wifi.json", {}); if type(W.rooms) ~= "table" then W.rooms = {} end
+  local W, why = require("lookout.actions").read_rooms(DATA)
+  if not W then return res("503 Service Unavailable", { error = why }) end
+  pcall(sys.touch, RUN .. "/wifi.want")
   local r = { rooms = W.rooms }
   local ip = you(req)
   if ip then
     r.ip = ip
-    local mac = validmac(mac_of(ip))
+    local mac = validmac(mac_of(ip, true))
     if mac then
       r.mac = mac
-      local e = probe("wifi"):station(mac)   -- wifi_p:station(): one fresh reading (plan 8.2)
-      if e and e.signal then
-        r.sta = { sig = e.signal, avg = e.signal_avg, band = e.band or "2.4", ssid = e.ssid,
-                  link = e.tx_rate and e.tx_rate / 1e6, rx = e.rx_rate and e.rx_rate / 1e6,
-                  txp = e.tx_packets, txr = e.tx_retries, idle = e.inactive_ms }
-      elseif cfg.topology ~= "ap" then
+      -- Unprivileged package installs (SPOOLED) lack ubus ACLs for hostapd.<ifname>; read from the
+      -- root collector's live station snapshot first, falling back to the probe (root / tarball).
+      if SPOOLED then
+        r.sta = sta_from_collector(mac) or sta_from_probe(mac)
+      else
+        r.sta = sta_from_probe(mac) or sta_from_collector(mac)
+      end
+      if not r.sta and cfg.topology ~= "ap" then
         -- not on this router's radios: on an access point that shares its devices, that one's
         -- reading (the last poll's, so a new value every 10 s; node and age say whose and how old)
         local up = tonumber((readf("/proc/uptime") or ""):match("^([%d%.]+)"))
@@ -262,11 +404,15 @@ local function result(req) return res(D.result(req.q("id") or "")) end
 -- (the Worker's answers): the collector's copy of the last answer (an hour) when it may be
 -- served, else the sync_history action (it reads the token).
 local function ADM() return require "lookout.sync.admin" end
-local function sync_view() return res("200 OK", ADM().view(cfg)) end
+local function sync_view(req) return res("200 OK", ADM().view(cfg, req.q("known_client"))) end
 local function history(req)
   local from = req.q("op") == "history" and (req.q("from") or "") or nil
   if from and not from:match("^%d%d%d%d%-%d%d%-%d%d$") then return res("400 Bad Request", { error = "from=YYYY-MM-DD" }) end
-  if SPOOLED then local v = ADM().peek(cfg, from); if v then return res("200 OK", v) end end
+  if SPOOLED then
+    local v, st, why = ADM().peek(cfg, from)
+    if v then return res("200 OK", v) end
+    if st and not from then return res(st, { error = why }) end
+  end
   return res(D.dispatch("sync_history", { from = from }))
 end
 local function reader(fn)
@@ -284,11 +430,13 @@ local function channels(req)
   sys.touch(RUN .. "/viewer"); sys.touch(RUN .. "/channels.want")
   local st = sys.stat(RUN .. "/channels.json")
   if not st or sys.time() - st.mtime > 90 then   -- none yet, or from an earlier visit: wait for a fresh one
-    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/channels.json"); if n and (not st or n.mtime ~= st.mtime) then break end end
+    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/channels.json"); if n and (not st or n.mtime ~= st.mtime) then st = n; break end end
   end
+  local rev = rev_of(st)
+  if rev_match(req, rev) then return unchanged(rev) end
   local s = readf(RUN .. "/channels.json")
   if not s then return res("200 OK", { v = 1, pending = true, radios = {} }) end
-  return res("200 OK", s)
+  return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
 end
 
 -- the Performance page (lib/lookout/analytics/perf.lua): <run>/perf.json, which the collector
@@ -297,13 +445,16 @@ local function perf(req)
   sys.touch(RUN .. "/viewer"); sys.touch(RUN .. "/perf.want")
   local st = sys.stat(RUN .. "/perf.json")
   if not st or sys.time() - st.mtime > 30 then   -- none yet, or from an earlier visit: wait for a fresh one
-    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/perf.json"); if n and (not st or n.mtime ~= st.mtime) then break end end
+    for _ = 1, 30 do sys.sleep(0.1); local n = sys.stat(RUN .. "/perf.json"); if n and (not st or n.mtime ~= st.mtime) then st = n; break end end
   end
   -- none, or one from long ago (the collector stopped): say the numbers are on their way
   local n = sys.stat(RUN .. "/perf.json")
-  local s = n and sys.time() - n.mtime <= 120 and readf(RUN .. "/perf.json")
+  local fresh = n and sys.time() - n.mtime <= 120
+  local rev = fresh and rev_of(n) or nil
+  if rev_match(req, rev) then return unchanged(rev) end
+  local s = fresh and readf(RUN .. "/perf.json")
   if not s then return res("200 OK", { v = 1, pending = true }) end
-  return res("200 OK", s)
+  return res("200 OK", s, rev and { headers = { ETag = '"' .. rev .. '"' } } or nil)
 end
 
 -- Updates (lib/lookout/update.lua): this install's version and what the collector's last check
@@ -382,6 +533,18 @@ local function feed(req)
   return res("200 OK", FD.answer(f.doc, f.ring, since, boot, up))
 end
 
+-- Load custom icons once per dashboard session, outside the two-second state feed.
+local function device_icons()
+  local names, why = sys.loadjson_checked(DATA .. "/names.json")
+  if not names then return res("503 Service Unavailable", { error = why }) end
+  local icons, check = {}, require("lookout.actions").KINDS.device_icon
+  for key, value in pairs(names) do
+    local mac = type(key) == "string" and validmac(key:match("^icon:(.+)$"))
+    if mac and value ~= "" and check(value) then icons[mac] = value end
+  end
+  return res("200 OK", { icons = icons })
+end
+
 -- The op table: op -> { method (when only one is accepted), auth ("open", "bearer"; default the
 -- key cookie), run(req) -> res | action (commands.lua) with args(req) (default the JSON body) }
 local function features(req) return { set = req.body } end
@@ -391,7 +554,8 @@ local OPS = {
   hello = { method = "GET", why = "GET", auth = "open", run = hello },
   metrics = { auth = "bearer", run = metrics },
   feed = { method = "GET", why = "GET", auth = "bearer", run = feed },
-  state = { run = state }, day = { run = day }, doctor = { run = doctor }, ins = { run = ins },
+  device_icons = { method = "GET", why = "GET", run = device_icons },
+  state = { run = state }, day = { run = day }, doctor = { run = doctor }, ins = { run = ins }, ins_archive = { run = ins_archive },
   wifi = { run = wifi }, channels = { run = channels }, perf = { run = perf }, pcap = { run = pcap }, remote = { run = remote_status }, result = { run = result },
   update = { method = "GET", why = "GET", run = update },
   sync = { run = sync_view }, history = { run = history }, history_hello = { run = history },
@@ -401,12 +565,13 @@ local OPS = {
   -- names, blocks, capture, the ad blocker, Wi-Fi coverage rooms, a radio's channel (Channels page)
   features = { method = "POST", action = "features", args = features },
   sync_apply = { method = "POST", action = "sync_apply" }, sync_remove = { method = "POST", action = "sync_remove" },
+  sync_client = { method = "POST", action = "sync_client" },
   sync_test = { method = "POST", action = "sync_test" },
   rename = { method = "POST", action = "rename" }, block = { method = "POST", action = "block" },
-  device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" },
+  device_privacy = { method = "POST", action = "device_privacy" }, erase_history = { method = "POST", action = "erase_history" }, reset_all = { method = "POST", action = "reset_all" },
   unblock = { method = "POST", action = "unblock" }, capture = { method = "POST", action = "capture" },
   adblock = { method = "POST", action = "adblock" }, adblock_update = { method = "POST", action = "adblock_update" },
-  adblock_allow = { method = "POST", action = "adblock_allow" },
+  adblock_allow = { method = "POST", action = "adblock_allow" }, adblock_deny = { method = "POST", action = "adblock_deny" },
   -- the Map page's location table; AdGuard Home in place of the built-in list, back, its sign-in
   geo_update = { method = "POST", action = "geo_update" },
   -- Settings › Updates: check the download site for a newer lookout now
@@ -414,8 +579,10 @@ local OPS = {
   -- the update dialog's "Update now": install that version (the router restarts lookout)
   update_install = { method = "POST", action = "update_install" },
   adguard_install = { method = "POST", action = "adguard_install" }, adguard_remove = { method = "POST", action = "adguard_remove" },
+  adguard_connection = { method = "POST", action = "adguard_connection", args = function(req) return { connection = req.body } end },
   adguard_login = { method = "POST", action = "adguard_login" },
   adguard_drop_list = { method = "POST", action = "adguard_drop_list" },
+  dns_provider = { method = "POST", action = "dns_provider" },
   wifi_save = { method = "POST", action = "wifi_save" }, wifi_del = { method = "POST", action = "wifi_del" },
   chan_set = { method = "POST", action = "chan_set" },
   -- Settings › Other lookouts: confirm a box (it then shows in the header menu) or forget it

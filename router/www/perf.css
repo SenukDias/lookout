@@ -40,6 +40,8 @@
 #v-perf .pfplot svg{display:block; overflow:visible}
 #v-perf .pfplot .gl{stroke:var(--hair); stroke-width:1; shape-rendering:crispEdges}
 #v-perf .pfplot .tk{fill:var(--t3); font-size:11px; font-family:var(--font); font-variant-numeric:tabular-nums}
+#v-perf .pfplot .gap{fill:var(--t3); font-size:11px; font-family:var(--font)}
+#v-perf .pfplot .hole{fill:var(--hair); opacity:.6}
 #v-perf .pfplot .band{stroke:var(--tile); stroke-width:.75; stroke-linejoin:round}
 #v-perf .pfplot .xh{stroke:var(--t2); stroke-width:1; stroke-dasharray:2 3; pointer-events:none}
 #v-perf .pfplot .mf{fill:var(--viz); opacity:.16} #v-perf .pfplot .ml{fill:none; stroke:var(--viz); stroke-width:2; stroke-linejoin:round}

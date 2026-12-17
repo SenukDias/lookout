@@ -2,7 +2,7 @@
 // tests/fixtures/aps/. The test images have no radios and no hostapd. Two ways to run it:
 //   ucode fake-ap.uc <ubus socket>   publishes system, iwinfo and hostapd.* on that socket, before
 //                                    rpcd starts there (rpcd's own iwinfo then cannot take the
-//                                    name). Needs ucode's uloop module (25.12; not in 24.10)
+//                                    name). Needs ucode's uloop module.
 //   as an rpcd ucode plugin          (a link in /usr/share/rpcd/ucode/): returns system and
 //                                    hostapd.*, and rpcd's real iwinfo answers (no interfaces)
 // hostapd.phy1-ap1 is left out on purpose: an AP interface whose hostapd object is missing.

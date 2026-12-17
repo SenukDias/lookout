@@ -220,7 +220,7 @@ degraded way). The doctor check each one comes from:
 | `mem_total_bytes`, `mem_avail_bytes` | int | | `mem_total`, `mem_avail` (kB) |
 | `conntrack` | object | `{ count, max }` connection-tracking entries. | `conntrack`, `conntrack_max` |
 | `cpu_hist`, `mem_hist` | number[] | Recent samples, percent. | `cpu_hist`, `mem_hist` |
-| `storage[]` | array | `{ role: "data" \| "run", path, tier, total_bytes, used_bytes, free_bytes }`; `tier` from config (`flash`, `ram`, ...), absent when unknown. The `data` entry has `mode` (`flash` \| `usb` \| `ram`, phase 8 `store.lua`) and `fallback: true` while a missing USB stick has sent history to RAM. | `flash`, `ramdisk` (kB) |
+| `storage[]` | array | `{ role: "data" \| "run", path, tier, total_bytes, used_bytes, free_bytes }`; `tier` from config (`flash`, `ram`, ...), absent when unknown. The `data` entry has `mode` (`flash` \| `usb` \| `ram`, phase 8 `store.lua`), `history_days` (the current daily usage limit) and `fallback: true` while a missing USB stick has sent history to RAM. | `flash`, `ramdisk` (kB) |
 | `self` | object | `{ collector_rss_bytes, httpd_rss_bytes, data_bytes, run_bytes, written_today_bytes, write_budget_bytes }`. `written_today_bytes` counts writes that reach the storage (in RAM mode only the snapshots); `write_budget_bytes` is the daily budget (`storage.write_budget_mb`). | `nd { collector_kb, httpd_kb, data_kb, tmp_kb }` (rename-shim: v1 name) |
 
 ### `wan`
@@ -516,13 +516,13 @@ while `caps.vpn.ok`; `conns` is empty until a connection is added.
   remote-access mesh rules do not count), from the last check (`GET op=vpn`'s `check.other`); the
   page shows a notice. The tunnels and exit nodes not added yet are in `GET op=vpn` (below).
 - `conns[]`: `{ id, name, kind, owned, dev?, state, since?, handshake?, rx_bytes?, tx_bytes?, server?,
-  ip4?, down, dns, dns4, has_key?, devices }`.
+  ip4?, endpoint?, down_bps?, up_bps?, down, dns, dns4, has_key?, devices }`.
   - `id`: `c1` to `c4`, the slot (the `config vpn` section's name). Devices and the write calls name it.
   - `kind`: `wireguard` | `tunnel` (another kind of tunnel, set up outside lookout: an OpenVPN
     client's tun device) | `exit` (a Tailscale exit node). `owned`: lookout made it (its network and
     firewall sections); `false`: set up outside lookout, which only routes devices through it and
-    never changes, restarts or removes it. `dev`: set up outside lookout, the device it uses
-    (`tun0`, `wg0`; `tailscale0` for an exit node).
+    never changes, restarts or removes it. `dev` names the interface for managed and external
+    connections (`lkvpn1`, `tun0`, `wg0` or `tailscale0`).
   - `state`: `up`; `connecting` (saved, never answered); `down` (its interface is missing or not
     up; a tun device also when its operstate says down; an exit node also when Tailscale no longer
     uses it, as after a sign-in that reset Tailscale's settings, or isn't running: `why` `ts_off`
@@ -531,11 +531,13 @@ while `caps.vpn.ok`; `conns` is empty until a connection is added.
     network); `missing` (WireGuard is no longer
     installed, as after a firmware upgrade); `needs_firewall` (the firewall does not let the home
     network out through it). `since`: when it entered that state.
-  - `handshake` (ts), `rx_bytes`, `tx_bytes`: WireGuard, read with `wg show <dev>
-    latest-handshakes` and `transfer` every 30 cycles (never `dump` or `showconf`, which print the
-    private key). No `handshake`: none yet. A tunnel's `rx_bytes` and `tx_bytes` are its device's
-    counters (`/sys/class/net/<dev>/statistics`); an exit node has none (`tailscale0` carries all
-    the router's Tailscale traffic).
+  - `handshake` (ts) records the most recent WireGuard handshake. `endpoint` is present only
+    for a single peer with a known endpoint. Read with `wg show <dev> latest-handshakes`,
+    `transfer` and `endpoints`. Never use `dump` or `showconf`, which print the private key.
+  - `rx_bytes` and `tx_bytes` come from the interface statistics when available, otherwise from
+    WireGuard transfer totals. `down_bps` and `up_bps` need two readings from the same source
+    and interface index with increasing timestamps and nondecreasing counters. An exit node
+    omits these measurements because its interface carries other traffic.
   - `server`: the server's host name or address (an exit node: its name in Tailscale). `ip4`:
     this router's address in the tunnel.
   - `down`: `block` (its devices have no internet while it is not up) | `direct` (they use the
@@ -676,13 +678,18 @@ null there. The first segment is the one that leads to the main router.
 `listed: true` marks the networks whose devices are listed (a router on stock firmware that reads
 every network it serves); absent on the vendor firmware and on an access point.
 
-`radios[]`: `{ id, band, channel, freq_mhz, width_mhz, txpower_dbm, bss[] }` (plus `phy`,
-`noise_dbm`, `standard` when a probe knows them). `id` is the AP interface with `iw`, the
+`radios[]`: `{ id, band, channel, freq_mhz, width_mhz, widths_mhz?, txpower_dbm, bss[] }` (plus `phy`,
+`noise_dbm`, `standard` when a probe knows them). `widths_mhz` lists the channel widths the
+radio's hardware actually supports (from `iw phy <phy> info`, e.g. `[20, 40, 80]` on an 802.11ac
+Wave 1 radio with no 160 MHz support); absent when unknown. `id` is the AP interface with `iw`, the
 OpenWrt radio name (`radio0`) with `wifi_hostapd`.
+Optional `mesh: true` means the probe detected an active 802.11s interface on the radio.
+Absence is not proof that the radio has no mesh interface. Mesh interfaces are not client BSSs.
 `bss[]`: `{ ifname, ssid, bssid, segment, stations }`; `stations` is how many devices are on it.
 After this box's own radios, those of the access points that share their devices: `node` (the
 `nodes[].id` it belongs to; absent: this box), `id` `"<node>:<phy>"`, `busy_pct` (how busy the
 channel is, 0-100, when the access point reports it), `bss[]` without `segment`.
+The collector resolves a station's interface or logical radio name to this same `id` for `link.radio`.
 
 ### `devices[]` and `offline[]`
 
@@ -692,6 +699,7 @@ channel is, 0-100, when the access point reports it), `bss[]` without `segment`.
 | `ip4` | string | | `ip` |
 | `ip6` | string[] | IPv6 addresses seen for it in the neighbour table. | new |
 | `host`, `name` | string | Hostname from DHCP / hosts (on an access point: from the main router's DNS); the owner's name for it. | `host`, `name` |
+| `device_type` | string | Owner-selected type, also on `offline[]`. Absent for automatic recognition. | new |
 | `segment` | string | `lan.segments[].id`: the network its Wi-Fi name belongs to, or the one this box's own address is on (on a router with stock firmware, the network the router saw it on: guest, IoT and VLAN networks as well as the main LAN); null for a cabled device with no address whose network cannot be told (a VLAN that is none of the listed networks, or several networks on one bridge and a table that gives no VLAN). | new |
 | `first_seen` | int | | `first` |
 | `blocked` | bool | Internet blocked by lookout. | `blocked` |
@@ -706,8 +714,8 @@ channel is, 0-100, when the access point reports it), `bss[]` without `segment`.
 | `sig_hist` | int[] | Signal samples, dBm. | `sigh` |
 | `dns` | object | `domains` `[[domain, lookups]]` (top 10; **absent when per-device site lists are off**, the public default), `apps` `[[app, lookups]]`, `blocked_today`. | `doms`, `apps`, `blk` |
 | `flows` | array | `[[destination, proto, port, bytes, app?]]`, current connections. | `flows` |
-| `using` | object | `apps` `[[app, conns, last_ts, 0]]`, `sites`, `ips`, `p2p` `[port, peers]`, `cast { from, kind }`, `castto { to, kind }`. | `using`, `cast`, `castto` |
-| `mdns` | object | `{ name, model, maker, services[] }` from mDNS answers. | `md { n, m, mf, s }` |
+| `using` | object | `apps` `[[app, conns, last_ts, 0]]`, `sites`, `ips`, `p2p` `[port, peers]`, `cast { from, kind }`, `castto { to, kind }`, `media` (always present on v2 devices: recognized apps with an open media-CDN connection, `[]` when none), `fresh` (`[[name, kind]]` opened in the last 2 min; omitted when empty), and `rates` (`[[name, kind, down_bps, up_bps]]` from the last scan; present only while `caps.flow_bytes.ok`). | `using`, `cast`, `castto` |
+| `mdns` | object | `{ name, model, maker, services[], category? }` from mDNS answers. `category` is the numeric accessory category when advertised. | `md { n, m, mf, s }` |
 | `app_bytes` | array | `[[app, bytes]]` today, at most 10, from per-connection byte deltas. Only while `caps.flow_bytes.ok`. | new (phase 8) |
 | `vpn` | object | `{ via, down?, dns?, state }`: the device is sent through VPN connection `via` (see "VPN"). Only on assigned devices, `offline[]` too. | new |
 
@@ -738,8 +746,10 @@ lookoutd applies it on its next tick; the document's `features` shows the value 
 
 ### `dns`, `adblock`
 
-`dns`: `{ source, logging, all_clients, today: { queries, cached, forwarded, failed, blocked },
+`dns`: `{ source, logging, all_clients, upstream?, today: { queries, cached, forwarded, failed, blocked },
 apps: [[app, lookups]] }`. `source` is the DNS probe's `src` (`dnsmasq`, `adguard`, `none`).
+`upstream` (when detected on a router): `{ provider: "google" | "cloudflare" | "isp" | "custom", editable: bool }`.
+`POST op=dns_provider` with `{"provider": "google" | "cloudflare" | "isp"}` switches the router's upstream DNS when `editable` is true.
 
 `adblock`: `{ on, managed, count, updated, busy, msg, allow[], blocked_today, top: [[domain, hits]], link,
 engine, lists[], extra_list, rss_bytes, adguard }`. `engine` is `adguard` with AdGuard Home (absent: the built-in list).
@@ -790,8 +800,9 @@ while `caps.flow_bytes.ok`; otherwise per-app figures stay the estimated shares 
 
 - `sync`: `{ on, queued, last_ok, err }` (v1 shape, see deviation 1).
 - `setup`: `{ topology: "router" | "ap" | "unknown", tier: "full" | "standard" | "light" }`.
-- `health`: `[{ id, level: info|warn|error, since, text, fix }]`. Phase 8 raises `storage_missing`
-  and `write_budget`; phase 7 adds the rest and `action`. Access points that share their devices:
+- `health`: `[{ id, level: info|warn|error, since, text, fix }]`. Phase 8 raises `storage_missing`,
+  `storage_perms` (error: the unprivileged dashboard user cannot traverse a parent folder or read
+  the history folder) and `write_budget`; phase 7 adds the rest and `action`. Access points that share their devices:
   `ap_feed` (one item for all of them: `auth`, `unsupported` or `https_only` after it had shared its devices; one never set up is `setup` in `nodes[]` only), `warn`,
   by name. VPN: `vpn_down`, `vpn_missing`, `vpn_rules` (see "VPN").
   `dns_silent` is a warning after two minutes without a fresh query record and two consecutive
@@ -853,13 +864,19 @@ use. `POST op=login {"handoff":"<code>"}` signs in with it. While setup is unfin
 | `doctor` | GET | the doctor report (below) |
 | `remote` | GET | remote access found on the router (below) |
 | `day&date=YYYY-MM-DD` | GET | one stored day (`days/<date>.json`) |
-| `ins` | GET | insights rollups (`&map=1` from the map page) |
+| `ins` | GET | Recent insights rollups (`&map=1` from the map page). `local_days` announces local retention of 90 or more days. `archive: true` enables paged USB reads. |
+| `ins_archive` | GET | `&from=YYYY-MM-DD` inclusive. Returns `{ days, out, next? }` with up to 31 completed days within retention. Pass `next` as the next `from`. Requires sign-in and the USB archive. |
 | `wifi` | GET | saved coverage rooms and the asking device's link |
 | `pcap&mac=` | GET | the last capture, as a `.pcap` file |
 | `login`, `logout` | POST | see above |
-| `rename`, `block`, `unblock` | POST | `{ mac, ... }` → `{ ok }` |
+| `device_icons` | GET | `{ icons }` with URL-safe base64 PNGs keyed by MAC. Requires sign-in. |
+| `rename` | POST | `{ mac, name, device_type?, icon? }` → `{ ok, name }`. An empty name restores automatic naming. Omit a type or icon to preserve it. Send `auto` for automatic type detection or an empty icon to remove the uploaded image. See the `device_type` enum in [the state schema](schema/state.v2.schema.json) for all choices. |
+| `block`, `unblock` | POST | `{ mac, ... }` → `{ ok }` |
 | `capture` | POST | `{ mac, ip? }` → `{ ok }`: with `ip`, on the network that holds it (the main LAN, or another one a router with stock firmware serves); without, by MAC, for a device seen over IPv6 only |
 | `adblock`, `adblock_update`, `adblock_allow` | POST | ad blocker switch, list update, allowlist |
+| `adguard_connection` | POST | Authenticated, queued. `{action:"status"\|"connect"\|"disconnect"}`; connect also needs `url`, `user` and `password`. Success: `{ok:true,state,url?,reason?,retry?,version?,protection?,filtering?,lists?,rules?}`. State: `absent`, `detected`, `interrupted` (`retry` indicates a resumable first run), `connected`, `unavailable` (saved but not verified now), `managed` or `unsupported`. A rejected saved login pauses checks (`adguard_auth`). Repeated failures return `adguard_wait`. Only enabled blocklists count. No credentials in results. |
+| `adblock_deny` | POST | Built-in blocker only. `{ domain, block }` adds an exact name or removes it when `block` is false. The list is `adblock.deny`. |
+| `reset_all` | POST | Queue erasure of local network history and unsent uploads, then restart the collector. Empty arguments. |
 | `adguard_install`, `adguard_remove` | POST | `{}`, queued, minutes: AdGuard Home from the firmware's package feed in place of the built-in list (dnsmasq to port 54, AdGuard on 53, lookout restarts), or back. Errors `adguard_<why>` (`install_failed`, `no_answer`, `configured`, `flash`, ...) |
 | `adguard_login` | POST | `{}` → `{ user, pass, link }`: the sign-in lookout made for AdGuard Home's page (only one lookout installed) |
 | `adguard_drop_list` | POST | `{}`: takes the list lookout added before 0.9.10 (StevenBlack Unified) off an AdGuard Home lookout installed (`adblock.extra_list`). Error `adguard_not_managed` |
@@ -936,7 +953,7 @@ first ask waits up to 3 s for it. Building it scans nothing and changes nothing.
 ```
 { v: 1, t, unsupported?: true, pending?: true, error?, can_change?: true,
   change?: { at, radio, band, ch, width?, restore?: true, eta_s },
-  radios: [ { id, band: "2.4"|"5"|"6", ssid?, channel, width_mhz, width_set_mhz?, channel_set?: <ch>|"auto",
+  radios: [ { id, band: "2.4"|"5"|"6", ssid?, channel, width_mhz, width_set_mhz?, widths_mhz?: int[], channel_set?: <ch>|"auto",
               allowed: [ { ch, dfs?: true, barred?: true } ],
               busy: { "<ch>": <% of time busy> }, busy_src?: "survey"|"chan_info",
               nets: [ { bssid, ssid?, ch, width_mhz, below?: true, signal_dbm, gen?: 4|5|6|7 } ],
@@ -978,7 +995,16 @@ The router reset itself (watchdog) 3.5 min after that restore, so its profile se
 `wifi_change = false`: no `can_change`, and `chan_set` answers `unsupported`.
 Stock OpenWrt changes it through UCI `wireless` and `wifi down/up <radio>`.
 
+### Device activity
+
+`devices[].link.latency_ms` is an optional round-trip reading from the router to the client, less than one minute old. VPN connections may include `ip4`, `endpoint`, `down_bps` and `up_bps` when the interface reports them.
+
+In `op=day`, `dev[mac].flw` contains at most 150 recent traffic samples in time order. A row is `[unix_seconds, app_or_empty, host_or_ip, remote_ip, protocol, port, rx_bytes, tx_bytes]`.
+Older records with `dst2` and no `remote_flows` flag stored the client IP in column four. Use the host label alone for those rows. When appending to one of these days, the collector clears the client addresses, orders the rows oldest first and sets `remote_flows` to true. An empty remote IP means the address is unknown. Bytes are measured changes from the device’s perspective. Consecutive observations of one destination and port within a minute may share a row. The list requires site recording and working flow counters. App lookup counts (`app`) and measured app bytes (`ab`) are independent totals.
+
 ### Performance (`op=perf`)
+
+Optional fields include `cpu_cores` (percent busy per core), `cpu_split` (user, sys, irq and idle percentages), `intr_s` (interrupts per second) and `mem` counters for buffers, cached pages, slab, reclaimable and non-reclaimable slab, and swap in bytes.
 
 The Performance page's document ([schema/perf.v1.schema.json](schema/perf.v1.schema.json)),
 built by `lib/lookout/analytics/perf.lua`. The collector reads `/proc` once a minute whatever the
@@ -1015,8 +1041,8 @@ ring = { sec: 60|300, t: [bucket start], cpu: [tenths of %], mem: [kB used], g: 
 - `top` names a process by `comm`, or a script by its file name (the interpreter's first
   argument, only when it is a plain path); never by its arguments.
 - `hist.h` is 60 x 1 min, `hist.d` 288 x 5 min. A jump in `t` is a gap (lookout was stopped). The
-  history is saved to `<run>/perf-hist.json` (RAM) every 5 min: a restart of lookout keeps it, a
-  reboot does not. A group that used nothing in the whole ring leaves `g`.
+  history is saved to `<run>/perf-hist.json` (RAM) every minute and on a clean stop: a restart of
+  lookout keeps it, losing only the minute it stopped in; a reboot does not. A group that used nothing in the whole ring leaves `g`.
 - An empty `g` arrives as `[]` (the encoder writes every empty table as a list).
 
 ### The router report (`lookout doctor --report`)

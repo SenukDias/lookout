@@ -137,32 +137,69 @@ function M.open(p, mode)
   if own(p) then return io_open(p, mode) end
   mode = mode or "r"
   if mode:find("[wa+]") then R.note("write-refused", p); return nil end
-  local fp = R.fs(p); if not fp then return nil end
+  local fp = R.fs(p); if not fp then return nil, "No such file or directory", 2 end
   return io_open(fp, mode)
 end
-function M.readf(p) local f = M.open(p, "r"); if not f then return nil end; local d = f:read("*a"); f:close(); return d end
+-- Distinguish a missing first save from a file the web user cannot read.
+function M.read_checked(p)
+  local f, _, errno = M.open(p, "r")
+  if not f then return nil, errno == 2 and "missing" or "unreadable" end
+  local d = f:read("*a"); f:close()
+  if not d then return nil, "unreadable" end
+  return d
+end
+function M.exists_checked(p)
+  local f, _, errno = M.open(p, "r")
+  if not f then return false, errno == 2 and "missing" or "unreadable" end
+  local b, err = f:read(1); f:close()
+  if b == nil and err then return false, "unreadable" end
+  return true
+end
+function M.readf(p) return (M.read_checked(p)) end
 -- count a write made by a helper (tar, a download) against the day's budget
 function M.count_write(p, n) account(p, n or 0) end
 function M.writef(p, d)
   p = rd(p)
   if not own(p) then R.note("write-refused", p); return false end
   local t = p .. ".tmp"; local f = io_open(t, "w"); if not f then return false end
-  f:write(d); f:close(); os.rename(t, p); account(p, #d); return true
+  local wrote = f:write(d)
+  local closed = f:close()
+  if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
+  account(p, #d); return true
 end
--- a file only its owner may read (keys, tokens, the setup code): created exclusively with mode
--- 0600 via nixio (no shell fork, never readable under umask 022), written, closed, and renamed.
+-- Open exclusively with mode 0600 from the first byte, without a shell or a reopen.
 function M.writef_private(p, d)
   p = rd(p)
   if not own(p) then R.note("write-refused", p); return false end
-  local t = p .. ".tmp." .. tostring(nixio.getpid())
-  fs.unlink(t)
-  local fd = nixio.open(t, nixio.open_flags("wronly", "creat", "excl"), "0600")
-  if not fd then return false end
-  local ok = fd:writeall(d)
-  local cok = fd:close()
-  if not ok or not cok then fs.unlink(t); return false end
-  if not os.rename(t, p) then fs.unlink(t); return false end
+  -- Never unlink another writer's work. Each process uses its own sibling;
+  -- exclusive creation also refuses an occupied path after PID reuse.
+  local t = p .. "." .. M.getpid() .. ".tmp"
+  local flags = nixio.open_flags("wronly", "creat", "excl")
+  local f, err = nixio.open(t, flags, "rw-------")
+  if not f and err == nixio.const.EEXIST then
+    -- PID reuse after a crash. Leave the occupied path alone, even if it is a symlink.
+    local uuid = (M.readf("/proc/sys/kernel/random/uuid") or ""):match("^([%x%-]+)")
+    if not uuid then return false end
+    t = p .. "." .. uuid .. ".tmp"
+    f = nixio.open(t, flags, "rw-------")
+  end
+  if not f then return false end
+  local wrote
+  if f.writeall then wrote = f:writeall(d)
+  else wrote = (f:write(d) == #d) end
+  local closed = f:close()
+  if not wrote or not closed or not os.rename(t, p) then fs.unlink(t); return false end
   account(p, #d); return true
+end
+-- Non-blocking kernel advisory lock (POSIX lockf via nixio): released automatically by the kernel
+-- on process exit or SIGKILL, eliminating stale-lock recovery races.
+function M.try_lock(p)
+  p = rd(p)
+  if not own(p) then R.note("write-refused", p); return nil end
+  local f = nixio.open(p, nixio.open_flags("rdwr", "creat"), "rw-------")
+  if not f then return nil end
+  if not f:lock("tlock") then f:close(); return nil end
+  return f
 end
 function M.appendf(p, d)
   p = rd(p)
@@ -192,7 +229,11 @@ function M.ls(dir)
   local out = {}
   -- replay: a system directory is the fixture's copy of it (fs/<path>), when it has one
   if not own(dir) then dir = R.fs(dir); if not dir then return out end end
-  local it = fs.dir(dir); if not it then return out end
+  local it, code = fs.dir(dir)
+  if not it then
+    if code == 2 then return out end
+    return out, "storage_read"
+  end
   for n in it do if n:sub(1, 1) ~= "." then out[#out + 1] = n end end
   table.sort(out)
   return out
@@ -232,6 +273,15 @@ end
 function M.loadjson(p, def)
   local d = M.readf(p); local ok, v = pcall(jsonc.parse, d or ""); if ok and type(v) == "table" then return v end; return def
 end
+function M.loadjson_checked(p)
+  local raw, why = M.read_checked(p)
+  if why == "missing" then return {} end
+  if not raw then return nil, "storage_read" end
+  if raw:match("^%s*$") then return {} end
+  local ok, v = pcall(jsonc.parse, raw)
+  if not ok or type(v) ~= "table" then return nil, "storage_read" end
+  return v
+end
 
 ------------------------------------------------------------------ processes
 -- command output; stderr dropped
@@ -244,20 +294,52 @@ function M.run(c)
   if R then return R.sh(c) end
   local p = io_popen(c); local out = p and p:read("*a") or ""; if p then p:close() end; return out
 end
+-- libc resolution can block. Bound it like other external calls, including on
+-- firmware without a timeout utility. Only pass a DNS name to the Lua process.
+function M.resolve4(host, secs)
+  if type(host) ~= "string" or #host > 253 or not host:match("^[a-zA-Z0-9.%-]+$") then return nil end
+  local cmd = [[lua -lnixio -e 'local a=package.loaded.nixio.getaddrinfo("]] .. host .. [[","inet"); if a and a[1] then print(a[1].address) end' 2>/dev/null]]
+  local out, why = M.run_for(cmd, secs or 2)
+  return not why and out:match("^([%d.]+)%s*$") or nil
+end
+
 -- command output like run(c), but the command (and whatever it started) is killed after
 -- `secs` seconds; returns the output so far and "timeout". No `timeout` binary: vendor busybox
 -- builds lack it. Used for network commands that could otherwise hang the caller.
-function M.run_for(c, secs, max_bytes)
+function M.run_for(c, secs, arg3, max_bytes)
+  local input
+  if type(arg3) == "number" then max_bytes = arg3
+  elseif type(arg3) == "string" then input = arg3 end
   if R then return R.sh(c) end
+  -- Pre-fill a small anonymous pipe before forking. Stay below Linux PIPE_BUF
+  -- so this never waits for a reader. Never fall back to a command without its input.
+  local stdin
+  if input then
+    if #input > 1024 then return "", "input" end
+    local writer
+    stdin, writer = nixio.pipe()
+    if not stdin then return "", "pipe" end
+    local n = writer:write(input)
+    writer:close()
+    if n ~= #input then stdin:close(); return "", "input" end
+  end
   local r, w = nixio.pipe()
-  if not r then return M.run(c) end
+  if not r then
+    if stdin then stdin:close(); return "", "pipe" end
+    return M.run(c)
+  end
   local pid = nixio.fork()
   if pid == 0 then
     nixio.setsid()   -- its own process group: the kill below reaches the command's children
+    if stdin then
+      if not nixio.dup(stdin, nixio.stdin) then os.exit(127) end
+      stdin:close()
+    end
     r:close(); nixio.dup(w, nixio.stdout); w:close()
     nixio.exec("/bin/sh", "-c", c)
     os.exit(127)
   end
+  if stdin then stdin:close() end
   w:close()
   if not pid then r:close(); return "", "fork" end
   local parts, got, why, deadline = {}, 0, nil, M.mono() + secs
@@ -275,7 +357,20 @@ function M.run_for(c, secs, max_bytes)
     end
   end
   r:close()
-  nixio.waitpid(pid)
+  if why then
+    nixio.waitpid(pid)
+  else
+    while true do
+      local wp = nixio.waitpid(pid, "nohang")
+      if wp == pid or wp == nil then break end
+      if M.mono() >= deadline then
+        why = "timeout"; nixio.kill(-pid, 9); nixio.kill(pid, 9)
+        nixio.waitpid(pid)
+        break
+      end
+      nixio.nanosleep(0, 20000000)
+    end
+  end
   return table.concat(parts), why
 end
 -- start a shell command that outlives this process and its process group: forked twice, in a
@@ -427,13 +522,37 @@ local function parse_http(raw, max_bytes)
   raw = raw or ""
   local sep = raw:find("\r\n\r\n", 1, true)
   if not sep then return nil, raw == "" and "no_answer" or "bad_answer" end
-  local head, body = raw:sub(1, sep - 1), raw:sub(sep + 4)
-  local eol = head:find("\r\n", 1, true)
-  local first = eol and head:sub(1, eol - 1) or head
-  local code = first:match("^HTTP/1%.[01] (%d%d%d)$") or first:match("^HTTP/1%.[01] (%d%d%d)[ \t][^\r\n]*$")
-  local status = tonumber(code or "")
-  if not status then return nil, "bad_answer" end
-  local hdr, te_list = {}, {}
+  local head, body, status, eol
+  local rem = raw
+  for _ = 1, 9 do
+    local sep = rem:find("\r\n\r\n", 1, true)
+    if not sep then return nil, "bad_answer" end
+    head, body = rem:sub(1, sep - 1), rem:sub(sep + 4)
+    eol = head:find("\r\n", 1, true)
+    local first = eol and head:sub(1, eol - 1) or head
+    local code = first:match("^HTTP/1%.[01] (%d%d%d)$") or first:match("^HTTP/1%.[01] (%d%d%d)[ \t][^\r\n]*$")
+    status = tonumber(code or "")
+    if not status then return nil, "bad_answer" end
+    -- RFC 9110 §15.2: skip bounded interim 1xx responses (e.g. 100 Continue, 103 Early Hints)
+    if status >= 100 and status <= 199 and status ~= 101 then
+      if eol then
+        local pos, hlen = eol + 2, #head
+        while pos <= hlen do
+          local nxt = head:find("\r\n", pos, true)
+          local line = nxt and head:sub(pos, nxt - 1) or head:sub(pos)
+          local k = line:match("^([^:]+):[ \t]*.-$")
+          if not k or not k:match(TCHAR) then return nil, "bad_answer" end
+          if not nxt then break end
+          pos = nxt + 2
+        end
+      end
+      rem = body
+    else
+      break
+    end
+  end
+  if not status or (status >= 100 and status <= 199 and status ~= 101) then return nil, "bad_answer" end
+  local hdr, te_list, has_te = {}, {}, false
   if eol then
     local pos, hlen = eol + 2, #head
     while pos <= hlen do
@@ -446,6 +565,7 @@ local function parse_http(raw, max_bytes)
         if hdr[k] ~= nil then return nil, "bad_answer" end
         hdr[k] = v
       elseif k == "transfer-encoding" then
+        has_te = true
         for tok in v:gmatch("[^,]+") do
           local t = tok:match("^[ \t]*(.-)[ \t]*$"):lower()
           if t ~= "" then te_list[#te_list + 1] = t end
@@ -458,8 +578,8 @@ local function parse_http(raw, max_bytes)
       pos = nxt + 2
     end
   end
-  if #te_list > 0 and hdr["content-length"] ~= nil then return nil, "bad_answer" end
-  if #te_list > 0 then
+  if has_te and hdr["content-length"] ~= nil then return nil, "bad_answer" end
+  if has_te then
     if #te_list ~= 1 or te_list[1] ~= "chunked" then return nil, "bad_answer" end
     local dec, why = dechunk(body)
     if not dec then return nil, why end
@@ -573,6 +693,79 @@ function M.ask(host, port, text, o)
   s:close()
   if got == 0 and M.mono() >= deadline then return nil, "timeout" end
   return table.concat(parts)
+end
+
+local GZIP_BIN
+local function find_gzip()
+  if GZIP_BIN ~= nil then return GZIP_BIN or nil end
+  for _, p in ipairs({ "/bin/gzip", "/usr/bin/gzip" }) do
+    if fs.access(p, "x") then GZIP_BIN = p; return p end
+  end
+  GZIP_BIN = false
+  return nil
+end
+
+function M.gzip(data)
+  if type(data) ~= "string" or #data < 64 then return nil end
+  local bin = find_gzip()
+  if not bin then return nil end
+  local r1, w1 = nixio.pipe()
+  local r2, w2 = nixio.pipe()
+  if not r1 or not r2 then
+    if r1 then r1:close(); w1:close() end
+    if r2 then r2:close(); w2:close() end
+    return nil
+  end
+  local pid = nixio.fork()
+  if not pid or pid < 0 then
+    r1:close(); w1:close(); r2:close(); w2:close()
+    return nil
+  end
+  if pid == 0 then
+    w1:close(); r2:close()
+    nixio.dup(r1, nixio.stdin); nixio.dup(w2, nixio.stdout)
+    r1:close(); w2:close()
+    local dn = nixio.open("/dev/null", "w")
+    if dn then nixio.dup(dn, nixio.stderr); dn:close() end
+    nixio.exec(bin, "-1")
+    os.exit(127)
+  end
+  r1:close(); w2:close()
+  w1:setblocking(false); r2:setblocking(false)
+  local pos, len, out, deadline = 1, #data, {}, M.now() + 3
+  local ok = true
+  while (w1 or r2) and M.now() < deadline do
+    local pfds = {}
+    if w1 then pfds[#pfds + 1] = { fd = w1, events = nixio.poll_flags("out") } end
+    if r2 then pfds[#pfds + 1] = { fd = r2, events = nixio.poll_flags("in") } end
+    local pr = nixio.poll(pfds, 500)
+    if not pr then ok = false; break end
+    for _, p in ipairs(pfds) do
+      if p.fd == w1 and p.revents ~= 0 then
+        local n, err = w1:write(data:sub(pos, pos + 16383))
+        if n and n > 0 then
+          pos = pos + n
+          if pos > len then w1:close(); w1 = nil end
+        elseif err ~= nixio.const.EAGAIN and err ~= nixio.const.EINTR then
+          ok = false; w1:close(); w1 = nil
+        end
+      elseif p.fd == r2 and p.revents ~= 0 then
+        local c, err = r2:read(16384)
+        if c and #c > 0 then out[#out + 1] = c
+        elseif c == "" or (err ~= nixio.const.EAGAIN and err ~= nixio.const.EINTR) then
+          r2:close(); r2 = nil
+        end
+      end
+    end
+  end
+  if w1 then ok = false; w1:close() end
+  if r2 then ok = false; r2:close() end
+  if not ok then pcall(nixio.kill, pid, nixio.const.SIGKILL) end
+  local _, st, code = nixio.waitpid(pid)
+  if not ok or st ~= "exited" or code ~= 0 then return nil end
+  local gz = table.concat(out)
+  if #gz == 0 or #gz >= #data then return nil end
+  return gz
 end
 
 return M

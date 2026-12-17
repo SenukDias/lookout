@@ -3,9 +3,35 @@ title: Cloud sync
 description: Export router metrics and history to Turso (libSQL), webhooks, or Prometheus with per-destination privacy levels.
 ---
 
-Your router stores 35 days of history locally. Cloud sync sends copies of your data to destinations you choose: a libSQL database (Turso or self-hosted `sqld`), an HTTP webhook, or a Prometheus `/metrics` endpoint.
+By default, the router keeps 35 days of Insights. You can [keep a year on USB](/docs/dashboard#keep-a-year-on-usb) without enabling cloud sync. Cloud sync sends copies of your data to destinations you choose: a libSQL database (Turso or self-hosted `sqld`), an HTTP webhook, or a Prometheus `/metrics` endpoint.
 
-Nothing leaves your router until you add a destination in **Settings → Recording → Cloud sync → Manage** or configure it with `lookout sync`.
+Nothing leaves your router until you add a destination in **Settings → Recording & history → Cloud sync → Destinations** or configure it with `lookout sync`.
+
+Use the switch beside a saved destination to turn it on or off immediately. Turning it on
+saves the current form, including the data sharing level. For a database, lookout checks
+the connection first and asks before upgrading older tables. Turning it off keeps unfinished
+edits in the form. Use **Save changes** to edit a destination without switching it on or off.
+
+![Cloud sync with a database destination and the option to install OpenSSL](/screens/cloud-sync.png)
+
+[View the phone layout](/screens/cloud-sync-phone.png)
+
+## HTTPS client
+
+Under **Cloud sync → Advanced**, choose the HTTPS client for all databases and webhooks on
+this router. The choice saves immediately, independently of the destination form. The page
+shows which client the next HTTPS request will use.
+
+- **Automatic** (default) uses curl with HTTPS support when available, otherwise OpenSSL.
+- **curl** requires an HTTPS-capable `curl`. You can use Turso without installing `openssl-util`.
+- **OpenSSL** uses `openssl s_client`, provided by `openssl-util` on OpenWrt.
+
+If OpenSSL is missing on OpenWrt, select **OpenSSL** and click **Install and use OpenSSL**.
+The router installs `openssl-util` and checks it before switching. The same option is
+available for curl. If installation fails, the previous choice stays in effect. On firmware
+without a supported package manager, only installed clients are available.
+This choice also applies to connection tests, database setup and history reads. Local HTTP
+and Prometheus are unchanged.
 
 ## Privacy levels
 
@@ -23,9 +49,9 @@ Each destination has its own privacy level, schedule, and queue. New destination
 
 - **`totals`**: Never sends MAC addresses, LAN IPs, device names, Wi-Fi names, or domains. Prometheus `/metrics` is always `totals`.
 - **`devices`**: Adds per-device identity and bandwidth without visited sites or destinations.
-- **`full`**: Includes DNS lookups, connections, and server locations. Requires **per-device site lists** to be enabled in **Settings → Recording**.
+- **`full`**: Includes DNS lookups, connections, and server locations. Requires **per-device site lists** to be enabled in **Settings → Recording & history**.
 
-Use **Exactly what will be sent** in the Cloud sync settings page (or `lookout sync preview`) to inspect real sample rows filtered for your chosen level before enabling a destination.
+Use **Data preview** in the Cloud sync settings page (or `lookout sync preview`) to inspect real sample rows filtered for your chosen level before enabling a destination.
 
 ## Daily data volume
 
@@ -46,7 +72,7 @@ Writes batches of up to 300 `INSERT ... ON CONFLICT` rows over `/v2/pipeline` us
 
 - **Test connection** runs `SELECT 1` and checks whether the tables are missing, on an older layout, or current.
 - Saving a new destination creates missing tables automatically.
-- With `history_source auto` (the default), Insights and the Data map automatically read days older than 35 days back through the router from your first enabled libSQL destination.
+- With `history_source auto` (the default), Insights and the Data map can read a range that exceeds local retention through the router from your first enabled libSQL destination.
 
 ### Webhook
 
@@ -123,6 +149,7 @@ Settings live in `/etc/config/lookout` (package install) or `<base>/lookout.conf
 
 ```text title="/etc/config/lookout"
 config sync 'sync'
+	option https_client 'auto'         # auto | curl | openssl
 	option queue_mb '4'
 	option queue_persist '0'
 	option history_source 'auto'
@@ -138,7 +165,7 @@ config sink 'turso'
 	option interval '3600'
 ```
 
-Destination URLs must use `https://` or `libsql://`. Plain `http://` is permitted only for private/local addresses (RFC 1918, loopback, link-local, `.lan`, `.local`, `.home.arpa`, `.internal`).
+Paste a `turso://`, `libsql://` or `https://` database URL directly. Lookout connects over HTTPS for all three. Use `https://` for webhooks. Plain `http://` is permitted only for private/local addresses (RFC 1918, loopback, link-local, `.lan`, `.local`, `.home.arpa`, `.internal`).
 
 ## CLI commands
 

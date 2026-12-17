@@ -66,6 +66,7 @@ local function on_removable(path)
   local m = M.mount_of(path, mounts())
   return m ~= nil and not ROOTISH[m.point] and not RAMFS[m.fstype] and not m.ro, m
 end
+M.on_removable = on_removable
 local function meant_removable(path) return path:match("^/mnt/") ~= nil or path:match("^/media/") ~= nil end
 
 ------------------------------------------------------------------ setup
@@ -160,7 +161,8 @@ function M.attach(c)
   if st.mode == "ram" and type(st.snapshot_dir) == "string" and st.snapshot_dir == c.data_dir and type(st.path) == "string" then
     c.snapshot_dir, c.data_dir = st.snapshot_dir, st.path   -- ram mode: history lives in the run dir
   end
-  if st.redirect_from and st.redirect_to then sys.redirect(st.redirect_from, st.redirect_to) end
+  if st.redirect_from and st.redirect_to then sys.redirect(st.redirect_from, st.redirect_to)
+  elseif st.mode == "usb" then sys.redirect(nil) end
   return st
 end
 
@@ -197,9 +199,59 @@ function M.budget_tick(t, event)
 end
 
 ------------------------------------------------------------------ retention
+-- Inclusive local calendar window. Midnight minus whole 24-hour periods
+-- skips dates when a daylight saving change falls inside a long range.
+function M.first_day(t, days)
+  local d = sys.date("*t", t)
+  d.day, d.hour, d.min, d.sec, d.isdst = d.day - days + 1, 12, 0, 0, nil
+  return sys.date("%Y-%m-%d", sys.mktime(d))
+end
 local function short() return S.mode == "ram" or S.tier == "light" end
-function M.days() return tonumber(cfg and cfg.history_days) or (short() and 7 or 31) end
+function M.days()
+  local n = tonumber(cfg and cfg.history_days) or (short() and 7 or 31)
+  return S.fallback and math.min(n, 7) or n
+end
 function M.insights_days() return tonumber(cfg and cfg.insights_days) or (short() and 7 or 35) end
+
+------------------------------------------------------------------ permissions
+-- Find the first directory along `path` that `user` cannot traverse (or read, for `path` itself).
+-- Catches USB mounts like `/mnt/usb` formatted 0700 on another machine where root writes fine but
+-- the unprivileged web server (`lookout`) gets EACCES on days/ and wifi.json.
+local function has_x(c) return c == "x" or c == "s" or c == "t" end
+function M.unreadable_dir(path, user, passwd, group, stat_fn)
+  if type(path) ~= "string" or path:sub(1, 1) ~= "/" then return nil end
+  if type(user) ~= "string" or user == "" or user == "root" then return nil end
+  passwd = passwd or sys.readf("/etc/passwd") or ""
+  local uid, gid
+  for line in passwd:gmatch("[^\n]+") do
+    local nm, u, g = line:match("^([^:]+):[^:]*:(%d+):(%d+):")
+    if nm == user then uid, gid = tonumber(u), tonumber(g); break end
+  end
+  if not uid or uid == 0 then return nil end
+  local gids = { [gid] = true }
+  group = group or sys.readf("/etc/group") or ""
+  for line in group:gmatch("[^\n]+") do
+    local g, members = line:match("^[^:]+:[^:]*:(%d+):([^:\n]*)")
+    if g and members ~= "" then
+      for m in members:gmatch("[^,]+") do if m == user then gids[tonumber(g)] = true end end
+    end
+  end
+  stat_fn = stat_fn or sys.stat
+  local clean = path:gsub("/+$", "")
+  if clean == "" then return nil end
+  local cur = ""
+  for seg in clean:gmatch("[^/]+") do
+    cur = cur .. "/" .. seg
+    local st = stat_fn(cur)
+    if st and st.type == "dir" and type(st.modestr) == "string" and #st.modestr >= 9 then
+      local off = st.uid == uid and 1 or (gids[st.gid] and 4 or 7)
+      local can_x = has_x(st.modestr:sub(off + 2, off + 2))
+      local can_r = st.modestr:sub(off, off) == "r"
+      if not can_x or (cur == clean and not can_r) then return cur end
+    end
+  end
+  return nil
+end
 
 ------------------------------------------------------------------ health (plan 16.8)
 -- o = { data_free = bytes free where history is kept } (health.lua's storage source)
@@ -212,6 +264,16 @@ function M.health(o)
       text = S.wrong and "A different USB stick is mounted where history is kept. New history is kept in memory and will be lost on reboot."
                      or "History storage is missing. New history is kept in memory and will be lost on reboot.",
       fix = "Plug the USB stick back in (lookout moves the history back by itself), or choose another place in Settings → Storage." }
+  end
+  if not S.fallback and not sys.replay and S.path then
+    local u = cfg and cfg.server_user
+    local bad = M.unreadable_dir(S.path, u)
+    if bad then
+      local cmd = bad == S.path and ("chmod a+rx " .. bad) or ("chmod a+x " .. bad)
+      h[#h + 1] = { id = "storage_perms", level = "error",
+        text = string.format("The dashboard cannot read saved history in %s because %s blocks access for the %s user.", S.path, bad, u),
+        fix = string.format("Run %s on the router, or choose another folder in Settings → Storage.", cmd) }
+    end
   end
   if M.over_budget() then
     h[#h + 1] = { id = "write_budget", level = "warn", since = S.budget_day and sys.mktime({ year = tonumber(S.budget_day:sub(1, 4)), month = tonumber(S.budget_day:sub(6, 7)), day = tonumber(S.budget_day:sub(9, 10)), hour = 0 }) or nil,

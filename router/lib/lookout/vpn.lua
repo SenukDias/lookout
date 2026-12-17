@@ -358,8 +358,8 @@ end
 ------------------------------------------------------------------ health
 -- `wg show <dev> latest-handshakes` and `... transfer` (never `dump` or `showconf`: they print the
 -- private key)
-function M.parse_wg(hs, tr)
-  local h, rx, tx = 0, 0, 0
+function M.parse_wg(hs, tr, ep)
+  local h, rx, tx, endpoint = 0, 0, 0, nil
   for line in (hs or ""):gmatch("[^\n]+") do
     local t = tonumber(line:match("%s(%d+)%s*$") or "")
     if t and t > h then h = t end
@@ -368,7 +368,13 @@ function M.parse_wg(hs, tr)
     local r, x = line:match("%s(%d+)%s+(%d+)%s*$")
     if r then rx = rx + tonumber(r); tx = tx + tonumber(x) end
   end
-  return { handshake = h, rx = rx, tx = tx }
+  for line in (ep or ""):gmatch("[^\n]+") do
+    local e = line:match("%s(%S+)%s*$")
+    if endpoint then endpoint = nil; break end  -- counters span multiple peers
+    endpoint = e
+  end
+  if endpoint == "(none)" then endpoint = nil end
+  return { handshake = h, rx = rx, tx = tx, endpoint = endpoint }
 end
 
 -- the firewall lets the main home network out through this connection: a zone holds its interface
@@ -443,7 +449,13 @@ function M.new(o)
   function V:load()
     local okS, st = pcall(require("lookout.settings").load, o.base or cfg.base, { sys = sys })
     V.conns = okS and M.conns(st) or {}
-    V.devs = M.devices(sys.loadjson(DATA .. "/" .. M.FILE, {}))
+    local p = DATA .. "/" .. M.FILE
+    if sys.loadjson_checked then
+      local doc = sys.loadjson_checked(p)
+      if doc then V.devs = M.devices(doc); V.loaded = true end
+    else
+      V.devs = M.devices(sys.loadjson(p, {})); V.loaded = true
+    end
     local live = {}
     for _, c in ipairs(V.conns) do
       live[c.id] = true
@@ -477,11 +489,22 @@ function M.new(o)
     end
     return idx and idx:match("%d+") or nil, up
   end
-  -- bytes through a device that is not WireGuard's (no `wg show` for it)
+  -- Interface counters can be sampled between full health checks.
   local function stats(dev)
     local base = "/sys/class/net/" .. dev .. "/statistics/"
     local rx, tx = tonumber((sys.readf(base .. "rx_bytes") or ""):match("%d+") or ""), tonumber((sys.readf(base .. "tx_bytes") or ""):match("%d+") or "")
     return rx and tx and { rx = rx, tx = tx } or nil
+  end
+  -- Recreating an interface or changing counter source starts a new interval.
+  local function reading(prev, counters, t, idx, source)
+    if not counters then return nil end
+    local r = { at = t, rx = counters.rx, tx = counters.tx, idx = idx, source = source }
+    if prev and prev.idx == idx and prev.source == source and t > prev.at and r.rx >= prev.rx and r.tx >= prev.tx then
+      local dt = t - prev.at
+      r.down_bps = math.floor((r.rx - prev.rx) * 8 / dt + 0.5)
+      r.up_bps = math.floor((r.tx - prev.tx) * 8 / dt + 0.5)
+    end
+    return r
   end
   -- Tailscale's own reading of the exit node (one `tailscale status --json` per check, only while
   -- an exit-node connection exists)
@@ -544,16 +567,21 @@ function M.new(o)
         local idx, up = present(c.dev, c.kind)
         local h = { present = idx ~= nil, up = up, wg_bin = wgbin, fw = M.fw_ready(fwsecs, c), ifindex = idx }
         if c.kind == "exit" then h.exit, h.backend = ts and ts.exit or nil, ts and ts.backend or nil end
-        -- (an exit node's device carries all the router's Tailscale traffic too: no bytes for it)
-        if idx and c.kind == "tunnel" then h.stats = stats(c.dev) end
+        if idx and c.kind ~= "exit" then h.stats = stats(c.dev) end
+        if idx and up and c.kind ~= "exit" then
+          local ip_out = sys.run("ip -4 -o addr show dev '" .. c.dev .. "' 2>/dev/null")
+          h.ip4 = ip_out and ip_out:match("inet%s+(%d+%.%d+%.%d+%.%d+)") or nil
+        end
         if idx and up and c.kind == "wireguard" and wgbin then
           local dq = "'" .. c.dev .. "'"
-          local out = sys.run("wg show " .. dq .. " latest-handshakes 2>/dev/null; echo '--'; wg show " .. dq .. " transfer 2>/dev/null")
-          local a, b = out:match("^(.-)%-%-\n?(.*)$")
-          h.wg = M.parse_wg(a or "", b or "")
+          local out = sys.run("wg show " .. dq .. " latest-handshakes 2>/dev/null; echo '--'; wg show " .. dq .. " transfer 2>/dev/null; echo '--'; wg show " .. dq .. " endpoints 2>/dev/null")
+          local a, b, ep = out:match("^(.-)%-%-\n?(.-)%-%-\n?(.*)$")
+          if not ep then a, b = out:match("^(.-)%-%-\n?(.*)$") end
+          h.wg = M.parse_wg(a or "", b or "", ep or "")
         end
         local s, stale, why = M.state_of(h, c, now, was.wg and { stale = was.stale, rx = was.wg.rx } or nil)
-        V.health[c.id] = { state = s, since = (was.state == s and was.since) or now, ifindex = idx, up = up, wg = h.wg, stale = stale, stats = h.stats, why = why }
+        local live = reading(was.live, h.stats or h.wg, now, idx, h.stats and "interface" or "peer")
+        V.health[c.id] = { state = s, since = (was.state == s and was.since) or now, ifindex = idx, up = up, wg = h.wg, stale = stale, stats = h.stats, ip4 = h.ip4, live = live, why = why }
       end
     end
   end
@@ -685,11 +713,20 @@ function M.new(o)
     if V.failed and tickn - (V.rtick or 0) >= M.RETRY then V.rtick = tickn; V:apply() end
     if not due then
       local u = in_use()
+      local viewing = o.viewing ~= nil and o.viewing()
       for _, c in ipairs(V.conns) do
-        if u[c.id] and c.enabled ~= false then
+        if (u[c.id] or viewing) and c.enabled ~= false then
           local idx, up = present(c.dev, c.kind)
           local h = V.health[c.id] or {}
-          if idx ~= h.ifindex or up ~= (h.up == true) then due = true end
+          if idx ~= h.ifindex or up ~= (h.up == true) then
+            due = true
+          elseif idx and viewing and c.kind ~= "exit" then
+            local counters = stats(c.dev)
+            if counters then
+              h.live = reading(h.live, counters, t, idx, "interface")
+              h.stats = counters
+            end
+          end
         end
       end
     end
@@ -705,15 +742,19 @@ function M.new(o)
       local e = { id = c.id, name = c.name, kind = c.kind, owned = c.owner == "lookout", enabled = c.enabled ~= false,
                   state = h.state or (c.enabled == false and "off" or "connecting"),
                   since = h.since and math.floor(h.since) or nil, down = c.down, dns = c.dns, dns4 = c.dns4, server = c.server,
-                  devices = u[c.id] or 0 }
+                  ip4 = h.ip4, devices = u[c.id] or 0 }
       if h.wg then
         e.handshake = h.wg.handshake > 0 and h.wg.handshake or nil
-        e.rx_bytes, e.tx_bytes = h.wg.rx, h.wg.tx
+        e.endpoint = h.wg.endpoint
+        e.rx_bytes = (h.live and h.live.rx) or h.wg.rx
+        e.tx_bytes = (h.live and h.live.tx) or h.wg.tx
       elseif h.stats then
         e.rx_bytes, e.tx_bytes = h.stats.rx, h.stats.tx
       end
-      -- set up outside lookout: its device, shown on the card
-      if c.owner == "outside" then e.dev = c.dev end
+      if h.live then
+        e.down_bps, e.up_bps = h.live.down_bps, h.live.up_bps
+      end
+      e.dev = c.dev
       -- an exit node that is down: why (the card says what to do)
       if c.kind == "exit" and h.state == "down" then e.why = h.why end
       l[#l + 1] = e

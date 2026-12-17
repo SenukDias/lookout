@@ -67,7 +67,8 @@ end
 local IFNAME = "^[%w][%w_.@%-]*$"
 local ROLES = { wan = true, lan = true, guest = true, uplink = true, ignore = true }
 local MODES = { usb = true, usb_fat = true, flash = true, flash_nand = true, flash_nor = true, emmc = true, extroot = true, ram = true, vendor = true, other = true }
-local DAYS = { short = 7, standard = 31, long = 90 }
+local DAYS = { short = 7, standard = 31, long = 90, year = 365 }
+local function usb(kind) return kind == "usb" or kind == "usb_fat" end
 
 -- a draft with every field checked; anything not listed is dropped
 function M.clean_draft(d)
@@ -265,11 +266,22 @@ function M.inventory(ctx)
   local dd = (cfg.data_dir or ""):gsub("/+$", "")
   local temporary = not vendor and (dd:match("^/tmp/") or dd:match("^/var/"))
   if dd ~= "" and not have_path(dd) and (not temporary or S.setup_state(st) == "complete") then
-    local f = fsinfo(dd) or {}
-    local kind = vendor and "vendor" or temporary and "ram" or "flash"
-    inv.storage[#inv.storage + 1] = { path = dd, mount = dd, kind = kind, persistent = not temporary, boot_mounted = true, writable = true,
-      total_bytes = f.total, free_bytes = f.free, offered = (f.free or 0) >= 2 * MB, recommended = false, label = SLABEL[kind] or "Router storage",
-      sub = M.NULL, fstype = M.NULL, device = M.NULL, uuid = M.NULL, warnings = {} }
+    -- Keep the actual drive's capacity and mount warnings for a custom path.
+    local mount = ST.mount_of(dd, sys.readf("/proc/mounts"))
+    local drive
+    for _, c in ipairs(inv.storage) do
+      if usb(c.kind) and mount and mount.point == c.mount then drive = copy(c); break end
+    end
+    if drive then
+      drive.path = dd
+      inv.storage[#inv.storage + 1] = drive
+    else
+      local f = fsinfo(dd) or {}
+      local kind = vendor and "vendor" or temporary and "ram" or "flash"
+      inv.storage[#inv.storage + 1] = { path = dd, mount = dd, kind = kind, persistent = not temporary, boot_mounted = true, writable = true,
+        total_bytes = f.total, free_bytes = f.free, offered = (f.free or 0) >= 2 * MB, recommended = false, label = SLABEL[kind] or "Router storage",
+        sub = M.NULL, fstype = M.NULL, device = M.NULL, uuid = M.NULL, warnings = {} }
+    end
   end
   local rd = (cfg.run_dir or "/tmp/lookout"):gsub("/+$", "") .. "/data"
   local hasram = false; for _, c in ipairs(inv.storage) do if c.kind == "ram" then hasram = true end end
@@ -374,6 +386,7 @@ function M.proposal(report, inv, settings, cfg)
     for k, n in pairs(DAYS) do if n == days then d.storage.preset = k end end
   end
   d.storage.insights_days = tonumber(get("history", "insights_days"))
+  if days == 365 and d.storage.insights_days ~= 365 then d.storage.preset = "current" end
   local ab_dir = (cfg and cfg.data_dir) or d.storage.data_dir
   d.features.adblock = ab_dir ~= nil and sys.exists(ab_dir .. "/adblock.on") or false
   d.features.per_device_domains = on(get("features", "per_device_domains") or get("main", "per_device_domains") or get("lookout", "per_device_domains"))
@@ -397,7 +410,7 @@ function M.enrich(report, inv, settings, cfg)
     local p = FIXPKG[c.id]
     if c.id == "dns.source" and c.why == "logging_off" then
       c.fix = c.fix or {}; c.fix.consent = "dns_restart"
-      c.fix.text = "Turn on query logging. This restarts DNS (about 1 s without DNS). You choose when, on the Review step."
+      c.fix.text = "Turn on query logging. This restarts DNS (a few seconds without DNS). You choose when, on the Review step."
     end
     -- the map's location table: a download the user agrees to (needs the internet link and CA
     -- certificates; an access point leaves the map to the main router)
@@ -433,9 +446,11 @@ function M.estimate(draft, inv)
   for _, c in ipairs(inv.storage or {}) do
     local free = (c.free_bytes or 0) / MB
     local presets = {}
-    for _, p in ipairs({ "short", "standard", "long" }) do
+    for _, p in ipairs({ "short", "standard", "long", "year" }) do
       local ok, why = true, nil
       if not c.persistent and p ~= "short" then ok, why = false, "Memory only keeps 7 days."
+      elseif p == "year" and (not usb(c.kind) or not c.offered or c.writable == false) then ok, why = false, "Choose a writable USB drive."
+      elseif p == "year" and space(p) > free * .8 then ok, why = false, ("Needs %d MB free."):format(math.ceil(space(p) / .8))
       elseif p == "standard" and free < 30 then ok, why = false, "Needs 30 MB free."
       elseif p == "long" and c.kind ~= "usb" and free < 150 then ok, why = false, "Needs a USB stick or 150 MB free."
       elseif space(p) > free * .8 then ok, why = false, ("Needs about %s MB."):format(space(p)) end
@@ -473,6 +488,18 @@ function M.plan(draft, report, inv, o)
   for _, c in ipairs(inv.storage or {}) do if c.path == st.data_dir then cand = c end end
   if not cand then e("storage", "storage", "Choose one of the storage places listed.")
   elseif not cand.offered then e("storage", "storage", "This place cannot hold history: " .. ((cand.warnings or {})[1] or "it is not writable.")) end
+  -- Validate against the detected drive, including drafts submitted by the CLI.
+  -- An existing year may already occupy much of the drive's free space.
+  if st.preset == "current" and current and current.storage.preset == "year" then
+    e("storage.preset", "storage", "Choose how much history to keep.")
+  end
+  if cand and st.preset == "year" then
+    local unchanged = current and current.storage.preset == "year" and current.storage.data_dir == st.data_dir
+    local estimate = M.estimate(draft, { storage = { cand } }).candidates[1].presets.year
+    if not usb(cand.kind) or not cand.persistent or cand.writable == false or (st.mode and not usb(st.mode)) then
+      e("storage.preset", "storage", "Choose a writable USB drive for 12 months of history.")
+    elseif not unchanged and not estimate.ok then e("storage.preset", "storage", estimate.why) end
+  end
   local inst = {}
   local seen = {}
   for _, p in ipairs(draft.installs or {}) do
@@ -509,7 +536,7 @@ function M.plan(draft, report, inv, o)
   end
   local dsrc = by_id(report)["dns.source"]
   if f.dns and dsrc and dsrc.src == "dnsmasq" and dsrc.why == "logging_off" then
-    acts[#acts + 1] = { id = "dns_restart", text = "Turn on DNS query logging", impact = "DNS stops for about 1 second", consent = "dns_restart", when = { "now", "04:00", "never" } }
+    acts[#acts + 1] = { id = "dns_restart", text = "Turn on DNS query logging", impact = "DNS stops for a few seconds", consent = "dns_restart", when = { "now", "04:00", "never" } }
   end
   -- last: the collector restarts itself once everything else is done
   acts[#acts + 1] = { id = "restart", text = "Restart lookout (nothing else restarts)", impact = "the dashboard pauses for about 1 s", consent = M.NULL }
@@ -548,9 +575,9 @@ function M.apply_config(st, draft, current)
     for _, w in ipairs(draft.wifi or {}) do if not w.ignore then wl[#wl + 1] = w.name end end
     S.set(st, "wifi", "wifi", "ifname", #wl > 0 and wl or nil)
   end
-  local mode = draft.storage.mode
+  local mode = draft.storage.preset == "year" and "usb" or draft.storage.mode
   mode = (mode == "usb_fat" and "usb") or ((mode == "flash_nand" or mode == "flash_nor" or mode == "emmc" or mode == "vendor" or mode == "extroot" or mode == "other") and "flash") or mode
-  if (not current or draft.storage.mode ~= current.storage.mode) and (mode == "usb" or mode == "flash" or mode == "ram") then S.set(st, "storage", "storage", "mode", mode) end
+  if (not current or draft.storage.mode ~= current.storage.mode or draft.storage.preset == "year") and (mode == "usb" or mode == "flash" or mode == "ram") then S.set(st, "storage", "storage", "mode", mode) end
   if draft.storage.preset ~= "current" and (not current or draft.storage.preset ~= current.storage.preset) then
     local days = DAYS[draft.storage.preset] or 31
     S.set(st, "history", "history", "days", tostring(days))
@@ -634,14 +661,48 @@ function STEP.write_config(ctx)
   if not ok then return "failed", why end
   return "ok", "Saved."
 end
+-- a data dir that still exists under a missing removable mount is not a readable source:
+-- its absent allowlist is unknown, not empty (store.lua's USB guard makes the same check)
+local function src_present(dir)
+  return not (dir:match("^/mnt/") or dir:match("^/media/")) or ST.on_removable(dir)
+end
+-- Custom rules also work with the downloaded list switched off.
+local function move_domain_lists(ctx)
+  local old, d = ctx.old_data_dir, ctx.draft.storage.data_dir
+  if ctx.lists_moved or not old or old == d or not sys.stat(old .. "/.") or not src_present(old) then return true end
+  for _, file in ipairs({ "/adblock.allow", "/adblock.deny" }) do
+    local data, why = sys.read_checked(old .. file)
+    local to = d .. file
+    if data then
+      if not sys.writef(to, data) then return nil, "Cannot save the domain rules." end
+    elseif why ~= "missing" or sys.lstat(old .. file) then
+      return nil, "Cannot read the previous domain rules."
+    elseif sys.lstat(to) and not sys.remove(to) then
+      return nil, "Cannot clear the previous domain rules."
+    end
+  end
+  ctx.lists_moved = true
+  return true
+end
 function STEP.data_dir(ctx)
   local d = ctx.draft.storage.data_dir
+  if ctx.draft.storage.preset == "year" and not ST.on_removable(d) then
+    return "failed", "Reconnect the USB drive before saving history."
+  end
   sys.exec("mkdir -p '" .. d .. "' 2>/dev/null")   -- (clean_draft allows no quote in it)
   local t = d .. "/.lookout-write-test"
   if not sys.writef(t, "ok") then return "failed", "Cannot write to " .. d .. "." end
   if not sys.rename(t, t .. "2") then sys.remove(t); return "failed", "Cannot rename a file in " .. d .. "." end
   sys.remove(t .. "2")
   if ctx.web_group then sys.exec("chgrp " .. ctx.web_group .. " '" .. d .. "' && chmod 0750 '" .. d .. "'") end
+  local wu = ctx.web_user or ctx.web_group
+  local bad = wu and ST.unreadable_dir(d, wu)
+  if bad then
+    local cmd = bad == d and ("chmod a+rx " .. bad) or ("chmod a+x " .. bad)
+    return "failed", "The dashboard (" .. wu .. " user) cannot read " .. d .. " because " .. bad .. " blocks access. Run " .. cmd .. " on the router, then retry."
+  end
+  local ok, reason = move_domain_lists(ctx)
+  if not ok then return "failed", reason end
   return "ok", "Created; write test passed."
 end
 function STEP.password(ctx)
@@ -685,26 +746,10 @@ function STEP.download_geo(ctx)
   if why:match("^no checksum") then return "failed", "The map data has no published checksum yet, so it was not downloaded. Try again later from the Map page." end
   return "failed", "The download did not finish: " .. why
 end
--- a data dir that still exists under a missing removable mount is not a readable source:
--- its absent allowlist is unknown, not empty (store.lua's USB guard makes the same check)
-local ROOTISH = { ["/"] = true, ["/overlay"] = true, ["/rom"] = true, ["/tmp"] = true }
-local function src_present(dir)
-  if not (dir:match("^/mnt/") or dir:match("^/media/")) then return true end
-  local m = ST.mount_of(dir, sys.readf("/proc/mounts") or "")
-  return m ~= nil and not ROOTISH[m.point] and m.fstype ~= "tmpfs" and m.fstype ~= "ramfs" and not m.ro
-end
 function STEP.download_adblock(ctx)
   local d = ctx.draft.storage.data_dir
-  local old = ctx.old_data_dir
-  if old and old ~= d then
-    local from, to = old .. "/adblock.allow", d .. "/adblock.allow"
-    local allow = sys.readf(from)
-    if allow then
-      if not sys.writef(to, allow) then return "failed", "Cannot save the ad blocker allowlist." end
-    elseif sys.stat(old .. "/.") and src_present(old) and not sys.lstat(from) and sys.lstat(to) and not sys.remove(to) then
-      return "failed", "Cannot clear the destination ad blocker allowlist."
-    end
-  end
+  local ok, reason = move_domain_lists(ctx)
+  if not ok then return "failed", reason end
   sys.writef(d .. "/adblock.on", "1")
   local ab = ctx.cfg and ctx.cfg.adblock_hosts
   sys.exec((ab and ("LOOKOUT_ABHOSTS='" .. ab .. "' ") or "") .. "LOOKOUT_DATA='" .. d .. "' LOOKOUT_RUN='" .. ctx.run .. "' '" .. ctx.base .. "/adblock.sh' update </dev/null >/dev/null 2>&1 &")
@@ -728,22 +773,113 @@ function STEP.dns_restart(ctx, _, s)
     sys.writef(ctx.sched_path, sys.json.stringify(j))
     return "scheduled", "Tonight at 4:00."
   end
-  return M.dns_logging_on(ctx.probes)
+  -- the CLI has no Retry (a second run is a new job), so it gets no step memory and no Retry wording
+  return M.dns_logging_on(ctx.probes, not ctx.cli and s or nil)
+end
+local DNS_START, DNS_RESTART = "/etc/init.d/dnsmasq start", "/etc/init.d/dnsmasq restart"
+-- the wizard's step can be retried; from the 04:00 schedule or the CLI the command ends the job.
+-- A failure with retry advice keeps its plain text in mem.dns_plain: "Continue without it"
+-- (M.skip) shows that, as there is no Retry after it.
+local function dns_fail(mem, retry, plain)
+  if mem then mem.dns_plain = plain; return "failed", retry end
+  return "failed", plain
+end
+-- "dnsmasq restarted in 3.6 s.", without the time when the clock jumped meanwhile (first-run setup
+-- is when a router's clock is set)
+local function dns_took(what, s) return (s < 0 or s > 600) and ("dnsmasq " .. what .. ".") or ("dnsmasq %s in %.1f s."):format(what, s) end
+local function has(l, v) for _, x in ipairs(l) do if x == v then return true end end end
+-- wait for a dnsmasq daemon (dnsmasq_uci:pids()) not in `seen` that is still there 0.5 s later:
+-- about 2 s of polling; when the time runs out during a settle wait, one more look (about 3 s at
+-- most). Returns when it was first seen.
+local function dns_fresh(d, seen)
+  local left, last = 20, false   -- tenths of a second; the one look after the time ran out
+  while true do
+    local settled
+    for _, p in ipairs(d:pids()) do
+      if not seen[p] then
+        seen[p], settled = true, true
+        local t = sys.now()
+        sys.sleep(0.5); left = left - 5
+        if has(d:pids(), p) then return t end
+      end
+    end
+    if left <= 0 then
+      if last or not settled then return nil end
+      last = true
+    elseif not settled then sys.sleep(0.2); left = left - 2 end
+  end
+end
+-- run cmd (the restart, or a start) and check that a new daemon came up. A restart that leaves
+-- no daemon where one ran before gets one start. mem (the wizard's step; nil at 04:00 and from the CLI) keeps
+-- what a Retry should redo: { restart = old pids } or { start = true }. before: the daemons; all:
+-- every pid pidof listed, none of which counts as new (a TCP child reparented after its daemon died).
+local function dns_run(d, mem, cmd, before, all)
+  local seen = {}
+  for _, p in ipairs(all or before) do seen[p] = true end
+  local t0 = sys.now()
+  sys.exec(cmd .. " >/dev/null 2>&1")
+  local t = dns_fresh(d, seen)
+  if t then return "ok", dns_took(cmd == DNS_START and "started" or "restarted", t - t0) end
+  local now, old = d:pids(), {}
+  for _, p in ipairs(before) do if has(now, p) then old[#old + 1] = p end end
+  local again = "Retry to run it again. If that fails too, run %s on the router, then retry."
+  if #old > 0 then
+    if mem then mem.dns_retry = { restart = old } end
+    local why = "dnsmasq did not restart and still runs with its previous settings, so query logging is not on yet. "
+    return dns_fail(mem, why .. again:format(DNS_RESTART), why .. "Run " .. DNS_RESTART .. " on the router.")
+  end
+  if cmd ~= DNS_START then
+    if #before == 0 then return "failed", "dnsmasq was not running before this step and is still stopped. To start it, run " .. DNS_START .. " on the router." end
+    sys.exec(DNS_START .. " >/dev/null 2>&1")
+    if dns_fresh(d, seen) then return "ok", "dnsmasq stopped during the restart and was started again." end
+  end
+  if mem then mem.dns_retry = { start = true } end
+  local why = "dnsmasq stopped and did not start again, so new devices cannot get an address. "
+  return dns_fail(mem, why .. again:format(DNS_START), why .. "Run " .. DNS_START .. " on the router.")
 end
 -- turn on dnsmasq query logging now: the commands dnsmasq_uci:setup(true) returns (fixed uci
--- settings, nothing from a request), then the restart. Used by apply and by the 04:00 schedule.
-function M.dns_logging_on(probes)
+-- settings, nothing from a request), then the restart, checked by dnsmasq_uci:pids(). Each call
+-- runs at most one restart and one start, starts only a daemon this step stopped, and never
+-- changes boot policy. Used by apply (mem = the step, so Retry redoes what failed) and by the
+-- 04:00 schedule (setupd.due, in the collector loop: a failed restart followed by a failed start
+-- holds it for two init script runs and two checks of up to 3 s, about 12 s on a JioRouter AX6000).
+function M.dns_logging_on(probes, mem)
+  if mem then mem.dns_plain = nil end
   local d = probes and probes.dns_setup
   if not d or not d.setup then return "failed", "dnsmasq's settings are not readable here." end
+  local todo = mem and mem.dns_retry
+  if mem then mem.dns_retry = nil end
   local plan_, why = d:setup(true)
-  if not plan_ then return "ok", why == "nothing to change" and "Query logging was already on." or tostring(why) end
+  if not plan_ then
+    if why ~= "nothing to change" then return "failed", tostring(why) end
+    if not d.pids then return "ok", "Query logging was already on." end
+    local now, all = d:pids()
+    for _, p in ipairs(todo and todo.restart or {}) do
+      if has(now, p) then return dns_run(d, mem, DNS_RESTART, now, all) end
+    end
+    if #now > 0 then return "ok", "Query logging was already on." end
+    if todo and todo.start then return dns_run(d, mem, DNS_START, now, all) end
+    -- lookout cannot tell here who stopped it, so it does not start it
+    local why = "Query logging is on, but dnsmasq is not running, so new devices cannot get an address. Run " .. DNS_START .. " on the router"
+    return dns_fail(mem, why .. ", then retry.", why .. ".")
+  end
   for _, c in ipairs(plan_.changes or {}) do
     if not c:match("^uci [%w_%-%s%./@%[%]=']+$") then return "failed", "unexpected command" end
   end
+  local r = sys.exec(table.concat(plan_.changes, " && "))
+  if not (r == 0 or r == true) then return "failed", "dnsmasq's settings could not be saved, so dnsmasq was not restarted or changed." end
+  if not plan_.restart then return "ok", "Query logging configured." end
+  if d.pids then
+    local before, all = d:pids()
+    return dns_run(d, mem, plan_.restart, before, all)
+  end
   local t0 = sys.now()
-  local r = sys.exec(table.concat(plan_.changes, " && ") .. (plan_.restart and (" && " .. plan_.restart .. " >/dev/null 2>&1") or ""))
-  if not (r == 0 or r == true) then return "failed", "dnsmasq could not be reconfigured." end
-  return "ok", ("dnsmasq restarted; DNS was down for %.1f s."):format(sys.now() - t0)
+  r = sys.exec(plan_.restart .. " >/dev/null 2>&1")
+  if not (r == 0 or r == true) then
+    local why = "The dnsmasq restart reported an error. If dnsmasq is not running, new devices cannot get an address: run " .. DNS_START .. " on the router"
+    return dns_fail(mem, why .. ", then retry.", why .. ".")
+  end
+  return "ok", dns_took("restarted", sys.now() - t0)
 end
 function STEP.restart(ctx)
   local st = S.load(ctx.base)
@@ -793,7 +929,8 @@ function M.skip(job)
     if s.status == "failed" and M.REQUIRED[s.id] then return nil, "required" end
   end
   for _, s in ipairs(job.steps) do
-    if s.status == "failed" then s.status, s.detail = "skipped", "Left out: " .. tostring(s.detail or "it failed")
+    -- the DNS step's plain text (dns_plain): its Retry advice would point at a button that is gone
+    if s.status == "failed" then s.status, s.detail, s.dns_retry, s.dns_plain = "skipped", "Left out: " .. tostring(s.dns_plain or s.detail or "it failed"), nil, nil
     elseif s.id == "restart" and s.status == "pending" then s.detail = nil end
   end
   job.done = false

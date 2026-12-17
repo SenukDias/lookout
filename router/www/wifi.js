@@ -7,7 +7,7 @@ const L = window.LK; if (!L) return;
 // where this box answers on the home network (its own address, not the main router's)
 const addr = () => { const d = L.D(), ip = d && d.router && d.router.lan_ip; return `${ip || location.hostname}:${ip ? 8080 : location.port || 80}`; };
 const { $, esc, arr, obj, si, pcols, toast } = window.LOOKOUT_KIT, { call, say } = window.LOOKOUT_CALL;
-const W = { data: null, at: 0, busy: false, err: '', cur: null, meas: null, adding: false, sig: '' };
+const W = { data: null, at: 0, busy: false, saving: false, revision: 0, err: '', cur: null, meas: null, adding: false, sig: '' };
 const N = 10;                         // readings per measurement, one a second
 const GOOD = -67;                     // a common "good for video calls" line for Wi-Fi signal
 const pos = d => Math.max(0, Math.min(1, (d + 90) / 60));
@@ -24,13 +24,28 @@ const ssidOf = band => { const D = L.D(), r = D && arr(D.radios).find(x => Strin
 
 /* ---------- data ---------- */
 async function poll() {
-  if (W.busy) return; W.busy = true;
-  try { W.data = await call('x', 'wifi'); W.err = ''; }
-  catch (f) { if (f.kind !== 'auth') W.err = say(f); }
-  W.busy = false; W.at = Date.now(); paint(false);
+  if (W.busy || W.saving || W.adding || W.meas) return;
+  const revision = W.revision;
+  W.busy = true;
+  try {
+    const data = await call('x', 'wifi');
+    if (revision !== W.revision) return;
+    W.data = data; W.err = '';
+  } catch (f) { if (revision !== W.revision || f.kind === 'auth') return; W.err = say(f); }
+  finally { W.busy = false; }
+  W.at = Date.now(); paint(false);
+}
+async function changeRooms(op, args) {
+  // A read started before this edit must not replace its result. Writes return rooms, not the live link.
+  W.revision++; W.saving = true;
+  try {
+    const data = await call('x', op, args);
+    W.data = { ...W.data, rooms: data.rooms }; W.err = ''; W.at = Date.now();
+  } finally { W.saving = false; }
 }
 async function measure() {
   const room = W.cur; if (!room || W.meas) return;
+  W.revision++;
   W.meas = { room, s: [], tx: [], n: 0, t0: Date.now() }; paint(true);
   for (let i = 0; i < N && W.meas; i++) {
     const t = Date.now();
@@ -53,7 +68,7 @@ async function measure() {
   if (!m || m.s.length < 5) { toast(m ? `Couldn't measure: ${(L.D() && L.D().apRadios.length) ? `neither the ${L.box()} nor an access point` : `the ${L.box()} didn't`} hear${(L.D() && L.D().apRadios.length) ? 'd' : ''} this device. Open lookout over home Wi-Fi at ${addr()}.` : 'Measurement stopped', 'bad'); return paint(true); }
   const dp = m.p1 && m.p0 && m.p1[0] - m.p0[0], dr = m.p1 && m.p0 && m.p1[1] - m.p0[1];
   const rt = dp > 20 ? Math.round(Math.max(0, Math.min(100, dr / dp * 100)) * 10) / 10 : null;   // too few packets sent = no retry figure
-  try { W.data = await call('x', 'wifi_save', { room, band: m.band, sig: med(m.s), link: m.tx.length ? med(m.tx) : null, rt, dev: m.dev, ...(m.node ? { node: m.node } : {}) });
+  try { await changeRooms('wifi_save', { room, band: m.band, sig: med(m.s), link: m.tx.length ? med(m.tx) : null, rt, dev: m.dev, ...(m.node ? { node: m.node } : {}) });
     toast(`Saved ${room}: ${dbm(med(m.s))} dBm on ${m.band} GHz`); }
   catch (f) { failed(f, "Couldn't save the reading."); }
   paint(true);
@@ -62,12 +77,13 @@ async function addRoom(n) {
   n = n.trim().slice(0, 32); W.adding = false;
   if (!n) return paint(true);
   if (rooms().some(r => r.n === n)) { W.cur = n; return paint(true); }
-  try { W.data = await call('x', 'wifi_save', { room: n, only: true, band: '5', sig: -50 }); W.cur = n; }
+  const inp = $('wRoomIn'); if (inp) inp.disabled = true;
+  try { await changeRooms('wifi_save', { room: n, only: true, band: '5', sig: -50 }); W.cur = n; }
   catch (f) { failed(f, "Couldn't add the room."); }
   paint(true);
 }
 async function delRoom(n) {
-  try { W.data = await call('x', 'wifi_del', { room: n }); if (W.cur === n) W.cur = null; toast(`Removed ${n}`); }
+  try { await changeRooms('wifi_del', { room: n }); if (W.cur === n) W.cur = null; toast(`Removed ${n}`); }
   catch (f) { failed(f, "Couldn't remove the room."); }
   paint(true);
 }
@@ -91,6 +107,7 @@ function advice(R) {
 
 /* ---------- page ---------- */
 function paint(force) {
+  if (W.saving || (W.adding && $('wRoomIn'))) return;
   const body = $('wifiBody'); if (!body || !$('v-wifi').classList.contains('on')) return;
   const LD = L.D();
   if (LD && LD.has && !LD.has('wifi')) { W.sig = 'off';
@@ -103,12 +120,12 @@ function paint(force) {
   if (!force && sig === W.sig) return; W.sig = sig;
   if (W.cur && !R0.some(r => r.n === W.cur)) W.cur = null;
   if (!W.cur && R0.length && !W.meas) W.cur = R0[0].n;
+  if (!W.data) { $('wChips').innerHTML = ''; body.innerHTML = W.err ? `<div class="wait"><div class="xbig">Coverage didn't load</div><div class="sub">${esc(W.err)}</div></div>` : `<div class="wait"><div class="sub">Loading…</div></div>`; return; }
   // room chips
   const chips = R0.map(r => `<button class="chip ${r.n === W.cur ? 'on' : ''}" data-room="${esc(r.n)}" aria-pressed="${r.n === W.cur}">${esc(r.n)}</button>`).join('')
     + (W.adding ? `<input class="chipin" id="wRoomIn" maxlength="32" placeholder="Room name" aria-label="New room name" enterkeyhint="done">` : `<button class="chip add" id="wAdd">+ Add room</button>`);
   $('wChips').innerHTML = chips;
-  if (W.adding) { const i = $('wRoomIn'); i.focus(); i.onkeydown = e => { if (e.key === 'Enter') addRoom(i.value); if (e.key === 'Escape') { W.adding = false; paint(true); } }; i.onblur = () => setTimeout(() => W.adding && addRoom(i.value), 0); }
-  if (!W.data) { body.innerHTML = W.err ? `<div class="wait"><div class="xbig">Coverage didn't load</div><div class="sub">${esc(W.err)}</div></div>` : `<div class="wait"><div class="sub">Loading…</div></div>`; return; }
+  if (W.adding) { const i = $('wRoomIn'); i.focus(); i.onkeydown = e => { if (!W.adding || e.isComposing) return; if (e.key === 'Enter') addRoom(i.value); if (e.key === 'Escape') { W.adding = false; paint(true); } }; i.onblur = () => setTimeout(() => W.adding && $('wRoomIn') === i && addRoom(i.value), 0); }
   // live reading
   const live = sta && sta.sig, [k, lb] = live ? st(sta.sig) : ['off', ''];
   const cap = live ? `${W.cur ? `<b>${esc(W.cur)}</b><span class="dt">·</span>` : ''}${si(k, 14).replace('<svg', '<svg style="display:inline-block;vertical-align:-2px;margin-right:4px"')}<b>${lb}</b><span class="dt">·</span>${esc(devName(W.data.mac))} on ${esc(sta.band)} GHz${sta.link ? `, ${Math.round(sta.link)} Mbps link` : ''}${sta.node ? `<span class="dt">·</span>measured by ${esc(apNm(sta.node))}, which updates every 10 seconds` : ''}`
@@ -177,14 +194,15 @@ function paint(force) {
 
 document.addEventListener('click', e => {
   const t = e.target; if (!t.closest || !t.closest('#v-wifi')) return;
-  const c = t.closest('[data-room]'); if (c && !W.meas) { W.cur = c.dataset.room; return paint(true); }
+  if (W.saving || W.meas || W.adding) return;
+  const c = t.closest('[data-room]'); if (c) { W.cur = c.dataset.room; return paint(true); }
   if (t.closest('#wAdd')) { W.adding = true; return paint(true); }
   if (t.closest('#wMeas')) return measure();
-  const d = t.closest('[data-wdel]'); if (d && !W.meas) return delRoom(d.dataset.wdel);
+  const d = t.closest('[data-wdel]'); if (d) return delRoom(d.dataset.wdel);
 });
-const draw = () => { if (!W.meas && Date.now() - W.at > 2500) poll(); paint(false); };
-// keep the live number moving every 2 s while the page is open (app.js only redraws on its own refresh)
-setInterval(() => { if ($('v-wifi') && $('v-wifi').classList.contains('on') && !W.meas && !W.adding && !document.hidden) poll(); }, 2000);
+const draw = () => { if (Date.now() - W.at > 2500) poll(); paint(false); };
+// keep the live number moving every 2 s while the page is open (only when on the home LAN; remote visitors have no local signal)
+setInterval(() => { if ($('v-wifi') && $('v-wifi').classList.contains('on') && !document.hidden && (!W.data || W.data.mac)) poll(); }, 2000);
 // data and load: the Radios page (app.js) shows the saved rooms too
 window.LK_WIFI = { draw, data: () => W.data, load: poll };
 })();

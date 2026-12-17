@@ -39,7 +39,7 @@
             blocked offline me link('wifi'|'wired'|'unknown') band ssid channel radio sig noise
             tx_bps rx_bps retry inactive_ms connected_s standard port speed_mbps down_bps up_bps
             rate_src spark act sig_hist apps domains(null = site lists off) blocked_today flows
-            using mdns{name model maker services} node age_s held roams[]}: node is the id of the access point a
+            using mdns{name model maker category services} device_type node age_s held roams[]}: node is the id of the access point a
             Wi-Fi device is on, or a wired one is behind (one that runs lookout lists its ports' devices; null: this box); age_s how old that access point's reading is; held: the last
             link of a device on an access point that stopped answering ("link unknown"); roams
             [[ts, from, to, band, dBm, dBm before]] its moves between access points in the last 24 h (from/to: 'self'
@@ -111,11 +111,11 @@
        'none' before the first rollup | a sentence), ins.at. map: true asks with map=1 (the router
        measures server locations only while the map is open) and always fetches; otherwise a reply
        younger than maxAge ms is reused, whichever page fetched it.
-     ins.hello() -> Promise<summary | false>   is there a cloud copy (the router's database
+     ins.hello() -> Promise<summary | false>   is there long history (USB, the router's database
        destination first, else the hosted Worker at /lt/)?
-     ins.days(n) -> Promise<{ days, out }>    the cloud copy's last n days
+     ins.days(n) -> Promise<{ days, out }>    older summaries for the last n days
      ins.merge(local, cloud)                  router days win (fresher); outages joined
-     ins.off                                  why there is no more than 35 days */
+     ins.range(view, n)                       only days and outages in the selected period */
 (() => {
 const arr = x => Array.isArray(x) ? x : [];
 const obj = x => x && typeof x === 'object' && !Array.isArray(x) ? x : {};
@@ -123,6 +123,36 @@ const num = v => typeof v === 'number' && isFinite(v) ? v : null;
 const str = v => typeof v === 'string' && v !== '' ? v : null;
 const nums = a => arr(a).filter(v => typeof v === 'number' && isFinite(v));
 const band = b => { const s = b == null ? '' : String(b); return s === '5' || s === '6' || s === '2.4' ? s : null; };
+function fastLinks(devices) {
+  let total = 0, fast = 0;
+  for (const d of devices) {
+    const b = band(d.band);
+    if (!b || !(d.tx_bps > 0)) continue;
+    total++;
+    if (d.tx_bps >= (b === '2.4' ? 24e6 : 100e6)) fast++;
+  }
+  return { fast, total };
+}
+function goodSignals(devices) {
+  let total = 0, good = 0;
+  for (const d of devices) {
+    if (!d.sig) continue;
+    total++;
+    if (d.sig > -70) good++;
+  }
+  return { good, total };
+}
+function wifiSummary(devices, box) {
+  const n = devices.length;
+  if (!n) return { kind: 'none', text: 'Scored once a device is on Wi-Fi.' };
+  const { good, total } = goodSignals(devices);
+  if (!total) return { kind: 'off', text: 'No signal readings yet.' };
+  const weak = total - good;
+  if (weak) return { kind: 'slow', text: `${weak} ${weak > 1 ? 'devices have' : 'device has'} a weak signal (−70 dBm or weaker)${devices.some(d => d.node) ? '' : `, far from the ${box}`}.` };
+  const miss = n - total;
+  if (miss) return { kind: 'ok', text: `Every device with a reading has a good signal. ${miss} ${miss > 1 ? 'have' : 'has'} no reading yet.` };
+  return { kind: 'ok', text: 'Every device has a good signal.' };
+}
 const mac = m => typeof m === 'string' ? m.toLowerCase() : '';
 /* The other lookouts on this network. Each one described itself to the router, which checked
    every field; they are checked again here, because the page puts them in links and text:
@@ -415,6 +445,7 @@ function apClash(boxes) {
     const sa = apSpan(ra.band, ra.channel, ra.width_mhz), sb = apSpan(rb.band, rb.channel, rb.width_mhz);
     if (!sa || !sb || sa[0] > sb[1] || sb[0] > sa[1]) continue;
     const same = Number(ra.channel) === Number(rb.channel);
+    if (same && ra.mesh && rb.mesh) continue;
     if (ra.band === '2.4' && same && !free24) continue;
     if (ra.band === '2.4' && !same && Math.abs(ra.channel - rb.channel) >= 5 && (ra.width_mhz || 20) < 40 && (rb.width_mhz || 20) < 40) continue;
     pairs.push({ band: ra.band, a: live[i], b: live[j], ra, rb, same });
@@ -427,6 +458,17 @@ function apClash(boxes) {
 const BLK5 = [36, 52, 100, 116, 132, 149];
 function apChanFix(p, boxes) {
   const A = p.a.name, B = p.b.name;
+  if (p.ra.mesh && p.rb.mesh) return `${A} and ${B} use overlapping channels. Keep mesh peers on the same channel.`;
+  if (p.ra.mesh || p.rb.mesh) {
+    const [mName, iName, ir] = p.ra.mesh ? [A, B, p.rb] : [B, A, p.ra];
+    if (p.band === '2.4') {
+      const f24 = [1, 6, 11].find(c => !arr(boxes).some(b => arr(b.radios).some(r => r.band === '2.4' && Math.abs(r.channel - c) < 5)));
+      return `${A} and ${B} ${p.same ? `share channel ${p.ra.channel}` : 'use overlapping channels'}. ${mName} uses 802.11s mesh${f24 ? `; move ${iName} to channel ${f24}` : '; use 1, 6 or 11 for independent radios'}.`;
+    }
+    const spans = arr(boxes).flatMap(b => arr(b.radios).filter(r => r.band === p.band).map(r => apSpan(r.band, r.channel, r.width_mhz)).filter(Boolean));
+    const free = p.band === '5' ? BLK5.find(c => { const s = apSpan('5', c, ir.width_mhz); return !spans.some(x => x[0] <= s[1] && s[0] <= x[1]); }) : null;
+    return `${A} and ${B} ${p.same ? `share channel ${p.ra.channel}` : 'use overlapping channels'}. ${mName} uses 802.11s mesh${free ? `; move ${iName} to channel ${free}` : ''}.`;
+  }
   if (p.band === '2.4') return p.same ? `${A} and ${B} both use channel ${p.ra.channel}, so they take turns on the air. Move one of them to ${[1, 6, 11].find(c => !arr(boxes).some(b => arr(b.radios).some(r => r.band === '2.4' && Math.abs(r.channel - c) < 5)))}.`
     : `${A} on ${p.ra.channel} and ${B} on ${p.rb.channel} overlap. Use only 1, 6 and 11 on 2.4 GHz.`;
   const [wide, wr, nar, nr] = (p.ra.width_mhz || 20) >= (p.rb.width_mhz || 20) ? [A, p.ra, B, p.rb] : [B, p.rb, A, p.ra];
@@ -453,6 +495,10 @@ function apChanFixes(pairs, boxes, band) {
     (m[1] || m[2]).split(/\D+/).filter(Boolean).slice(0, 1).forEach(c => boxes.push({ id: '', name: '', radios: [{ band, channel: Number(c), width_mhz: w }] })); return t; };
   return grp.map(g => {
     if (g.ids.size === 2) return took(apChanFix(g.ps[0], boxes), Math.min(g.ps[0].ra.width_mhz || 20, g.ps[0].rb.width_mhz || 20));
+    if (g.ps.some(p => p.ra.mesh || p.rb.mesh)) {
+      const names = and(arr(boxes).filter(b => g.ids.has(b.id)).map(b => b.name));
+      return `${names} share airtime. Keep mesh peers on the same channel. Only move independent radios.`;
+    }
     const on = arr(boxes).filter(b => g.ids.has(b.id)).map(b => [b.name, arr(b.radios).find(r => r.band === band)]).filter(x => x[1]);
     const chs = [...new Set(on.map(x => Number(x[1].channel)))], names = and(on.map(x => x[0]));
     if (band === '2.4') return chs.length === 1 ? `${names} all use channel ${chs[0]}, so they take turns on the air. Spread them over 1, 6 and 11.`
@@ -719,7 +765,9 @@ function vpnState(c, now, devs) {
   if (exit && S === 'down') return { k: 'drop', badge: { t: 'Off', k: 'drop' }, line: [c.why === 'other_exit' ? 'Tailscale uses another exit node now.' : 'Tailscale isn’t using this exit node now.', who].filter(Boolean).join(' '), acts: ['restart'] };
   if (outside && S === 'down') return { k: 'drop', badge: { t: 'Down', k: 'drop' }, line: [since ? `Stopped ${agoW(now - since)}.` : 'Stopped.', who, 'Start it again where it was set up.'].filter(Boolean).join(' '), acts: [] };
   if (S === 'up') {
-    const tr = num(c.rx_bytes) != null && num(c.tx_bytes) != null ? `${vbytes(c.rx_bytes)} down, ${vbytes(c.tx_bytes)} up` : '';
+    const rate = n => (n / 1e6).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' Mbps';
+    const tr = num(c.down_bps) != null && num(c.up_bps) != null ? `${rate(c.down_bps)} down, ${rate(c.up_bps)} up`
+      : num(c.rx_bytes) != null && num(c.tx_bytes) != null ? `${vbytes(c.rx_bytes)} down, ${vbytes(c.tx_bytes)} up` : '';
     return { k: 'ok', badge: null, line: `Connected.${hs ? ` Last contact ${agoW(now - hs)}` : ''}${tr ? `${hs ? ' · ' : ' '}${tr}` : ''}`, acts: [] };
   }
   if (S === 'connecting') return { k: 'slow', badge: { t: 'Not connecting', k: 'slow' }, line: exit ? "The exit node hasn't answered yet. Check that it is online in your Tailscale network."
@@ -752,9 +800,9 @@ function vpnOf(x) {
   const ip4s = l => arr(l).filter(a => typeof a === 'string' && V4.test(a)).slice(0, 2);
   const conns = arr(x.conns).map(obj).filter(c => /^c[1-4]$/.test(str(c.id) || '')).slice(0, 4).map(c => ({
     id: c.id, name: str(c.name) || c.id, kind: ['tunnel', 'exit'].includes(c.kind) ? c.kind : 'wireguard', owned: c.owned !== false,
-    enabled: c.enabled !== false && c.state !== 'off', dev: str(c.dev),
+    enabled: c.enabled !== false && c.state !== 'off', dev: str(c.dev), ip4: str(c.ip4), endpoint: str(c.endpoint),
     why: ['ts_off', 'other_exit', 'not_set'].includes(c.why) ? c.why : '',
-    state: VPN_STATES.includes(c.state) ? c.state : 'down', since: num(c.since), handshake: num(c.handshake), rx_bytes: num(c.rx_bytes), tx_bytes: num(c.tx_bytes),
+    state: VPN_STATES.includes(c.state) ? c.state : 'down', since: num(c.since), handshake: num(c.handshake), down_bps: num(c.down_bps), up_bps: num(c.up_bps), rx_bytes: num(c.rx_bytes), tx_bytes: num(c.tx_bytes),
     server: str(c.server), down: c.down === 'direct' ? 'direct' : 'block', dns: c.dns === true, dns4: ip4s(c.dns4), devices: Number.isInteger(c.devices) && c.devices >= 0 ? c.devices : 0 }));
   return { max: Number.isInteger(x.max) && x.max > 0 ? x.max : 4, other: x.other === true, conns: vpnOrder(conns) };
 }
@@ -785,6 +833,7 @@ const devVpn = v => { v = v && typeof v === 'object' && !Array.isArray(v) ? v : 
 
 /* ---------- capabilities ---------- */
 // caps.<feature>.why -> what the UI says. Unknown reasons fall back to a plain sentence.
+const NO_CT_WHY = "The router doesn't expose its connection table, so live connections can't be shown.";
 const WHY = {
   tcpdump_missing: 'Packet capture needs tcpdump, which is not installed on the router.',
   geo_db_missing: 'The map needs location data, which has not been downloaded yet.',
@@ -792,10 +841,17 @@ const WHY = {
   disabled: 'Switched off in settings.',
   hw_fastpath: "The router's hardware fast path hides per-connection byte counts, so data per connection is not measured.",
   hw_offload: 'Hardware offload hides most traffic from the connection counters, so data per connection is not measured.',
+  sw_offload: 'Per-app speeds are still being checked on this router.',
+  not_measured: 'Per-app speeds are still being checked on this router.',
+  partial_coverage: 'Offload hides some traffic from the router, so per-app speed is not measured.',
+  low_coverage: 'Offload hides most traffic from the router, so per-app speed is not measured.',
+  acct_off: 'Per-connection byte counts are turned off on this router, so per-app speed is not measured.',
+  no_flows: 'Live connections are not available on this router, so per-app speed is not measured.',
   logging_off: 'DNS query logging is off on the router, so there are no app or site names.',
   no_radios: 'This router has no Wi-Fi radios.',
   wifi_none: "lookout can't read this router's Wi-Fi radios. Devices are listed from the network instead.",
-  conntrack_missing: "The router doesn't expose its connection table, so live connections can't be shown.",
+  conntrack_missing: NO_CT_WHY,
+  conntrack_unreadable: NO_CT_WHY,
   not_installed: 'Not installed on this router.',
   firewall_unsupported: "lookout can't manage this router's firewall, so devices can't be blocked from here.",
   no_dns: 'No DNS source was found on the router.',
@@ -863,9 +919,9 @@ const roamRuns = (moves, gap = 60, max = 600) => {
 function device(x, online, you) {
   const k = obj(x.link), type = k.type === 'wifi' || k.type === 'wired' ? k.type : 'unknown', wifi = type === 'wifi', dns = obj(x.dns), md = x.mdns && typeof x.mdns === 'object' ? x.mdns : null;
   const d = {
-    mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), segment: str(x.segment),
+    mac: mac(x.mac), ip: str(x.ip4), ip6: arr(x.ip6), host: str(x.host), name: str(x.name), device_type: x.private === true ? null : str(x.device_type), segment: str(x.segment),
     first_seen: num(x.first_seen), last_seen: num(x.last_seen), blocked: !!x.blocked, offline: !online, private: x.private === true,
-    link: online ? type : 'unknown', band: wifi ? band(k.band) : null, ssid: wifi ? str(k.ssid) : null, channel: wifi ? num(k.channel) : null, radio: wifi ? str(k.radio) : null,
+    link: online ? type : 'unknown', band: wifi ? band(k.band) : null, ssid: wifi ? str(k.ssid) : null, channel: wifi ? num(k.channel) : null, width_mhz: wifi ? num(k.width_mhz) : null, radio: wifi ? str(k.radio) : null,
     node: online && type !== 'unknown' && AP_ID.test(str(k.node) || '') ? k.node : null, age_s: wifi ? num(k.age_s) : null, held: wifi && k.held === true,
     roams: arr(x.roams).filter(r => Array.isArray(r) && num(r[0]) != null && NODE_ID.test(str(r[1]) || '') && NODE_ID.test(str(r[2]) || '') && r[1] !== r[2])
       .map(r => [r[0], r[1], r[2], band(r[3]), num(r[4]), num(r[5])]).slice(-50),
@@ -874,18 +930,19 @@ function device(x, online, you) {
     sig: wifi ? num(k.signal_dbm) : null, noise: wifi ? num(k.noise_dbm) : null, tx_bps: num(k.tx_rate_bps), rx_bps: num(k.rx_rate_bps),
     retry: wifi ? num(k.retry_pct) : null, inactive_ms: num(k.inactive_ms), connected_s: num(k.connected_s), standard: str(k.standard),
     port: type === 'wired' ? str(k.port) : null, speed_mbps: type === 'wired' ? num(k.speed_mbps) : null,
+    latency_ms: num(k.latency_ms) ?? num(x.latency_ms),
     // access point: behind the port that leads to the main router, so not connected to this box
     upstream: online && k.via === 'uplink',
     down_bps: num(x.down_bps), up_bps: num(x.up_bps), rate_src: str(x.rate_src),
     spark: nums(x.spark_down_mbps), act: nums(x.act), sig_hist: arr(x.sig_hist),
     apps: arr(dns.apps), domains: 'domains' in dns ? arr(dns.domains) : null, blocked_today: num(dns.blocked_today),
     flows: arr(x.flows), using: x.using && typeof x.using === 'object' ? x.using : null,
-    mdns: md ? { name: str(md.name), model: str(md.model), maker: str(md.maker), services: arr(md.services) } : null,
+    mdns: md ? { name: str(md.name), model: str(md.model), maker: str(md.maker), category: num(md.category), services: arr(md.services) } : null,
     vpn: devVpn(x.vpn), fwd: devFwd(x.fwd)
   };
   if (online && d.rate_src == null && x.rate_src === undefined && (d.down_bps != null || d.up_bps != null)) d.rate_src = 'unknown';
   if (d.rate_src == null) d.down_bps = d.up_bps = null;   // no source: no rate, whatever the numbers say
-  d.me = !!you && ((you.mac && you.mac === d.mac) || (you.ip && you.ip === d.ip));
+  d.me = !!you && (you.mac ? you.mac === d.mac : !!you.ip && you.ip === d.ip);
   return d;
 }
 function syncOf(s) {
@@ -904,12 +961,13 @@ function evText(t, who, ap, bridge) { return ap && who === 'router' ? t.replace(
 function series(x) { x = obj(x); return { d: nums(x.d), u: nums(x.u), w: nums(x.w), c: nums(x.c) }; }
 function filterDevices(devices, query, sort, byTraffic) {
   const q = query.trim().toLowerCase();
-  const name = (a, b) => a._c.label.localeCompare(b._c.label) || a.mac.localeCompare(b.mac);
+  const label = d => d._c?.label || d.name || d.host || d.mac;
+  const name = (a, b) => label(a).localeCompare(label(b)) || a.mac.localeCompare(b.mac);
   const order = sort === 'name' ? name : sort === 'seen'
     ? (a, b) => a.offline ? ((b.last_seen ?? 0) - (a.last_seen ?? 0)) || name(a, b) : byTraffic(a, b)
     : byTraffic;
   return devices.filter(d => !q ||
-    [d._c.label, d.ip, ...d.ip6, d.mac, d._c.kind, d.host, d.port, ...d.apps.map(x => x[0]), ...(d.domains || []).map(x => x[0])]
+    [label(d), d.ip, ...d.ip6, d.mac, d._c?.kind, d._c?.maker, d._c?.model, d._c?.family, d.host, d.port, ...d.apps.map(x => x[0]), ...(d.domains || []).map(x => x[0])]
       .some(v => String(v ?? '').toLowerCase().includes(q)))
     .sort((a, b) => (a.offline - b.offline) || order(a, b));
 }
@@ -934,31 +992,33 @@ function load(raw) {
   const segments = arr(obj(raw.lan).segments).map(obj), lanSeg = segments.find(s => s.role === 'lan' && s.ip4) || segments.find(s => s.ip4) || segments[0] || {}, ct = obj(r.conntrack), h = obj(raw.history);
   const q = obj(raw.dns), qt = obj(q.today), ab = raw.adblock && typeof raw.adblock === 'object' ? raw.adblock : null;
   const D = {
-    schema: 2, ts: num(raw.ts) || Math.floor(Date.now() / 1000), interval_s: num(raw.interval_s), you,
+    schema: 2, version: str(raw.version), ts: num(raw.ts) || Math.floor(Date.now() / 1000), interval_s: num(raw.interval_s), you,
     router: { model: str(r.model), soc: str(r.soc), firmware: str(r.firmware), kernel: str(r.kernel), hostname: str(r.hostname), uptime_s: num(r.uptime_s),
       cpu_pct: num(r.cpu_pct), load1: num(r.load1), temp_c: num(r.temp_c), mem_total_bytes: num(r.mem_total_bytes), mem_avail_bytes: num(r.mem_avail_bytes),
       conntrack: { count: num(ct.count), max: num(ct.max) }, cpu_hist: nums(r.cpu_hist), mem_hist: nums(r.mem_hist),
-      storage: arr(r.storage).map(obj).map(s => ({ role: str(s.role), path: str(s.path), tier: str(s.tier), mode: str(s.mode), fallback: !!s.fallback, total_bytes: num(s.total_bytes), free_bytes: num(s.free_bytes) })),
+      storage: arr(r.storage).map(obj).map(s => ({ role: str(s.role), path: str(s.path), tier: str(s.tier), mode: str(s.mode), history_days: num(s.history_days), fallback: !!s.fallback, total_bytes: num(s.total_bytes), free_bytes: num(s.free_bytes) })),
       self: obj(r.self), lan_ip: str(lanSeg.ip4) },
     wan: { ifname: str(w.ifname), phys_ifname: str(w.phys_ifname), proto: str(w.proto), up: w.up == null ? null : !!w.up, since: num(w.since), ip4: str(w.ip4), ip6: str(w.ip6),
       prefix6: str(w.prefix6), peer: str(w.peer), isp: str(w.isp), home_cc: str(w.home_cc), down_bps: num(w.down_bps), up_bps: num(w.up_bps), today_rx_bytes: num(w.today_rx_bytes),
       today_tx_bytes: num(w.today_tx_bytes), spark_down_mbps: nums(w.spark_down_mbps), latency_ms: { cloudflare: num(lat.cloudflare), google: num(lat.google), isp: num(lat.isp) } },
     segments,
     radios: arr(raw.radios).map(obj).map(x => { const bss = arr(x.bss).map(obj);
-      return { id: str(x.id), phy: str(x.phy), band: band(x.band), channel: num(x.channel), freq_mhz: num(x.freq_mhz), width_mhz: num(x.width_mhz), txpower_dbm: num(x.txpower_dbm),
-        noise_dbm: num(x.noise_dbm), standard: str(x.standard), wifi_tx_bps: num(x.wifi_tx_bps), bss, ssid: str((bss.find(b => b.ssid && !b.hidden) || bss[0] || {}).ssid),
+      const ws = Array.isArray(x.widths_mhz) ? x.widths_mhz.map(Number).filter(n => n > 0) : null;
+      return { id: str(x.id), phy: str(x.phy), band: band(x.band), channel: num(x.channel), freq_mhz: num(x.freq_mhz), width_mhz: num(x.width_mhz), widths_mhz: ws && ws.length ? ws : null, txpower_dbm: num(x.txpower_dbm),
+        noise_dbm: num(x.noise_dbm), standard: str(x.standard), mesh: x.mesh === true, wifi_tx_bps: num(x.wifi_tx_bps), bss, ssid: str((bss.find(b => b.ssid && !b.hidden) || bss[0] || {}).ssid),
         // (an access point's: its id; one with an id that is not one is left out, not taken for this box's)
         node: x.node == null ? null : AP_ID.test(str(x.node) || '') ? x.node : false, busy_pct: num(x.busy_pct) != null && x.busy_pct >= 0 && x.busy_pct <= 100 ? x.busy_pct : null }; })
       .filter(x => x.band && x.node !== false),
     retry_hist: obj(obj(raw.wifi_health).retry_hist),
     dns: { source: str(q.source), logging: q.logging == null ? null : !!q.logging, apps: arr(q.apps),
+      upstream: (u => u && ['google', 'cloudflare', 'isp', 'custom'].includes(u.provider) ? { provider: u.provider, editable: u.editable === true } : null)(q.upstream && typeof q.upstream === 'object' && !Array.isArray(q.upstream) ? q.upstream : null),
       today: { queries: num(qt.queries) || 0, cached: num(qt.cached) || 0, forwarded: num(qt.forwarded) || 0, failed: num(qt.failed) || 0, blocked: num(qt.blocked) } },
     adblock: ab && { on: !!ab.on, managed: ab.managed !== false, count: num(ab.count) || 0, updated: num(ab.updated), busy: !!ab.busy, msg: str(ab.msg),
-      allow: arr(ab.allow), top: arr(ab.top), blocked_today: num(ab.blocked_today) || 0,
+      allow: arr(ab.allow), deny: arr(ab.deny), top: arr(ab.top), blocked_today: num(ab.blocked_today) || 0,
       engine: str(ab.engine) || 'hosts', lists: arr(ab.lists).filter(x => typeof x === 'string'), link: str(ab.link), extra_list: ab.extra_list === true, rss: num(ab.rss_bytes),
       adguard: ab.adguard && typeof ab.adguard === 'object' ? { can: !!ab.adguard.can, why: str(ab.adguard.why), download: num(ab.adguard.download_bytes), installed: num(ab.adguard.installed_bytes), free: num(ab.adguard.free_bytes), mem: num(ab.adguard.mem_bytes), memFree: num(ab.adguard.mem_free_bytes), memNeed: num(ab.adguard.mem_need_bytes) || 125829120 } : null },
     feed: arr(raw.feed), days: arr(raw.days),
-    events: arr(raw.events).filter(e => Array.isArray(e) && num(e[0]) != null && str(e[1]) && str(e[2])).map(e => ({ ts: e[0], who: e[1], kind: e[2], text: evText(String(e[3] ?? ''), e[1], obj(raw.setup).topology === 'ap', obj(raw.uplink).kind === 'bridge') })),
+    events: arr(raw.events).filter(e => Array.isArray(e) && num(e[0]) != null && str(e[1]) && str(e[2])).map(e => { const who = e[1] === 'router' ? 'router' : str(e[1]).toLowerCase(); return { ts: e[0], who, kind: e[2], text: evText(String(e[3] ?? ''), who, obj(raw.setup).topology === 'ap', obj(raw.uplink).kind === 'bridge') }; }),
     history: { h1: series(h.h1), d1: series(h.d1), w1: series(h.w1), m1: series(h.m1),
       totals: Object.fromEntries(Object.entries(obj(h.totals)).map(([k, t]) => [k, { rx_bytes: num(obj(t).rx_bytes) || 0, tx_bytes: num(obj(t).tx_bytes) || 0, wifi_bytes: num(obj(t).wifi_bytes), span_s: num(obj(t).span_s) || 0 }])) },
     // access point (setup.topology 'ap'): another router has the internet link. wan then holds what
@@ -995,46 +1055,126 @@ function load(raw) {
   return D;
 }
 
-/* ---------- insights (op=ins) and the cloud copy's older days ---------- */
+/* ---------- insights (op=ins) and older days on USB or in the cloud ---------- */
 const CALL = () => (typeof window !== 'undefined' ? window : globalThis).LOOKOUT_CALL;
-const ins = { data: null, err: '', at: 0, off: 'Add a database in Settings → Cloud sync to see more than 35 days' };
-let insBusy = null;
+const ins = { data: null, err: '', at: 0, rev: null, revMap: false };
+let insBusy = null, insEpoch = 0;
 ins.load = (o = {}) => {
   if (insBusy) return insBusy;
-  if (!o.map && ins.data && Date.now() - ins.at < (o.maxAge || 0)) return Promise.resolve(ins);
+  const wantMap = !!o.map, epoch = insEpoch;
+  if (ins.data && (!wantMap || ins.revMap) && Date.now() - ins.at < (o.maxAge || 0)) return Promise.resolve(ins);
   const C = CALL();
-  return insBusy = C.call('x', 'ins', null, o.map ? { map: 1 } : null)
-    .then(j => { ins.data = obj(j); ins.err = ''; },
-      f => { if (f.kind !== 'auth') ins.err = f.code === 'no insights yet' ? 'none' : C.say(f); })
-    .then(() => { ins.at = Date.now(); insBusy = null; return ins; });
+  const rev = ins.data && ins.revMap === wantMap ? ins.rev : null;
+  return insBusy = C.call('x', 'ins', null, wantMap ? { map: 1 } : null, { rev, onRev: r => { if (epoch !== insEpoch) return; ins.rev = r; ins.revMap = wantMap; } })
+    .then(j => { if (epoch !== insEpoch) return; if (j !== null) ins.data = obj(j); ins.err = ''; },
+      f => { if (epoch === insEpoch && f.kind !== 'auth') ins.err = f.code === 'no insights yet' ? 'none' : C.say(f); })
+    .then(() => { if (epoch === insEpoch) { ins.at = Date.now(); insBusy = null; } return ins; });
 };
-// The router keeps 35 days. Older days come from the cloud copy. First choice (plan 17.6): the router
-// reads them back from its database destination (Settings → Cloud sync; op=history), so this works on
-// the router's own address too. Otherwise the hosted Worker serves them at /lt/ on the dashboard's
-// Cloudflare address (worker/). Neither: only 35 days are offered.
+// Local ranges work without either remote endpoint. Shorter retention can
+// still use the router's database or the hosted history service for a year.
+const localDays = () => obj(ins.data).local_days || 0;
+ins.available = (n, source) => n <= 35 || n <= localDays() || !!(source && !source.local);
 const HC = { hello: null, hat: 0, days: null, from: '', dat: 0, src: '' };
 const isHello = j => j && typeof j.n === 'number';
 const cloud = (q, query) => { const C = CALL();
   return (HC.src === 'router' ? C.call('x', q, null, query) : C.call('lt', q, null, query))
     .catch(f => { throw f.kind === 'auth' ? f : new C.Failure('refused', HC.src !== 'router' && f.status === 403 ? 'cloud_signin' : 'cloud_down'); }); };
 ins.hello = () => {
+  if (localDays() >= 365) return Promise.resolve({ local: true });
   if (HC.hello && Date.now() - HC.hat < 600e3) return HC.hello; HC.hat = Date.now();
   const C = CALL();
+  const lk = typeof window !== 'undefined' ? window.LK : null;
+  const d = lk && lk.D ? lk.D() : null;
+  const skipRouter = !!(d && d.sync && !d.sync.on);
+  const tryLt = () => C.call('lt', 'hello').then(j => { if (!isHello(j)) return false; HC.src = 'lt'; return j; }).catch(() => false);
+  if (skipRouter) return HC.hello = tryLt();
   return HC.hello = C.call('x', 'history_hello').then(j => { if (!isHello(j)) throw 0; HC.src = 'router'; return j; })
-    .catch(() => C.call('lt', 'hello').then(j => { if (!isHello(j)) return false; HC.src = 'lt'; return j; })).catch(() => false);
+    .catch(tryLt);
 };
+async function older(from, archive, remote) {
+  const local = { days: {}, out: [] };
+  if (archive) {
+    let cursor = from;
+    const epoch = insEpoch;
+    do {
+      const page = await CALL().call('x', 'ins_archive', null, { from: cursor });
+      if (epoch !== insEpoch) return local;
+      Object.assign(local.days, obj(page.days));
+      local.out.push(...arr(page.out));
+      cursor = page.next;
+    } while (cursor);
+  }
+  if (!remote) return local;
+  const h = await cloud(HC.src === 'router' ? 'history' : 'days', { from });
+  return archive ? ins.merge(local, h) : h;
+}
+const dateKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const rangeStart = (n, t) => new Date(t.getFullYear(), t.getMonth(), t.getDate() - (n - 1));
 ins.days = n => {
-  const t = new Date(), d = new Date(t.getFullYear(), t.getMonth(), t.getDate() - (n - 1));
-  const from = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  if (HC.days && HC.from <= from && Date.now() - HC.dat < 600e3) return HC.days;
-  HC.from = from; HC.dat = Date.now();
-  return HC.days = cloud(HC.src === 'router' ? 'history' : 'days', { from }).catch(e => { HC.days = null; throw e; });
+  const from = dateKey(rangeStart(n, new Date()));
+  const archive = !!obj(ins.data).archive, remote = n > localDays();
+  const source = [archive, remote, localDays()].join('/');
+  if (HC.days && HC.source === source && HC.from <= from && Date.now() - HC.dat < 600e3) return HC.days;
+  HC.from = from; HC.dat = Date.now(); HC.source = source;
+  const pending = older(from, archive, remote).catch(e => { if (HC.days === pending) HC.days = null; throw e; });
+  return HC.days = pending;
+};
+ins.clear = () => {
+  insEpoch++; insBusy = null;
+  ins.data = ins.rev = HC.days = HC.hello = null;
+  ins.at = 0; ins.err = '';
+};
+// Both views can change range or be cleared while a page is in flight.
+ins.refresh = async (view, opts, range) => {
+  if (view.busy) return false;
+  view.busy = true;
+  const epoch = insEpoch;
+  await ins.load(opts);
+  if (epoch !== insEpoch) return false;
+  view.data = ins.data; view.err = ins.err;
+  const source = await ins.hello();
+  if (epoch !== insEpoch) return false;
+  view.source = source;
+  let n;
+  do {
+    n = range();
+    if (n <= 35 || !ins.available(n, source)) break;
+    try {
+      const h = await ins.days(n);
+      if (epoch !== insEpoch) return false;
+      view.hist = h; view.hn = n; view.herr = '';
+    } catch (f) {
+      if (epoch !== insEpoch) return false;
+      view.hist = null; view.herr = CALL().say(f);
+    }
+  } while (range() !== n);
+  view.busy = false; view.at = Date.now();
+  return true;
+};
+ins.clearView = view => {
+  view.busy = false; view.at = 0; view.sig = view.herr = '';
+  view.data = view.source = view.hist = view.dev = null;
 };
 ins.merge = (X, h) => {
   if (!X || !h) return X;
   const days = Object.assign({}, obj(h.days), obj(X.days)), seen = new Set(arr(X.out).map(o => o[0] + '|' + o[2]));
   const out = arr(h.out).filter(o => Array.isArray(o) && !seen.has(o[0] + '|' + o[2])).concat(arr(X.out)).sort((a, b) => a[0] - b[0]);
   return Object.assign({}, X, { days, out });
+};
+// A cached year can serve shorter ranges. Keep device menus and downloads
+// within the same calendar dates as the chart, without changing the cache.
+ins.range = (view, n, today = new Date()) => {
+  const data = ins.merge(view.data, n > 35 && view.hist);
+  if (!data || !n) return data;
+  const start = rangeStart(n, today), from = dateKey(start), to = dateKey(today);
+  const days = Object.fromEntries(Object.entries(obj(data.days)).filter(([day]) => day >= from && day <= to));
+  const out = arr(data.out).filter(o => o[1] > start.getTime() / 1000 && o[0] <= today.getTime() / 1000);
+  return { ...data, days, out };
+};
+ins.status = (view, n) => {
+  if (!(n > 35)) return '';
+  if (view.herr) return view.herr + ' Showing recent days only.';
+  return !view.hist || view.hn < n ? 'Loading older days…' : '';
 };
 
 /* ---------- updates: api/x?op=update (lib/lookout/update.lua view()) and this browser's choices ----------
@@ -1079,5 +1219,158 @@ function update(raw, ui) {
     install: { can: !!(obj(d.install).can && newer), why: txt(obj(d.install).why, 20), job: ujob(obj(d.install).job) } };
 }
 
-(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { load, upgrade, WHY, ins, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR };
+/* ---------- using now: pick what is driving a device's live traffic ---------- */
+const USING_HEAVY = [
+  ['Speedtest', 'Running a speed test on'], ['Netflix', 'Streaming'], ['YouTube', 'Watching'], ['Prime Video', 'Streaming'], ['JioHotstar', 'Streaming'],
+  ['Disney+', 'Streaming'], ['SonyLIV', 'Streaming'], ['ZEE5', 'Streaming'], ['Apple TV', 'Streaming'], ['Twitch', 'Watching'], ['Crunchyroll', 'Streaming'], ['Vimeo', 'Watching'],
+  ['TorBox', 'Streaming via'], ['Real-Debrid', 'Streaming via'], ['AllDebrid', 'Streaming via'], ['Premiumize', 'Streaming via'],
+  ['Steam', 'Downloading from'], ['Epic Games', 'Downloading from'], ['Xbox', 'Downloading from'], ['PlayStation', 'Gaming on'], ['Battle.net', 'Downloading from'],
+  ['EA', 'Downloading from'], ['Ubisoft', 'Downloading from'], ['GeForce NOW', 'Cloud gaming on'], ['App Store', 'Downloading from'],
+  ['Riot Games', 'Playing'], ['BGMI', 'Playing'], ['Call of Duty', 'Playing'], ['Roblox', 'Playing'], ['Minecraft', 'Playing'], ['Free Fire', 'Playing'], ['Supercell', 'Playing'],
+  ['Spotify', 'Listening on'], ['Apple Music', 'Listening on'], ['JioSaavn', 'Listening on'], ['SoundCloud', 'Listening on'],
+  ['Zoom', 'On a call in'], ['Google Meet', 'On a call in'], ['Teams', 'On a call in'], ['Discord', 'On'], ['Instagram', 'Scrolling'], ['TikTok', 'Scrolling'],
+  ['iCloud', 'Syncing with'], ['OneDrive', 'Syncing with'], ['Google Drive', 'Syncing with'], ['Dropbox', 'Syncing with']
+];
+const HEAVY_VERB = Object.fromEntries(USING_HEAVY);
+const HEAVY_RANK = Object.fromEntries(USING_HEAVY.map(([n], i) => [n, i]));
+const NEEDS_MEDIA = new Set([
+  'Netflix', 'YouTube', 'Prime Video', 'Disney+', 'Apple TV', 'Twitch', 'Vimeo',
+  'Apple Music', 'Steam', 'TorBox'
+]);
+const MEDIA_FLOW = {
+  Netflix: /(^|\.)nflxvideo\.net$/i,
+  YouTube: /^r+\d.*\.googlevideo\.com$/i,
+  'Prime Video': /(^|\.)(aiv-cdn|aiv-delivery|pv-cdn)\.net$/i,
+  'Disney+': /(^|\.)dssott\.com$/i,
+  'Apple TV': /^(?:(?:vod|hls)[-.].*\.tv\.apple\.com|hls\.itunes\.apple\.com)$/i,
+  Twitch: /(^|\.)(ttvnw|live-video)\.net$/i,
+  Vimeo: /(^|\.)vimeocdn\.com$/i,
+  'Apple Music': /(^|\.)(aod|aod-ssl|audio-ssl|mvod)\.itunes\.apple\.com$/i,
+  Steam: /(^|\.)(steamcontent\.com|steampipe\.akamaized\.net)$/i,
+  TorBox: /(^|\.)tb-cdn\.(pw|io)$/i
+};
+const USING_PLUMBING = /(^|\.)(akadns|akamaiedge|akamai|akamaized|edgekey|edgesuite|cloudfront|amazonaws|cloudflare|fastly|azureedge|trafficmanager|googleusercontent|1e100|gvt1|gvt2)\.(net|com)$/i;
+
+function usingLead(d, opts = {}) {
+  const u = d && d.using;
+  if (!u || typeof u !== 'object') return null;
+  const down = num(d.down_bps) ? d.down_bps : 0;
+  if (down < 1e6) return null;
+  const rates = opts.flowBytes && Array.isArray(u.rates) ? u.rates.filter(r => Array.isArray(r) && r.length >= 4 && num(r[2])) : [];
+  if (rates.length) {
+    const byDn = [...rates].sort((a, b) => b[2] - a[2]);
+    const top = byDn[0];
+    if (top[2] < 5e5 || top[2] < down * 0.35) return null;
+    if (top[1] === 'app') return { kind: 'app', name: top[0], verb: HEAVY_VERB[top[0]] || 'Pulling from', bps: top[2], measured: true };
+    if (top[1] === 'site') return USING_PLUMBING.test(top[0]) ? null : { kind: 'site', name: top[0], verb: 'Pulling from', bps: top[2], measured: true };
+    if (top[1] === 'ip' && u.p2p) return { kind: 'p2p', name: '', verb: '', bps: top[2], measured: true };
+    return null;
+  }
+  const now = num(opts.now) ? opts.now : Date.now() / 1000;
+  let hasMediaInfo = false;
+  const mediaSet = new Set();
+  if (Array.isArray(u.media)) {
+    hasMediaInfo = true;
+    for (const m of u.media) if (typeof m === 'string') mediaSet.add(m);
+  } else if (Array.isArray(d.flows) && d.flows.length) {
+    hasMediaInfo = true;
+    for (const f of d.flows) {
+      const app = f && f[4], rx = app && MEDIA_FLOW[app];
+      if (rx && typeof f[0] === 'string' && rx.test(f[0])) mediaSet.add(app);
+    }
+  }
+  const freshApp = new Set();
+  for (const f of arr(u.fresh)) {
+    if (Array.isArray(f) && typeof f[0] === 'string' && f[1] === 'app') freshApp.add(f[0]);
+  }
+  const cands = [];
+  for (const a of arr(u.apps)) {
+    if (!Array.isArray(a) || !HEAVY_VERB[a[0]]) continue;
+    const name = a[0], conns = a[1] || 0, ts = a[2] || 0, bg = !!a[3];
+    if (!(conns > 0 || (!bg && now - ts < 300))) continue;
+    if (hasMediaInfo && NEEDS_MEDIA.has(name) && !mediaSet.has(name)) continue;
+    cands.push({ name, media: mediaSet.has(name) ? 1 : 0, fresh: freshApp.has(name) ? 1 : 0, open: conns > 0 ? 1 : 0, rank: HEAVY_RANK[name] });
+  }
+  cands.sort((a, b) => b.media - a.media || b.fresh - a.fresh || b.open - a.open || a.rank - b.rank);
+  if (cands.length) {
+    const w = cands[0];
+    return { kind: 'app', name: w.name, verb: HEAVY_VERB[w.name], bps: down, measured: false };
+  }
+  if (u.p2p) return { kind: 'p2p', name: '', verb: '', bps: down, measured: false };
+  return null;
+}
+
+// Keep one minute of real, paired readings in the open dashboard only.
+function sampleRates(previous, d, ts) {
+  if (d.private || d.offline || !Number.isFinite(ts)) return [];
+  const points = previous.filter(p => p.ts < ts && p.ts >= ts - 60);
+  const valid = n => Number.isFinite(n) && n >= 0 ? n : null;
+  const down = valid(d.down_bps), up = valid(d.up_bps);
+  points.push({ ts, down, up });
+  return points;
+}
+
+// The port belongs to the parent. Stop if a partial snapshot loses a node.
+function upstreamAps(node, byId) {
+  const seen = new Set([node]), hops = [];
+  while (node?.parent) {
+    const { node: id, port } = node.parent;
+    node = byId[id];
+    if (!node || node.self || seen.has(node)) break;
+    seen.add(node);
+    hops.push({ node, port });
+  }
+  return hops;
+}
+
+function filterRecords(records, query, sort) {
+  const term = query.trim().toLowerCase();
+  const rows = term ? records.filter(r => [r.name, r.app, r.ip, r.proto, r.port, r.text]
+    .some(v => v != null && String(v).toLowerCase().includes(term))) : records.slice();
+  const name = r => r.name || r.text || '';
+  const alpha = (a, b) => name(a).localeCompare(name(b), undefined, { numeric: true, sensitivity: 'base' });
+  if (sort === 'name') return rows.sort(alpha);
+  if (sort === 'newest' || sort === 'oldest') return rows.sort((a, b) => (a.ts - b.ts) * (sort === 'newest' ? -1 : 1));
+  if (['bytes', 'queries', 'connections'].includes(sort)) {
+    return rows.sort((a, b) => (b[sort] ?? -1) - (a[sort] ?? -1) || alpha(a, b));
+  }
+  return rows;
+}
+
+// Merge the router event ring with longer-lived moves without inventing a new join.
+function deviceLog(d, events, nodeName) {
+  const rows = events.filter(e => e.who === d.mac);
+  for (const [ts, from, to] of d.roams) {
+    if (!rows.some(e => e.kind === 'roam' && Math.abs(ts - e.ts) <= 45 && !e.move))
+      rows.push({ ts, kind: 'roam', move: true, text: `Moved from ${nodeName(from)} to ${nodeName(to)}.` });
+  }
+  return rows.sort((a, b) => b.ts - a.ts);
+}
+
+// A day may predate site lists or measured app bytes. Missing counts stay unknown.
+function deviceActivity(days, kind) {
+  const groups = new Map(), samples = [];
+  function add(name, field, n) {
+    if (!name || !Number.isFinite(n)) return;
+    if (!groups.has(name)) groups.set(name, { name });
+    const row = groups.get(name);
+    row[field] = (row[field] || 0) + n;
+  }
+  for (const d of days) {
+    if (kind === 'apps' || kind === 'domains') {
+      for (const [name, n] of Object.entries((kind === 'apps' ? d.app : d.dom) || {})) add(name, 'queries', n);
+      if (kind === 'apps') for (const [name, n] of Object.entries(d.ab || {})) add(name, 'bytes', n);
+    } else for (const f of arr(d.flw)) {
+      if (!Array.isArray(f) || f.length < 8) continue;
+      const [ts, app, host, address, proto, port, rx, tx] = f;
+      const ip = d.dst2 && !d.remote_flows ? '' : address;
+      if (kind === 'destinations') add(ip || host, 'bytes', rx + tx);
+      else samples.push({ ts, name: host || ip, ip, app, proto, port, bytes: rx + tx });
+    }
+  }
+  return kind === 'flows' ? samples.sort((a, b) => b.ts - a.ts)
+    : [...groups.values()].sort((a, b) => (b.bytes || 0) - (a.bytes || 0) || (b.queries || 0) - (a.queries || 0));
+}
+
+(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { agoW, sampleRates, upstreamAps, filterRecords, deviceLog, deviceActivity, load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
 })();

@@ -273,6 +273,15 @@ T.test("feeder: its own interfaces' MACs go in the document (the main router nev
   T.same(assert(FC.check(feeddoc({ node = nd }), 2000, 0, "0badf00d")).node.macs, { "60:32:b1:70:93:8a" })
 end)
 
+T.test("feeder: mesh status survives the feed, not a string pretending to be a flag", function()
+  local rs = feeddoc().radios
+  rs[1].mesh = true
+  local d = FD.new({ boot = "0badf00d" }):step({ t = 1000, up = 500, stations = {}, radios = rs })
+  T.eq(assert(FC.check(d, 2000, 0, "0badf00d")).radios[1].mesh, true)
+  d.radios[1].mesh = "false"
+  T.eq(assert(FC.check(d, 2000, 0, "0badf00d")).radios[1].mesh, nil)
+end)
+
 T.test("feedc: a good answer; events on this router's clock; since; no cursor, no events", function()
   local d = assert(FC.check(feeddoc(), 2000, 0, "0badf00d"))
   T.eq(d.stations[PHONE].assoc_at, 1980); T.eq(d.stations[PHONE].seen_at, 1999.7); T.eq(d.stations[PHONE].assoc_id, 480)

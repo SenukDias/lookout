@@ -62,7 +62,7 @@ local P = {
   -- watchdog reboot 3.5 min later, the first reset in 3 days. vendor/airtel/wifienv.apply stays
   -- (tested) for when that is understood.
   wifi_change = false,
-  vendor = { "lookout.vendor.airtel.sshguard", "lookout.vendor.airtel.rebootlog", "lookout.vendor.airtel.klog" },
+  vendor = { "lookout.vendor.airtel.sshguard", "lookout.vendor.airtel.rebootlog", "lookout.vendor.airtel.klog", "lookout.vendor.airtel.dns" },
   -- `lookout doctor --report` never records these (the vendor config tool prints passwords)
   report_skip = { "^ccctest" },
 }

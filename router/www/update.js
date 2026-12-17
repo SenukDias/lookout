@@ -183,7 +183,7 @@ function banner() {
     <span class="hbb"><button class="btn2 ghost" data-upd="was">What changed</button><button class="icbtn" data-upd="seen" aria-label="Dismiss">${X}</button></span></div>`;
 }
 
-function paint() { const v = vm(); header(v); settings(v); drawDlg(); }
+function paint() { const v = vm(); header(v); settings(v); drawDlg(); if (L.drawBanner && L.D && L.D()) L.drawBanner(); }
 
 // follow a running update until it ends: through the restart, then reload on the new version.
 // A request that hangs counts as no answer after WATCH_ASK (the router may be half up).
@@ -262,7 +262,7 @@ $('updSkip').addEventListener('click', () => { const v = vm(); saveUI({ updSkip:
 $('updDlg').addEventListener('click', e => { if (e.target === $('updDlg')) $('updDlg').close(); });   // a click on the backdrop
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - U.at > 3600e3) load(true); });
 setInterval(() => { if (!document.hidden && Date.now() - U.at > 3600e3) load(true); }, 600e3);   // a page left open learns of a release within the hour after the router does
-setTimeout(() => load(true), 1200);   // after the first state document: the dashboard comes first
+load(true);
 
 window.LK_UPD = { banner, settings: () => { load(false); settings(vm()); } };
 })();

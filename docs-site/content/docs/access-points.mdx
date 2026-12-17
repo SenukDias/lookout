@@ -3,7 +3,9 @@ title: Access points
 description: Monitor every access point on your network, track client roaming, and pair OpenWrt access points.
 ---
 
-The **Access points** page brings your main router and every secondary access point into one view. See connected devices, weak-signal counts, radio channels, and warnings when two boxes overlap on the same channel.
+The **Access points** page brings your main router and every secondary access point into one view. See connected devices, weak-signal counts, radio channels, and warnings when two boxes overlap on the same channel. Client Wi-Fi download traffic from paired access points is also counted in the main dashboard's Wi-Fi traffic history.
+
+Each radio counts devices across all its Wi-Fi networks, including guest networks. If two radios both report active 802.11s mesh interfaces on the same channel, Lookout does not suggest splitting them up. Other radios can still trigger overlap warnings. Update Lookout on both the router and any access points running it so they can report mesh status.
 
 ![Access points overview](/screens/access-points.png)
 

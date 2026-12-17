@@ -70,7 +70,7 @@ M.TEXT = {
   ["dns.source"] = {
     ok = { summary = "DNS lookups from the %s query log." },
     logging_off = { summary = "dnsmasq is running but query logging is off.",
-                    fix = { text = "Turn on query logging. This restarts dnsmasq (about 1 s without DNS).", consent = "dns_restart", doc = "dns" } },
+                    fix = { text = "Turn on query logging. This restarts dnsmasq (a few seconds without DNS).", consent = "dns_restart", doc = "dns" } },
     no_dns_source = { summary = "No DNS source found (no dnsmasq query log, no AdGuard Home)." },
     no_dnsmasq = { summary = "dnsmasq is not installed." },
     no_adguard = { summary = "No AdGuard Home answers at the configured address." },

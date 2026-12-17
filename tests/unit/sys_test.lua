@@ -28,6 +28,7 @@ T.test("system files and commands come from the fixture, own files are real", fu
     T.match(sys.sh("iw dev wlan0 info"), "Interface wlan0")
     T.eq(sys.sh("no such command"), "")
     T.eq(sys.readf("/etc/no-such-file"), nil)
+    T.eq(select(2, sys.read_checked("/etc/no-such-file")), "missing")
     T.ok(sys.writef(tmp .. "/run/x.json", "{}")); T.eq(sys.readf(tmp .. "/run/x.json"), "{}")
     T.ok(not sys.writef("/etc/passwd", "x"), "writes outside own dirs are refused")
     T.match(T.readf(tmp .. "/trace"), "write%-refused /etc/passwd")
@@ -81,6 +82,15 @@ T.test("write accounting counts data-dir bytes per file class", function()
     T.same(sys.writes["days/DAY.json"], { n = 1, b = 3 })
     T.eq(sys.written, 8)
   end)
+end)
+
+T.test("run_for: small stdin reaches a pipeline intact and oversized input fails closed", function()
+  sys.setup({})
+  local input = string.rep("a", 1023) .. "\n"
+  local out, why = sys.run_for("cat | cat", 3, input)
+  T.eq(out, input); T.eq(why, nil)
+  out, why = sys.run_for("echo should-not-run", 3, input .. "x")
+  T.eq(out, ""); T.eq(why, "input")
 end)
 
 T.test("run_for: the output, or the command and what it started killed after the time", function()

@@ -183,7 +183,7 @@ function M.new(ctx)
     if cf.owner == "lookout" and cf.enabled == "1" and not (cf.public_stopped == "1" and cf.allow_public ~= "1") and cf.hostname and cf.hostname ~= "" then
       local due = now - (tonumber(cf.checked_at) or 0) >= M.mod("cloudflare").RECHECK_S
       if due and not S:running("cloudflare") then
-        start("verify", "cloudflare", {}, string.format("daily-%d", now))
+        start("verify", "cloudflare", {}, string.format("daily-%.0f", math.floor(now)))
       end
     end
     S:prune(JOBS.PRUNE)

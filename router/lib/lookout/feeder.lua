@@ -90,7 +90,7 @@ local function r1(v) return v and floor(v * 10 + 0.5) / 10 or nil end
 local STA = { "ifname", "radio", "ssid", "band", "channel", "signal", "signal_avg", "noise", "rx_bytes", "tx_bytes", "rx_packets",
               "tx_packets", "tx_retries", "tx_failed", "rx_rate", "tx_rate", "inactive_ms", "connected_s", "standard", "nss", "mcs",
               "width_mhz", "airtime_rx_us", "airtime_tx_us", "src", "mld", "assoc_link" }
-local RADIO = { "id", "phy", "band", "channel", "freq_mhz", "width_mhz", "txpower_dbm", "noise_dbm", "standard", "busy_pct" }
+local RADIO = { "id", "phy", "band", "channel", "freq_mhz", "width_mhz", "txpower_dbm", "noise_dbm", "standard", "busy_pct", "mesh" }
 
 -- "1000F", "100H", 1000 -> 1000
 function M.speed(s)

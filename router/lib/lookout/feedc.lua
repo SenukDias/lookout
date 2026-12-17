@@ -74,7 +74,7 @@ local function radio(r)
   r = tbl(r); if not r then return nil end
   local id = ifname_ok(r.id) and r.id or (ifname_ok(r.phy) and r.phy) or nil
   if not id then return nil end
-  local e = { id = id, phy = ifname_ok(r.phy) and r.phy or nil, band = band(r.band), channel = int(r.channel, 1, 233),
+  local e = { id = id, phy = ifname_ok(r.phy) and r.phy or nil, mesh = r.mesh == true or nil, band = band(r.band), channel = int(r.channel, 1, 233),
               freq_mhz = int(r.freq_mhz, 2400, 71000), width_mhz = int(r.width_mhz, 5, 640), txpower_dbm = int(r.txpower_dbm, -20, 60),
               noise_dbm = int(r.noise_dbm, -127, -1), standard = STDS[r.standard] and r.standard or nil, busy_pct = int(r.busy_pct, 0, 100), bss = {} }
   for _, b in ipairs(tbl(r.bss) or {}) do

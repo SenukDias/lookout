@@ -428,3 +428,20 @@ T.test("libsql: plain-HTTP post raises max_bytes above 512 KB for history restor
   local LS = require "lookout.sync.libsql"
   T.ok(LS.MAX_BYTES and LS.MAX_BYTES >= 2 * 1024 * 1024, "MAX_BYTES >= 2 MiB: " .. tostring(LS.MAX_BYTES))
 end)
+
+T.test("sys._parse_http: rejects empty Transfer-Encoding and skips 1xx interim responses", function()
+  local st, why = sys._parse_http("HTTP/1.1 200 OK\r\nTransfer-Encoding: ,\r\nContent-Length: 2\r\n\r\nok")
+  T.eq(st, nil); T.eq(why, "bad_answer")
+  local st2, why2 = sys._parse_http("HTTP/1.1 200 OK\r\nTransfer-Encoding: \r\n\r\nok")
+  T.eq(st2, nil); T.eq(why2, "bad_answer")
+  local st3, body3 = sys._parse_http("HTTP/1.1 103 Early Hints\r\nLink: </a.js>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+  T.eq(st3, 200); T.eq(body3, "ok")
+end)
+
+T.test("sys.run_for: enforces deadline even after child closes stdout", function()
+  local t0 = sys.mono()
+  local _, why = sys.run_for("exec >/dev/null; sleep 5", 0.25)
+  local dt = sys.mono() - t0
+  T.eq(why, "timeout")
+  T.ok(dt < 1.5, "timeout fired promptly after stdout closed (dt=" .. tostring(dt) .. ")")
+end)

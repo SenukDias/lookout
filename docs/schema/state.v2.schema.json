@@ -25,6 +25,13 @@
     "schema": {
       "const": 2
     },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Running lookout release version (X.Y.Z) read from VERSION when installed; absent in dev/replay."
+    },
     "ts": {
       "$ref": "#/$defs/ts"
     },
@@ -491,6 +498,28 @@
         },
         "apps": {
           "$ref": "#/$defs/count_pair"
+        },
+        "upstream": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "provider": {
+              "enum": [
+                "google",
+                "cloudflare",
+                "isp",
+                "custom"
+              ]
+            },
+            "editable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "provider"
+          ]
         }
       }
     },
@@ -525,6 +554,7 @@
             "null"
           ]
         },
+        "deny": { "type": "array", "items": { "type": "string" } },
         "allow": {
           "type": "array",
           "items": {
@@ -1225,6 +1255,7 @@
         {
           "type": "object",
           "properties": {
+            "category": { "type": "integer", "minimum": 1, "maximum": 99 },
             "name": {
               "type": [
                 "string",
@@ -1326,6 +1357,64 @@
               "type": "null"
             }
           ]
+        },
+        "rates": {
+          "type": "array",
+          "description": "[[name, kind, down_bps, up_bps]] from the last connection scan, biggest first, at most 12; present only while caps.flow_bytes.ok. kind is app, site, or ip (name empty for unnamed IPs)",
+          "items": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "site",
+                  "ip"
+                ]
+              },
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "number",
+                "minimum": 0
+              }
+            ]
+          }
+        },
+        "media": {
+          "type": "array",
+          "description": "recognized apps with an open connection to their dedicated media/download CDN (e.g. nflxvideo.net, googlevideo.com)",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fresh": {
+          "type": "array",
+          "description": "[[name, kind]] apps or sites that opened new connections in the last 2 minutes and are still open",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "app",
+                  "site"
+                ]
+              }
+            ]
+          }
         }
       }
     },
@@ -1376,6 +1465,10 @@
             null
           ],
           "description": "role data only: the storage mode (store.lua)"
+        },
+        "history_days": {
+          "type": "integer",
+          "description": "Effective daily usage retention on the active data store"
         },
         "fallback": {
           "type": [
@@ -1487,6 +1580,10 @@
     "radio": {
       "type": "object",
       "properties": {
+        "mesh": {
+          "type": "boolean",
+          "description": "An active 802.11s interface shares this radio."
+        },
         "id": {
           "type": "string"
         },
@@ -1523,6 +1620,19 @@
             "integer",
             "null"
           ]
+        },
+        "widths_mhz": {
+          "type": "array",
+          "description": "Channel widths supported by this radio's hardware (omitted when unknown).",
+          "items": {
+            "enum": [
+              20,
+              40,
+              80,
+              160,
+              320
+            ]
+          }
         },
         "txpower_dbm": {
           "type": [
@@ -1648,6 +1758,7 @@
         "inactive_ms": {
           "$ref": "#/$defs/bytes"
         },
+        "latency_ms": { "type": "number", "minimum": 0 },
         "connected_s": {
           "$ref": "#/$defs/count"
         },
@@ -1698,9 +1809,13 @@
         }
       }
     },
+    "device_type": {
+      "enum": ["pc", "laptop", "phone", "tablet", "tv", "light", "camera", "speaker", "plug", "climate", "console", "printer", "server", "gw", "iot", "wearable", "vacuum", "appliance", "media", "hub", "sensor", "lock", "network", "storage", "board", "vehicle", "energy", "audio", "reader"]
+    },
     "device": {
       "type": "object",
       "properties": {
+        "device_type": { "$ref": "#/$defs/device_type" },
         "mac": {
           "$ref": "#/$defs/mac"
         },
@@ -1984,6 +2099,7 @@
     "offline": {
       "type": "object",
       "properties": {
+        "device_type": { "$ref": "#/$defs/device_type" },
         "mac": {
           "$ref": "#/$defs/mac"
         },
@@ -2126,7 +2242,7 @@
         },
         "dev": {
           "type": "string",
-          "description": "set up outside lookout: the device it uses (tun0, wg0, tailscale0)"
+          "description": "Network interface for managed or external connections (lkvpn1, tun0, wg0, tailscale0)"
         },
         "why": {
           "enum": ["ts_off", "other_exit", "not_set"],
@@ -2148,6 +2264,10 @@
           "$ref": "#/$defs/ts",
           "description": "when it entered this state (as lookoutd saw it)"
         },
+        "ip4": { "type": "string" },
+        "endpoint": { "type": "string" },
+        "down_bps": { "type": "number", "minimum": 0 },
+        "up_bps": { "type": "number", "minimum": 0 },
         "handshake": {
           "$ref": "#/$defs/ts",
           "description": "WireGuard: the last handshake; absent: none yet"

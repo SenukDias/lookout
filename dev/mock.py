@@ -13,11 +13,15 @@ plus synthetic history, DNS stats, events and flows.
     --no-flows       no conntrack: no live connections, no per-device connections
     --no-flow-bytes  conntrack bytes unusable (hardware offload); airtel already reports this. Devices that are
                      neither on this router's Wi-Fi nor on an access point that shares its devices get no speed
-    --no-adblock     ad blocker not installed      --adguard   ad blocker read-only (AdGuard Home)
+    --no-adblock     ad blocker not installed
     --no-block       device blocking unavailable   --no-capture  packet capture unavailable
     --no-geo         geo database missing (Map)
+    --adguard        read-only ad blocker; detects an existing AdGuard Home. Accepts paired credentials
+                     or both blank; "wrong" password fails. HTTPS names: single label, .lan, .local,
+                     .home.arpa; offline.lan goes offline after connecting, untrusted.lan fails TLS.
     --adguard-mine   the ad blocker is an AdGuard Home lookout installed (writable)
     --adguard-extra  ... that still has the list lookout added before 0.9.10 (with --adguard-mine)
+    --adguard-interrupted an unfinished installation eligible for retry
     --adguard-lowmem the offer to switch, with too little free memory
     --no-adguard     no offer to switch to AdGuard Home (vendor firmware, no room)
     --remote[=state] Settings → Remote access (dev/mock_remote.py): bare --remote is both set up outside
@@ -124,8 +128,13 @@ plus synthetic history, DNS stats, events and flows.
                      its server: quiet.example.net (saved, no handshake), fail-<code>.example.net (that error)
                      While a connection exists, devices[].fwd: the TV's Plex forward (32400), the PS5's ports a
                      game opened by itself (3074, 3478-3479), so the device page and Add devices warn
+    --showcase       every feature at once, all of it healthy: the public demo and the product video. A JioRouter on
+                     OpenWrt with IoT, guest and camera networks, three access points that share their devices (one runs
+                     lookout), joins and leaves as they happen, roaming, a WireGuard VPN and a Tailscale exit node, other
+                     lookouts, cloud sync, remote access and lookout 1.0.1 available (1.0.0 installed); no access point
+                     down, no crash today
   --empty          a brand-new install: no devices, history, events or insights yet (Channels: no neighbours)
-    --perf=tight|pending  Performance: memory nearly full (the ad blocker grew), or no reading yet (the first answer)
+    --perf=tight|pending|gap|restart  Performance: memory nearly full (the ad blocker grew), no reading yet (the first answer), lookout stopped for 10 hours, or restarted twice in the last hour
     --radar=N        Channels: radar hits on 5 GHz this week (default 1; 0: back at the set 160 MHz)
     --radar-min=N    Channels: the last radar hit N minutes ago (default 60; under 30: Restore must wait)
     --read-only-channels  Channels: a router that cannot change channels (no buttons)
@@ -135,7 +144,7 @@ plus synthetic history, DNS stats, events and flows.
     --setup jio|ap|bare|airtel   first run: the dashboard is the setup wizard (www/setup.html) until
                      it is applied; setup code 7kq2m-9xd4w-fpr3t-zh8cn-v6jep2 (dev/mock_setup.py).
                      Without it, /api/setup/* still answers (state complete) for "Run setup again".
-  MOCK_INS=fresh|none, MOCK_WIFI=none, MOCK_LT=none work as before.
+  MOCK_INS=fresh|none|year (365 days on USB), MOCK_WIFI=none, MOCK_LT=none work as before.
 Writes refuse bad arguments as spool.validate does (dev/mock_spool.py). The answers are held to the
 router's by the contract examples (tests/contract/, dev/contract_test.py).
 Sign-in works like api.lua: POST op=login {key} or {handoff} sets an HttpOnly cookie, op=logout
@@ -152,13 +161,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WWW = os.path.join(HERE, '..', 'router', 'www')
 KEY = 'devkey'
 FX = json.load(open(os.path.join(HERE, 'fixture.json')))
-SWITCHES = ['ap-slow', 'ubus', 'no-wifi', 'wired-only', 'no-dns', 'no-flows', 'no-flow-bytes', 'no-adblock', 'adguard', 'adguard-mine', 'adguard-extra', 'adguard-lowmem', 'no-adguard', 'no-block', 'no-capture', 'no-geo', 'remote', 'sites', 'health', 'sync', 'empty', 'queue', 'ap', 'read-only-channels', 'unread-busy', 'no-discovery', 'same-id', 'vlans', 'roams', 'feeder', 'live', 'ap-sibling', 'ap-quiet', 'ap-nearby', 'no-hostapd', 'you-on-ap', 'bridge', 'ap-chain', 'ap-http', 'update', 'vpn']
+SWITCHES = ['ap-slow', 'ubus', 'no-wifi', 'wired-only', 'no-dns', 'no-flows', 'no-flow-bytes', 'no-adblock', 'adguard', 'adguard-mine', 'adguard-extra', 'adguard-lowmem', 'adguard-interrupted', 'no-adguard', 'no-block', 'no-capture', 'no-geo', 'remote', 'sites', 'health', 'sync', 'empty', 'queue', 'ap', 'read-only-channels', 'unread-busy', 'no-discovery', 'same-id', 'vlans', 'roams', 'feeder', 'live', 'ap-sibling', 'ap-quiet', 'ap-nearby', 'no-hostapd', 'you-on-ap', 'bridge', 'ap-chain', 'ap-http', 'update', 'vpn']
 SWITCHES.append('dns-silent')
 OPT = {'device': 'airtel'}
 def configure(argv):
     """Set the switches (a list like ['--device', 'generic', '--no-dns']); returns the port, if one was given."""
     global CONF, APS
-    OPT.clear(); OPT['device'] = 'airtel'; port = None; it = iter(argv); CONF = None; APS = None; dev_given = False
+    OPT.clear(); OPT['device'] = 'airtel'; port = None; CONF = None; APS = None; dev_given = False
+    if '--showcase' in argv: OPT['showcase'] = True
+    it = iter([x for a in argv for x in (SHOWCASE if a == '--showcase' else [a])])
     for a in it:
         if a == '--setup': OPT['setup'] = next(it, 'jio')
         elif a.startswith('--setup='): OPT['setup'] = a.split('=', 1)[1]
@@ -203,6 +214,8 @@ def configure(argv):
     VPN[0] = mock_vpn.Vpn(OPT.get('vpn'), 'ap_mode' if OPT.get('ap') else 'needs_nftables' if OPT['device'] == 'airtel' else None, bool(OPT.get('empty')))
     SETUP[0] = mock_setup.Setup(OPT.get('setup') or ('airtel' if OPT['device'] == 'airtel' else 'jio'), bool(OPT.get('setup')))
     return port
+SHOWCASE = ['--device', 'generic', '--vlans', '--aps=3', '--ubus', '--feeder', '--live', '--roams', '--vpn=exit',
+            '--nodes=3', '--sync', '--update=available@1.0.1', '--remote=running']
 SETUP = [None]
 REMOTE = [None]
 VPN = [None]   # dev/mock_vpn.py: connections, the devices on them, setup jobs
@@ -212,6 +225,8 @@ HOMEORG = lambda: 'Airtel' if OPT['device'] == 'airtel' else 'Example Fibre'   #
 rnd = random.Random(7)
 T0 = time.time()
 names, blocked, caps = {}, {}, {}
+device_icons = {}
+device_types = {}
 private_devices, erased_devices = set(), set()
 DOMS = {
  '192.168.1.11': [('cache8-del1.steamcontent.com', 420), ('api.steampowered.com', 80), ('gateway.discord.gg', 40), ('www.msftconnecttest.com', 6)],
@@ -581,8 +596,8 @@ def seed_aps():
     APS = []; n = min(8, int(OPT.get('aps') or 0))
     for i in range(n):
         name, m, ip, ms = AP_SEED[i] if i < len(AP_SEED) else ('Access point %d' % (i + 1), '02:5a:11:3c:00:%02x' % (0x21 + i), '192.168.1.%d' % (230 + i), 2.0 + i)
-        down = n >= 2 and i == n - 1
-        role = ('down' if down else UBUS_ROLE[i] if i < len(UBUS_ROLE) else None) if OPT.get('ubus') and not OPT.get('ap') else None
+        down = n >= 2 and i == n - 1 and not OPT.get('showcase')
+        role = ('down' if down else 'ok' if OPT.get('showcase') else UBUS_ROLE[i] if i < len(UBUS_ROLE) else None) if OPT.get('ubus') and not OPT.get('ap') else None
         via = None; flash = 'big' if i == 0 else None
         if OPT.get('feeder') and not OPT.get('ap') and not down and i in (1, 4):   # --feeder: lookout runs on these two
             via = 'lookout'; role = 'ok' if i == 1 else 'old'; flash = 'nand' if i == 1 else None
@@ -1113,8 +1128,23 @@ def state():
         d['dns'] = {'apps': sorted([[n, v] for n, v in a.items()], key=lambda x: -x[1]), 'blocked_today': rnd.randint(0, 40) if AB['on'] else 0}
         if FEATURES['per_device_domains']: d['dns']['domains'] = [[n, v] for n, v in doms]
         ua = [[n, rnd.randint(1, 6) if i < 2 else 0, int(t - (0 if i < 2 else rnd.randint(30, 500))), 0] for i, (n, _) in enumerate(d['dns']['apps'])]
-        d['using'] = {'apps': ua if flows_ok else [], 'sites': [['warp.dev', 3], ['akadns.net', 1]] if ip == '192.168.1.5' and flows_ok else [], 'ips': rnd.randint(0, 20) if flows_ok else None,
+        usites = [['warp.dev', 3], ['akadns.net', 1]] if ip == '192.168.1.5' and flows_ok else []
+        umedia = sorted({appof(dom) for dom, _ in doms if any(dom.endswith(s) for s in ('googlevideo.com', 'nflxvideo.net', 'steamcontent.com', 'tb-cdn.pw'))} - {None})
+        d['using'] = {'apps': ua if flows_ok else [], 'sites': usites, 'ips': rnd.randint(0, 20) if flows_ok else None,
                       'p2p': [6881, 84] if ip == '192.168.1.11' and flows_ok else None, 'cast': None, 'castto': None}
+        if flows_ok:
+            d['using']['media'] = umedia
+            if c['flow_bytes']['ok'] and d['down_bps'] and ua:
+                open_apps = [x[0] for x in ua if x[1] > 0]
+                if open_apps:
+                    lead_dn = int(d['down_bps'] * 0.85)
+                    rates = [[open_apps[0], 'app', lead_dn, int((d['up_bps'] or 0) * 0.5)]]
+                    if len(open_apps) > 1 and d['down_bps'] * 0.1 >= 8000:
+                        rates.append([open_apps[1], 'app', int(d['down_bps'] * 0.1), int((d['up_bps'] or 0) * 0.2)])
+                    if usites and d['down_bps'] * 0.05 >= 8000:
+                        rates.append([usites[0][0], 'site', int(d['down_bps'] * 0.05), 4000])
+                    d['using']['rates'] = rates
+        if d.get('link'): d['link']['latency_ms'] = 1 + len(d.get('flows', [])) % 9
         if not flows_ok: d['flows'] = []
         elif not c['flow_bytes']['ok']: d['flows'] = [f[:3] + [None] + f[4:] for f in d['flows']]
         if ip in MDNS and c['mdns']['ok']: d['mdns'] = MDNS[ip]
@@ -1138,6 +1168,7 @@ def state():
     else:
         s['history'] = dict(HIST); s['history']['totals'] = TOT
     s['dns'] = {'source': 'dnsmasq', 'logging': logging,
+                'upstream': {'provider': DNS_UP['provider'], 'editable': OPT.get('adguard') is None},
                 'today': {'queries': 18402 + int(t - T0), 'cached': 9100, 'forwarded': 6200, 'failed': 12, 'blocked': 1873 if AB['on'] else 0} if logging else
                          {'queries': None, 'cached': None, 'forwarded': None, 'failed': None, 'blocked': None},
                 'apps': sorted([[k, v] for k, v in apps.items()], key=lambda x: -x[1])}
@@ -1146,8 +1177,14 @@ def state():
         dom = rnd.choice(DOMS[d['ip4']])[0]
         FEED.append([int(t), d['ip4'], dom, 'tcp' if rnd.random() < .8 else 'udp', 443, rnd.randint(500, 9_000_000)]); del FEED[:-80]
     s['feed'] = [] if not flows_ok else [f[:5] + [f[5] if c['flow_bytes']['ok'] else None] for f in FEED]
-    s['days'] = [] if empty else ['2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05']
-    s['events'] = [] if empty else [e for e in EVENTS if OPT['device'] == 'airtel' or e[2] not in ('ssh',)]
+    for store in s['router'].get('storage', []):
+        if store['role'] == 'data':
+            store['history_days'] = 31
+            if os.environ.get('MOCK_INS') == 'year':
+                store.update(mode='usb', tier='usb', path='/mnt/sda1/lookout', history_days=365,
+                             total_bytes=32000000000, free_bytes=28400000000)
+    s['days'] = [] if empty else [time.strftime('%Y-%m-%d', time.localtime(time.time() - i * 86400)) for i in range(364 if os.environ.get('MOCK_INS') == 'year' else 6, -1, -1)]
+    s['events'] = [] if empty else [e for e in EVENTS if (OPT['device'] == 'airtel' or e[2] not in ('ssh',)) and not (OPT.get('showcase') and e[2] == 'crash')]
     if c['adblock']['ok']: s['adblock'] = adstate()
     else: s.pop('adblock', None)
     # per-app bytes (phase 8): only while the connection counters are measured usable
@@ -1184,6 +1221,9 @@ def state():
             if d['mac'] in private_devices: d['private'] = True
             for k in ('first_seen', 'last_seen', 'left_at', 'left_why', 'act', 'sig_hist', 'spark_down_mbps', 'dns', 'flows', 'using', 'app_bytes', 'roams', 'roams_today', 'roam_sig'):
                 d.pop(k, None)
+    for d in s['devices'] + s['offline']:
+        if d.get('private'): d.pop('device_type', None)
+        elif d['mac'] in device_types: d['device_type'] = device_types[d['mac']]
     return s
 def live_feed(s):
     """--live: what the live join/leave feed adds besides nodes[].live (aplive.lua): a short drop-out on the first
@@ -1200,7 +1240,8 @@ def live_feed(s):
         o['left_at'], o['left_why'] = o['last_seen'] - 20, 'left'   # (listed DROP_S after the leave)
         s['events'] = sorted(s['events'] + [[o['left_at'] + 20, o['mac'], 'leave', 'Disconnected from Wi-Fi. The device ended the connection.']])
 OFFLINE = [{'mac': 'f8:ab:05:17:44:94', 'ip4': '192.168.1.7', 'ago': 5400}, {'mac': '60:32:b1:18:25:30', 'ip4': '192.168.1.3', 'ago': 20000}]
-AB = {'on': False, 'since': 0, 'allow': ['spclient.wg.spotify.com']}
+AB = {'on': False, 'deny': [], 'since': 0, 'allow': ['spclient.wg.spotify.com']}
+DNS_UP = {'provider': 'cloudflare'}
 ABTOP = [['googleads.g.doubleclick.net', 412], ['app-measurement.com', 298], ['graph.facebook.com', 0], ['ads.mopub.com', 141], ['analytics.tiktok.com', 96], ['securepubads.g.doubleclick.net', 77], ['data.mistat.xiaomi.com', 61]]
 def adstate():
     managed = OPT.get('adguard') is None
@@ -1208,21 +1249,52 @@ def adstate():
     on = AB['on'] or not managed or mine; busy = on and time.time() - AB['since'] < 4 and not mine
     top = [x for x in ABTOP if x[1] and x[0] not in AB['allow']]
     s = {'on': on, 'managed': managed, 'busy': busy, 'count': 0 if busy or not on else ((290542 if OPT.get('adguard-extra') else 202849) if mine else 80608) - len(AB['allow']), 'updated': int(time.time() - 3 * 3600),
-         'blocked_today': 1873 if on and not busy else 0, 'top': top if on and not busy else [], 'allow': AB['allow'] if managed else [], 'msg': None,
+         'blocked_today': 1873 if on and not busy else 0, 'top': top if on and not busy else [], 'deny': AB['deny'], 'allow': AB['allow'] if managed else [], 'msg': None,
          'link': 'http://192.168.1.1:3000' if mine or not managed else None}
     if mine or not managed: s['engine'] = 'adguard'
     if mine:
         s['lists'] = ['AdGuard DNS filter'] + (['StevenBlack Unified'] if OPT.get('adguard-extra') else [])
         s['extra_list'] = bool(OPT.get('adguard-extra')); s['rss_bytes'] = (131 if OPT.get('adguard-extra') else 82) * 1048576
-    if not mine and managed and not OPT.get('no-adguard'):
+    if not mine and managed and not OPT.get('no-adguard') and not OPT.get('adguard-url'):
         low = bool(OPT.get('adguard-lowmem'))
         s['adguard'] = {'can': not low, 'why': 'memory' if low else None, 'download_bytes': 11706936, 'installed_bytes': 33761293, 'free_bytes': 106325606,
                         'mem_bytes': 80 * 1048576, 'mem_free_bytes': (71 if low else 178) * 1048576, 'mem_need_bytes': 120 * 1048576}
     return s
-WRITES = ('rename', 'block', 'unblock', 'device_privacy', 'erase_history', 'capture', 'adblock', 'adblock_update', 'adblock_allow', 'wifi_save', 'wifi_del',
-          'features', 'sync_apply', 'sync_remove', 'sync_test', 'chan_set', 'peer_confirm', 'ap_add', 'ap_rename', 'ap_addr', 'ap_remove',
+def adguard_connection(a):
+    action = a['action']
+    if OPT.get('ap') or OPT.get('adguard-mine'):
+        if action != 'status': return 400, {'error': 'adguard_unsupported'}
+        return 200, {'ok': True, 'state': 'unsupported' if OPT.get('ap') else 'managed'}
+    if action == 'connect':
+        failed = {k: v for k, v in OPT.get('adguard-failed', {}).items() if v['until'] > time.time()}
+        count = failed.get(a['url'], {}).get('count', 0)
+        if count >= 3 or (not count and len(failed) >= 8): return 400, {'error': 'adguard_wait'}
+        if a['wrong']:
+            failed[a['url']] = dict(count=count + 1, until=time.time() + 900)
+            OPT['adguard-failed'] = failed
+            return 400, {'error': 'adguard_wait' if count >= 2 else 'adguard_auth'}
+        if urlparse(a['url']).hostname == 'untrusted.lan': return 400, {'error': 'adguard_tls'}
+        OPT.pop('adguard-failed', None)
+        OPT['adguard-url'] = a['url']
+    elif action == 'disconnect':
+        OPT.pop('adguard-failed', None)
+        OPT.pop('adguard-url', None)
+    url = OPT.get('adguard-url')
+    if url:
+        if action == 'status' and urlparse(url).hostname == 'expired.lan':
+            return 200, {'ok': True, 'state': 'unavailable', 'url': url, 'reason': 'adguard_auth'}
+        if action == 'status' and urlparse(url).hostname == 'offline.lan':
+            return 200, {'ok': True, 'state': 'unavailable', 'url': url, 'reason': 'adguard_unreachable'}
+        return 200, {'ok': True, 'state': 'connected', 'url': url, 'version': 'v0.107.60',
+                     'protection': True, 'filtering': True, 'rules': adstate()['count'] if OPT.get('adguard') else 202849, 'lists': 1}
+    if OPT.get('adguard-interrupted'): return 200, {'ok': True, 'state': 'interrupted', 'retry': True}
+    if OPT.get('adguard'): return 200, {'ok': True, 'state': 'detected', 'url': 'http://127.0.0.1:3000'}
+    return 200, {'ok': True, 'state': 'absent'}
+
+WRITES = ('adguard_connection', 'rename', 'block', 'unblock', 'device_privacy', 'erase_history', 'capture', 'adblock', 'adblock_update', 'adblock_allow', 'adblock_deny', 'reset_all', 'wifi_save', 'wifi_del',
+          'features', 'sync_client', 'sync_apply', 'sync_remove', 'sync_test', 'chan_set', 'peer_confirm', 'ap_add', 'ap_rename', 'ap_addr', 'ap_remove',
           'ap_setup', 'ap_check', 'ap_probe', 'ap_unlink', 'ap_pair', 'feed_pair', 'feed_unpair',
-          'geo_update', 'adguard_install', 'adguard_remove', 'adguard_login', 'update_check', 'update_install', 'adguard_drop_list',
+          'geo_update', 'adguard_install', 'adguard_remove', 'adguard_login', 'update_check', 'update_install', 'adguard_drop_list', 'dns_provider',
           'vpn_device', 'vpn_conn', 'vpn_apply', 'vpn_job', 'vpn_keygen', 'vpn_adopt')
 def write(op, a):
     """(status, body) of a write whose arguments passed mock_spool.validate (actions.lua's answers)."""
@@ -1242,8 +1314,11 @@ def write(op, a):
     if op == 'geo_update': OPT['no-geo'] = None; return 200, {'ok': True}
     if op == 'update_check': return mock_update.check()   # dev/mock_update.py
     if op == 'update_install': return mock_update.install()
+    if op == 'adguard_connection': return adguard_connection(a)
     if op == 'adguard_install':
-        if OPT.get('no-adguard') or OPT.get('adguard'): return 400, {'error': 'adguard_flash'}
+        if OPT.get('adguard-url') or OPT.get('adguard'): return 400, {'error': 'adguard_configured'}
+        if OPT.get('no-adguard'): return 400, {'error': 'adguard_flash'}
+        OPT.pop('adguard-interrupted', None)
         time.sleep(2); OPT['adguard-mine'] = True; AB['on'] = True; return 200, {'ok': True, 'user': 'lookout', 'link': 'http://192.168.1.1:3000'}
     if op == 'adguard_remove':
         if not OPT.get('adguard-mine'): return 400, {'error': 'adguard_not_managed'}
@@ -1254,9 +1329,21 @@ def write(op, a):
     if op == 'adguard_login':
         if not OPT.get('adguard-mine'): return 400, {'error': 'adguard_not_managed'}
         return 200, {'ok': True, 'user': 'lookout', 'pass': 'mock-password-not-real', 'link': 'http://192.168.1.1:3000'}
+    if op == 'dns_provider':
+        if OPT.get('ap'): return 400, {'error': 'this is an access point: the main router does that'}
+        if OPT.get('adguard'): return 400, {'error': 'dns_adguard_readonly'}
+        DNS_UP['provider'] = a['provider']
+        return 200, {'ok': True, 'provider': DNS_UP['provider']}
     if op.startswith('adblock') and OPT.get('adguard'): return 400, {'error': 'the ad blocker is managed by AdGuard Home'}
     if op == 'adblock': AB['on'] = a['on']; AB['since'] = time.time(); return 200, {'ok': True, 'on': AB['on']}
     if op == 'adblock_update': return 200, {'ok': True}
+    if op == 'reset_all':
+        erased_devices.update(x['mac'] for x in FX['devices'] + FX.get('offline', []))
+        return 200, {'ok': True}
+    if op == 'adblock_deny':
+        d = a['domain']
+        AB['deny'] = [x for x in AB['deny'] if x != d] + ([d] if a.get('block', True) else [])
+        return 200, {'ok': True}
     if op == 'adblock_allow':
         d = a['domain']; AB['allow'] = [x for x in AB['allow'] if x != d] + ([d] if a.get('allow', True) else []); return 200, {'ok': True}
     m = a['mac']
@@ -1267,7 +1354,17 @@ def write(op, a):
     if op == 'erase_history':
         erased_devices.add(m)
         return 200, {'ok': True}
-    if op == 'rename': names[m] = a.get('name') or None; return 200, {'ok': True, 'name': a.get('name', '')}
+    if op == 'rename':
+        if 'icon' in a:
+            if a['icon']:
+                if sum(len(v) for k, v in device_icons.items() if k != m) + len(a['icon']) > 256 * 1024:
+                    return 400, {'error': 'icons_full'}
+                device_icons[m] = a['icon']
+            else: device_icons.pop(m, None)
+        names[m] = a.get('name') or None
+        if a.get('device_type') == 'auto': device_types.pop(m, None)
+        elif a.get('device_type'): device_types[m] = a['device_type']
+        return 200, {'ok': True, 'name': a.get('name', '')}
     if op in ('block', 'unblock') and OPT.get('no-block'): return 400, {'error': 'blocking is not available on this router'}
     if op == 'capture' and OPT.get('no-capture'): return 400, {'error': 'tcpdump is not installed'}
     # without an address only a router that reads every network captures (by MAC); the vendor firmware and an access point refuse
@@ -1344,9 +1441,12 @@ class H(SimpleHTTPRequestHandler):
             if not re.fullmatch(r'[A-Za-z0-9-]{1,64}', i): return self.j(400, {'error': 'id'})
             r = mock_spool.result(i)
             return self.j(*r) if r else self.j(202, {'queued': i})
+        if op == 'device_icons':
+            if method != 'GET': return self.j(405, {'error': 'GET'})
+            return self.j(200, {'icons': device_icons})
         if op == 'state':   # api.lua adds the device that asks
             doc = json.load(open(OPT['state'])) if OPT.get('state') else state()
-            return self.j(200, doc | {'you': {'ip': '192.168.1.15', 'mac': '7e:29:99:fd:af:e5'}})
+            return self.j(200, doc | {'you': {'ip': '192.168.1.9', 'mac': '7e:29:99:fd:af:e5'}})
         if op == 'wifi': return self.j(200, wifi(op, {}))
         if op == 'update':   # lib/lookout/update.lua view() of the last check (dev/mock_update.py)
             if method != 'GET': return self.j(405, {'error': 'GET'})
@@ -1365,15 +1465,28 @@ class H(SimpleHTTPRequestHandler):
                 H = LT.get('h') or LT.setdefault('h', ins(200, 30)); time.sleep(.4)
                 answer = (200, {'days': {k: v for k, v in H['days'].items() if k >= f}, 'out': []})
             return self.j(202, {'queued': mock_spool.submit(answer)}) if OPT.get('queue') else self.j(*answer)
-        if op in ('sync', 'history_hello'): return self.j(*mock_sync.route(op, {}, FEATURES, len(FX['devices'])))
+        if op in ('sync', 'history_hello'): return self.j(*mock_sync.route(op, {'known_client': q.get('known_client', [''])[0]}, FEATURES, len(FX['devices'])))
         if op == 'remote':   # lib/lookout/remote_status.lua: read only
             if not OPT.get('remote'): return self.j(200, {'managed': False, 'tailscale': {'installed': False, 'running': False}, 'cloudflare': {'installed': False, 'running': False}})
             return self.j(200, {'managed': False,
                 'tailscale': {'installed': True, 'running': True, 'rss_kb': 24576, 'state': 'Running', 'version': '1.80.3', 'name': 'home-router.tail1234.ts.net', 'ip4': '100.101.102.103'},
                 'cloudflare': {'installed': True, 'running': True, 'rss_kb': 30112, 'connections': 4, 'version': '2025.1.0'}})
-        if op == 'ins':
+        if op in ('ins', 'ins_archive'):
+            archive = op == 'ins_archive'
+            start = q.get('from', [''])[0]
+            if archive and not re.fullmatch(r'\d{4}-\d\d-\d\d', start): return self.j(400, {'error': 'from=YYYY-MM-DD'})
+            year = os.environ.get('MOCK_INS') == 'year'
+            if archive and not year: return self.j(503, {'error': 'storage_read'})
             if os.environ.get('MOCK_INS') == 'none' or OPT.get('empty'): return self.j(404, {'error': 'no insights yet'})
-            o = ins()
+            if archive:
+                if 'usb' not in LT: LT['usb'] = ins(365, 33)['days']
+                days = LT['usb']
+                keys = sorted(k for k in days if k >= start)
+                o = {'days': {k: days[k] for k in keys[:31]}, 'out': []}
+                if len(keys) > 31: o['next'] = keys[31]
+            else:
+                o = ins()
+                if year: o.update(local_days=365, archive=True)
             for m in erased_devices:
                 for d in o['days'].values():
                     d.get('dev', {}).pop(m, None)
@@ -1398,6 +1511,11 @@ class H(SimpleHTTPRequestHandler):
                     ap = appof(k)
                     if ap: app[ap] = app.get(ap, 0) + v * r.randint(5, 40)
                 dev[x['mac']] = {'b': int(r.random() * 9e9), 'q': r.randint(50, 9000), 'dom': {k: v * r.randint(5, 40) for k, v in doms} if FEATURES['per_device_domains'] else {}, 'app': app}
+                rec = dev[x['mac']]
+                if app: rec['ab'] = {name: queries * 12000 for name, queries in app.items()}
+                if FEATURES['per_device_domains'] and doms:
+                    ts = min(int(time.time()) - 60, int(time.mktime(time.strptime(d, '%Y-%m-%d'))) + 43200)
+                    rec['flw'] = [[ts - i * 90, appof(k) or '', k, '203.0.113.' + str(i + 1), 'tcp', 443, v * 5000, v * 400] for i, (k, v) in enumerate(doms[:10])]
             if d != '2026-12-03':
                 dev['f8:ab:05:17:44:94'] = {'b': 12_000_000, 'q': 40, 'dom': [], 'app': []}
             if d == '2026-12-04':

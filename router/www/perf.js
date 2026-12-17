@@ -8,7 +8,7 @@
 (() => {
 const L = window.LK; if (!L) return;
 const { $, esc, arr, obj, plural, SI } = window.LOOKOUT_KIT, { call, say } = window.LOOKOUT_CALL;
-const P = { data: null, at: 0, busy: false, err: '', range: 'h', sort: 'cpu', open: null, hi: null };
+const P = { data: null, at: 0, rev: null, busy: false, err: '', range: 'h', sort: 'cpu', open: null, hi: null };
 const put = (id, h) => { const el = $(id); if (el && el.__h !== h) { el.innerHTML = h; el.__h = h; } };
 const num = v => typeof v === 'number' && isFinite(v);
 // memory the way Home counts it (kB / 1000), so the two pages agree
@@ -55,16 +55,25 @@ const sw = id => `<i class="psw" style="background:${col(id)}" aria-hidden="true
 /* ---------- data ---------- */
 async function poll() {
   if (P.busy) return; P.busy = true;
-  try { P.data = await call('x', 'perf'); P.err = ''; }
+  try {
+    const j = await call('x', 'perf', null, null, { rev: P.data ? P.rev : null, onRev: r => { P.rev = r; } });
+    if (j !== null) P.data = j;
+    P.err = '';
+  }
   catch (f) { if (f.kind !== 'auth') P.err = say(f); }
   P.busy = false; P.at = Date.now(); paint();
 }
 const doc = () => obj(P.data);
 // the history's shares come in tenths of a percent (123 is 12.3%)
 const tenths = a => arr(a).map(v => (+v || 0) / 10);
-const hist = () => { const h = obj(obj(doc().hist)[P.range]), g = {};
-  for (const [id, a] of Object.entries(obj(h.g))) g[id] = tenths(a);
-  return { sec: +h.sec || (P.range === 'h' ? 60 : 300), t: arr(h.t), cpu: tenths(h.cpu), mem: arr(h.mem), g }; };
+// the history covers the range up to the router's last reading: readings older than that (kept from
+// before lookout stopped for a while) drop out, so the axis always spans one hour or one day
+const SPAN = { h: 3600, d: 86400 };
+const hist = () => { const h = obj(obj(doc().hist)[P.range]), g = {}, sec = +h.sec || (P.range === 'h' ? 60 : 300), t = arr(h.t);
+  const end = Math.max(+doc().t || 0, t.length ? +t[t.length - 1] + sec : 0), t0 = end - SPAN[P.range];
+  const keep = a => arr(a).filter((v, i) => +t[i] + sec > t0);
+  for (const [id, a] of Object.entries(obj(h.g))) g[id] = tenths(keep(a));
+  return { sec, t0, t1: end, t: keep(t), cpu: tenths(keep(h.cpu)), mem: keep(h.mem), g }; };
 // a group's value in one bucket (0 when it had none)
 const gv = (h, id, i) => +(arr(h.g[id])[i]) || 0;
 // the named services drawn in their own colour: a service that stayed under 0.5% the whole range joins Other services
@@ -98,21 +107,40 @@ function notice(d) {
     <button class="btn2 ghost" data-pfs="mem" data-pfgo>See what uses it</button></div>`;
 }
 
+function readings(d) {
+  const m = obj(d.mem), s = obj(d.cpu_split);
+  const cpu = [...arr(d.cpu_cores).map((value, i) => [`Core ${i + 1}`, value]),
+    ['Programs', s.user], ['System', s.sys], ['Interrupts', s.irq], ['Idle', s.idle], ['Interrupts per second', d.intr_s, n => n.toLocaleString()]];
+  const mem = [['Available', m.avail], ['Free', m.free], ['Buffers', m.buffers], ['Cached', m.cached],
+    ['Kernel objects', m.slab], ['Reclaimable', m.sreclaim], ['Non-reclaimable', m.sunreclaim]];
+  if (m.swap_total > 0 && num(m.swap_free)) mem.push(['Swap used', m.swap_total - m.swap_free]);
+  const items = [], buttons = [];
+  for (const [key, title, rows, format] of [['cpu', 'Processor details', cpu, pct], ['mem', 'Memory details', mem, mb]]) {
+    const cells = rows.filter(([, value]) => num(value)).map(([label, value, fmt]) =>
+      `<div><dt>${label}</dt><dd>${(fmt || format)(value)}</dd></div>`);
+    if (!cells.length) continue;
+    if (P.readings === key) items.push(...cells);
+    buttons.push(`<button class="btn2 ghost" data-pfd="${key}" aria-expanded="${P.readings === key}" aria-controls="pfReadings">${title}<svg class="li" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>`);
+  }
+  return buttons.length ? `<div class="pfdetails">${buttons.join('')}<dl id="pfReadings"${items.length ? '' : ' hidden'}>${items.join('')}</dl></div>` : '';
+}
+
 function top(d, h) {
   const m = obj(d.mem), used = num(m.total) && num(m.avail) ? m.total - m.avail : null, ld = arr(d.load), cores = +d.cores || null;
   const peak = h.cpu.length ? Math.max(...h.cpu) : null;
-  // the hour is by minute, the day by 5 minutes: say which, so the two peaks never look like a contradiction
-  const pk = num(peak) ? (P.range === 'h' ? `peak ${Math.round(peak)}% ${RANGE.h}` : `busiest 5 minutes ${Math.round(peak)}%`) : '';
+  // the history is by minute (the day by 5 minutes) while the big number is the last few seconds: say which,
+  // so a busy moment now above the busiest minute never looks like a contradiction
+  const pk = num(peak) ? (P.range === 'h' ? `busiest minute ${Math.round(peak)}%` : `busiest 5 minutes ${Math.round(peak)}%`) : '';
   const load = ld.length ? `<span tabindex="0" data-tip="${esc(`Work waiting for the processor, averaged over 1, 5 and 15 minutes: ${ld.map(x => (+x).toFixed(2)).join(', ')}.${cores ? ` Above ${cores} means work is queueing.` : ''}`)}">load ${(+ld[0]).toFixed(2)}</span>` : '';
   const stats = [
     `<div><span class="k">Processor</span><div class="v"><span class="xbig">${num(d.cpu_pct) ? Math.round(d.cpu_pct) : '—'}</span>${num(d.cpu_pct) ? '<span class="u t">%</span>' : ''}</div><span class="note">${[cores ? plural(cores, 'core') : '', load, pk].filter(Boolean).join(' · ')}</span></div>`,
     `<div><span class="k">Memory used</span><div class="v"><span class="xbig">${used == null ? '—' : mbn(used)}</span>${used == null ? '' : `<span class="u">${unit(used)}</span><span class="n">of ${mb(m.total)}</span>`}</div><span class="note">${num(m.avail) ? `${mb(m.avail)} available` : ''}</span></div>`,
-    num(d.temp_c) ? `<div><span class="k">Temperature</span><div class="v"><span class="xbig">${Math.round(d.temp_c)}</span><span class="u t">°C</span></div><span class="note">Processor</span></div>` : ''].filter(Boolean);
+    num(d.temp_c) ? `<div><span class="k">Temperature</span><div class="v"><span class="xbig">${Math.round(d.temp_c)}</span><span class="u t">°C</span></div><span class="note">Highest reading</span></div>` : ''].filter(Boolean);
   const ids = shown(h), oth = others(h).length || arr(d.groups).some(g => !SLOT[g.id]);
   const legend = ids.map(id => `<span>${sw(id)}${esc(name(id))}</span>`).join('') + (oth ? `<span>${sw('sys')}Other services</span>` : '');
   const enough = h.t.length >= 2;
   return card('pftop', `<div class="th"><h2>Processor and memory</h2><div class="r chips" role="group" aria-label="Time range">${[['h', 'Last hour'], ['d', 'Last 24 hours']].map(([k, l]) => `<button class="chip${P.range === k ? ' on' : ''}" data-pfr="${k}" aria-pressed="${P.range === k}">${l}</button>`).join('')}</div></div>
-    <div class="pfnow">${stats.join('')}</div>
+    <div class="pfnow">${stats.join('')}</div>${readings(d)}
     ${enough ? `<div><div class="pfck"><b>Processor by service</b><span class="note">share of the whole processor</span><div class="pflg">${legend}</div></div><div class="pfplot" id="pfCpu"></div></div>
     <div><div class="pfck"><b>Memory used</b><span class="note">dashed line: all ${mb(m.total || 0)}</span></div><div class="pfplot" id="pfMem"></div></div>`
     : `<div class="inset pfnone">${SI.off}<div>The charts fill in as the ${L.box()} keeps readings: the first points within ${P.range === 'h' ? 'two minutes' : 'ten minutes'}.</div></div>`}`);
@@ -179,19 +207,39 @@ function peaks(h) {
 const PAD = { r: 52, t: 10, b: 22 };
 function frame(h, el, ht) {
   const w = el.clientWidth || 600, iw = w - PAD.r, ih = ht - PAD.t - PAD.b, sec = h.sec;
-  const t0 = h.t[0], t1 = h.t[h.t.length - 1] + sec, x = t => (t - t0) / Math.max(1, t1 - t0) * iw;
+  const { t0, t1 } = h, x = t => (t - t0) / Math.max(1, t1 - t0) * iw;
   return { w, ht, iw, ih, sec, t0, t1, x };
 }
 // contiguous runs of buckets: a gap (lookout stopped) leaves the chart empty there
 function runs(h) { const out = []; let cur = [];
   h.t.forEach((t, i) => { if (cur.length && t - h.t[cur[cur.length - 1]] > h.sec * 1.5) { out.push(cur); cur = []; } cur.push(i); }); if (cur.length) out.push(cur); return out; }
+// time labels on whole quarter hours (or whole 3 or 6 hours), never closer than a label's width
 function xticks(f) {
-  const step = P.range === 'h' ? 900 : 6 * 3600, off = new Date().getTimezoneOffset() * 60;
-  let out = '';
-  for (let t = Math.ceil((f.t0 - off) / step) * step + off; t <= f.t1 - f.sec; t += step) {
-    const x = f.x(t); if (x < 24 || x > f.iw - 24) continue;
-    out += `<text class="tk" x="${x.toFixed(1)}" y="${f.ht - 5}" text-anchor="middle">${clock(t, true)}</text>`;
+  const step = P.range === 'h' ? (f.iw < 420 ? 1800 : 900) : (f.iw < 640 ? 6 : 3) * 3600, off = new Date().getTimezoneOffset() * 60;
+  let out = '', last = -1e9;
+  for (let t = Math.ceil((f.t0 - off) / step) * step + off; t <= f.t1; t += step) {
+    const x = f.x(t); if (x < 30 || x > f.iw - 30 || x - last < 72) continue;
+    last = x; out += `<text class="tk" x="${x.toFixed(1)}" y="${f.ht - 5}" text-anchor="middle">${clock(t, true)}</text>`;
   }
+  return out;
+}
+// the stretches with no readings (lookout was not running, or had just restarted): between two runs,
+// and before the first reading when the range starts earlier. [from, to] in seconds.
+function holes(h) {
+  const rs = runs(h), out = [];
+  if (h.t.length && h.t[0] - h.t0 > h.sec * 1.5) out.push([h.t0, h.t[0]]);
+  for (let k = 1; k < rs.length; k++) out.push([h.t[rs[k - 1][rs[k - 1].length - 1]] + h.sec, h.t[rs[k][0]]]);
+  return out;
+}
+// every stretch is shaded on both charts and named on the processor chart where the words fit;
+// pointing at one, however narrow, says when it was
+function shade(f, h) {
+  return holes(h).map(([p, q]) => `<rect class="hole" x="${f.x(p).toFixed(1)}" y="${PAD.t}" width="${Math.max(1, f.x(q) - f.x(p)).toFixed(1)}" height="${f.ih}"/>`).join('');
+}
+function gaps(f, h) {
+  let out = '';
+  for (const [a, b] of holes(h).map(([p, q]) => [f.x(p), f.x(q)]))
+    if (b - a >= 76) out += `<text class="gap" x="${((a + b) / 2).toFixed(1)}" y="${(PAD.t + f.ih / 2 + 4).toFixed(1)}" text-anchor="middle">No readings</text>`;
   return out;
 }
 // a run's outline: flat across each bucket's middle, out to the run's two edges
@@ -204,6 +252,7 @@ function charts(h) {
   const yc = v => PAD.t + fc.ih - Math.min(v, ymax) / ymax * fc.ih;
   let s = '';
   for (let v = 0, step = ymax === 25 ? 5 : ymax === 50 ? 10 : 25; v <= ymax; v += step) { s += `<line class="gl" x1="0" x2="${fc.iw}" y1="${yc(v)}" y2="${yc(v)}"/><text class="tk" x="${fc.w - 2}" y="${yc(v) + 4}" text-anchor="end">${v}%</text>`; }
+  s += shade(fc, h);
   // stacked bands bottom-up: the named services shown, then everything else
   const series = [...shown(h).map(id => ({ id, at: i => gv(h, id, i) })), { id: 'sys', at: i => otherAt(h, i) }];
   for (const run of runs(h)) {
@@ -218,13 +267,14 @@ function charts(h) {
   const pi = h.cpu.indexOf(Math.max(...h.cpu)), px = fc.x(h.t[pi] + h.sec / 2), py = yc(h.cpu[pi]);
   s += `<circle class="pk" cx="${px}" cy="${py}" r="3.5"/><text class="pkl" x="${Math.min(fc.iw - 16, Math.max(16, px))}" y="${Math.max(10, py - 8)}" text-anchor="middle">${pct(h.cpu[pi])}</text>`;
   const span = P.range === 'h' ? 'the last hour' : 'the last 24 hours';
-  ce.innerHTML = `<svg width="${fc.w}" height="${fc.ht}" role="img" aria-label="Processor use by service over ${span}, peak ${pct(h.cpu[pi])}. The Services list gives the same numbers.">${s}${xticks(fc)}<line class="xh" y1="${PAD.t}" y2="${PAD.t + fc.ih}" visibility="hidden"/></svg><div class="pftip" hidden></div>`;
+  ce.innerHTML = `<svg width="${fc.w}" height="${fc.ht}" role="img" aria-label="Processor use by service over ${span}, peak ${pct(h.cpu[pi])}. The Services list gives the same numbers.">${s}${gaps(fc, h)}${xticks(fc)}<line class="xh" y1="${PAD.t}" y2="${PAD.t + fc.ih}" visibility="hidden"/></svg><div class="pftip" hidden></div>`;
   // memory used, against all of it (kB, as Home counts)
   const total = obj(doc().mem).total / 1024 || Math.max(...h.mem) * 1.2, ym = v => PAD.t + fm.ih - v / total * fm.ih;
   let m = '';
   const mt = total >= 4e5 ? 2e5 : total >= 2e5 ? 1e5 : 5e4, last = Math.floor((total - 1) / mt) * mt;
   for (let v = 0; v < total; v += mt) m += `<line class="gl" x1="0" x2="${fm.iw}" y1="${ym(v)}" y2="${ym(v)}"/><text class="tk" x="${fm.w - 2}" y="${ym(v) + 4}" text-anchor="end">${Math.round(v / 1000)}${v === last && v ? ' MB' : ''}</text>`;
   m += `<line class="cap" x1="0" x2="${fm.iw}" y1="${ym(total)}" y2="${ym(total)}"/>`;
+  m += shade(fm, h);
   for (const run of runs(h)) {
     const pts = outline(fm, h, run, k => ym(h.mem[run[k]]));
     m += `<path class="mf" d="M${pts.join('L')}L${fm.x(h.t[run[run.length - 1]] + h.sec)},${ym(0)}L${fm.x(h.t[run[0]])},${ym(0)}Z"/><path class="ml" d="M${pts.join('L')}"/>`;
@@ -232,10 +282,21 @@ function charts(h) {
   me.innerHTML = `<svg width="${fm.w}" height="${fm.ht}" role="img" aria-label="Memory used over ${span}, in MB">${m}${xticks(fm)}<line class="xh" y1="${PAD.t}" y2="${PAD.t + fm.ih}" visibility="hidden"/></svg><div class="pftip" hidden></div>`;
   [[ce, fc], [me, fm]].forEach(([el, f]) => {
     el.onpointermove = e => { const r = el.getBoundingClientRect(), t = f.t0 + (e.clientX - r.left) / f.iw * (f.t1 - f.t0);
-      let i = 0; h.t.forEach((x, j) => { if (Math.abs(x + h.sec / 2 - t) < Math.abs(h.t[i] + h.sec / 2 - t)) i = j; }); show(h, i, el); };
+      // over a stretch with no readings, say when it was rather than show a reading from either side
+      const hole = holes(h).find(([a, b]) => t >= a && t < b);
+      if (hole) { P.hi = null; show(h, null); return showHole(el, f, hole, e.clientX - r.left); }
+      let i = 0; h.t.forEach((x, j) => { if (Math.abs(x + h.sec / 2 - t) < Math.abs(h.t[i] + h.sec / 2 - t)) i = j; });
+      show(h, i, el); };
     el.onpointerleave = () => { P.hi = null; show(h, null); };
   });
   if (P.hi != null && P.hi < h.t.length) show(h, P.hi, ce);
+}
+// the tooltip over a stretch with no readings: its start and end, no crosshair
+function showHole(el, f, [a, b], x) {
+  const tip = el.querySelector('.pftip'); if (!tip) return;
+  tip.innerHTML = `<div class="h"><span>No readings</span></div><div class="rw"><span>${clock(a)} to ${clock(b)}</span></div>`;
+  tip.hidden = false;
+  const tw = tip.offsetWidth; tip.style.left = (x + 14 + tw > f.iw ? Math.max(0, x - tw - 14) : x + 14) + 'px';
 }
 // the crosshair on both charts, the tooltip on the one pointed at; its rows match the legend
 function show(h, i, on) {
@@ -244,7 +305,7 @@ function show(h, i, on) {
     const el = $(id); if (!el) continue;
     const xh = el.querySelector('.xh'), tip = el.querySelector('.pftip');
     if (i == null) { xh.setAttribute('visibility', 'hidden'); tip.hidden = true; continue; }
-    const w = el.clientWidth - PAD.r, t0 = h.t[0], t1 = h.t[h.t.length - 1] + h.sec, x = (h.t[i] + h.sec / 2 - t0) / Math.max(1, t1 - t0) * w;
+    const w = el.clientWidth - PAD.r, x = (h.t[i] + h.sec / 2 - h.t0) / Math.max(1, h.t1 - h.t0) * w;
     xh.setAttribute('x1', x); xh.setAttribute('x2', x); xh.setAttribute('visibility', 'visible');
     if (el !== on) { tip.hidden = true; continue; }
     if (f === 0) {
@@ -267,6 +328,14 @@ function show(h, i, on) {
 function draw() { if (Date.now() - P.at > 10000) poll(); paint(); }
 document.addEventListener('click', e => {
   const t = e.target; if (!t.closest || !t.closest('#v-perf')) return;
+  const details = t.closest('[data-pfd]');
+  if (details) {
+    const key = details.dataset.pfd;
+    P.readings = P.readings === key ? null : key;
+    paint();
+    document.querySelector(`[data-pfd="${key}"]`)?.focus({ preventScroll: true });
+    return;
+  }
   const r = t.closest('[data-pfr]'); if (r) { P.range = r.dataset.pfr; P.hi = null; return paint(); }
   const sb = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
   const s = t.closest('[data-pfs]'); if (s) { P.sort = s.dataset.pfs; paint(); if (s.hasAttribute('data-pfgo')) $('pfSvc')?.scrollIntoView({ block: 'start', behavior: sb() }); return; }

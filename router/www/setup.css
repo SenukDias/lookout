@@ -168,8 +168,7 @@ lk-r{transition:filter .15s}
 .su input.cb:checked::after{content:""; width:9px; height:5px; border:2px solid var(--tile); border-top:0; border-right:0; transform:translateY(-1px) rotate(-45deg)}
 .su input.rb:disabled,.su input.cb:disabled{opacity:.45; cursor:not-allowed}
 .su input.rb:focus-visible,.su input.cb:focus-visible{outline:2px solid var(--pin); outline-offset:2px}
-.su .xsel{appearance:none; -webkit-appearance:none; margin-top:4px; height:32px; padding:0 30px 0 12px; border:0; border-radius:var(--r-pill); background:var(--inset) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%235B626C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center; color:var(--t1); font:inherit; font-weight:500; cursor:pointer; max-width:100%}
-:root[data-theme="dark"] .su .xsel{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%23A9AFB7' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+.su .xsel{margin-top:4px; height:32px; padding:0 32px 0 12px; border:0; border-radius:var(--r-pill); background-color:var(--inset); color:var(--t1); font:inherit; font-weight:500; max-width:100%}
 .su .xsel:hover{box-shadow:0 0 0 1px var(--hair-2)}
 .su .xsel:focus-visible{outline:2px solid var(--pin); outline-offset:1px}
 .su .xsel:disabled{opacity:.45; cursor:not-allowed}

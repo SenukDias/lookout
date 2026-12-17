@@ -18,12 +18,12 @@ Lookout listens on your LAN only and never opens a port on your WAN. To view the
 <Callout type="warn" title="Security rules">
   - **The Lookout access key is still required.** Remote access is a second lock, not a replacement.
   - **Never forward port 8080 on your WAN**, and do not use Cloudflare quick tunnels (`trycloudflare.com`), which expose a public URL without login.
-  - **After a sysupgrade**, OpenWrt removes added packages. Your Lookout settings survive, and **Settings → Remote access** offers a **Reinstall** button.
+  - **After a sysupgrade**, OpenWrt removes added packages. Your Lookout settings survive, and **Settings → Access & security → Remote access** offers a **Reinstall** button.
 </Callout>
 
 ## Guided setup from the dashboard
 
-On OpenWrt routers with a package manager, open **Settings → Remote access** and click **Set up** on either card.
+On OpenWrt routers with a package manager, open **Settings → Access & security → Remote access** and click **Set up** on either card.
 
 Lookout checks free memory (minimum 64 MB RAM), flash space, package feeds, TUN support, and the clock. Before changing anything, it lists each step with package sizes and asks you to approve package installs and firewall zones.
 
@@ -174,6 +174,23 @@ Open `https://dash.example.com/` in a private browser window. You must see a Clo
 </Step>
 </Steps>
 
+## Performance over Cloudflare Tunnel
+
+Lookout automatically optimizes remote dashboard traffic across the tunnel:
+
+- **Origin gzip compression** on API responses before they traverse your home upload link.
+- **Conditional polling** (`204 No Content`) when router state, Insights, Performance, or Channels snapshots have not changed.
+- **Adaptive refresh intervals** that slow polling automatically on higher-latency links and non-live pages, and detect expired Cloudflare Access sessions with a one-click reload prompt.
+- **Non-blocking first paint** with background loading for brand icons and update checks, plus parallel lazy loading for view scripts and stylesheets.
+- **Persistent HTTP/1.1 keep-alive** connections between `cloudflared` and the router web server (`uhttpd` and `httpd.lua`).
+
+### Recommended Cloudflare Cache Rules
+
+Because OpenWrt's `uhttpd` serves static files without a `Cache-Control` header, Cloudflare's default TTL can expire scripts and stylesheets early—or, if you enable a broad cache rule, cache HTML pages across upgrades. Every Lookout script and stylesheet URL carries a content hash (`?v=...`). For the fastest remote loads, configure two Cache Rules for your dashboard hostname:
+
+1. **Versioned static assets** — Match `(http.host eq "dash.example.com" and http.request.uri.query contains "v=")` → **Eligible for cache**, Edge TTL **1 year**, Browser TTL **1 year**.
+2. **HTML and API** — Match `(http.host eq "dash.example.com" and not http.request.uri.query contains "v=")` → **Bypass cache**.
+
 ## Vendor firmware without packages
 
-On standalone installs without a package manager (such as the Airtel AOT5222ZY), **Settings → Remote access** is read-only. You can run an official static `cloudflared` binary from `/etc/rc.local`; see the [Airtel AOT5222ZY guide](/docs/airtel-aot5222zy) for details.
+On standalone installs without a package manager (such as the Airtel AOT5222ZY), **Settings → Access & security → Remote access** is read-only. You can run an official static `cloudflared` binary from `/etc/rc.local`; see the [Airtel AOT5222ZY guide](/docs/airtel-aot5222zy) for details.

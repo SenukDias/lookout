@@ -2,7 +2,9 @@
 # Re-shoot the README screenshots (docs/screens/*.png) from a running dev/mock.py: dark theme,
 # redact mode on, the default (New) design, 1440 wide, each page at its content height (Live and
 # Logs scroll inside the page, so they keep fixed heights). Needs agent-browser.
-#   python3 dev/mock.py 8765 &   dev/shoot-readme.sh [http://127.0.0.1:8765]
+# Shoot from the showcase mock (every feature on, nothing failing) with no update offered:
+#   python3 dev/mock.py 8765 --showcase --update=ok &   dev/shoot-readme.sh [http://127.0.0.1:8765]
+# VIEWS picks pages (view:file pairs), e.g. VIEWS="vpn:vpn perf:performance".
 set -u
 cd "$(dirname "$0")/.."
 U=${1:-http://127.0.0.1:8765}; AB="agent-browser --session lkreadme$$"; O=docs/screens
@@ -10,7 +12,8 @@ U=${1:-http://127.0.0.1:8765}; AB="agent-browser --session lkreadme$$"; O=docs/s
 # each page loads fresh.
 slug() { case $1 in dash) ;; ins) echo insights ;; topo) echo topology ;; clients) echo devices ;; flows) echo live ;; aps) echo access-points ;; perf) echo performance ;; *) echo "$1" ;; esac; }
 $AB open "$U/" >/dev/null; $AB cookies set lookout_key devkey --url "$U/" >/dev/null
-for p in dash:dashboard ins:insights map:map wifi:coverage topo:topology radios:radios clients:devices flows:live logs:logs settings:settings; do
+VIEWS=${VIEWS:-dash:dashboard ins:insights map:map wifi:coverage topo:topology radios:radios clients:devices flows:live vpn:vpn perf:performance logs:logs settings:settings}
+for p in $VIEWS; do
   v=${p%%:*}; n=${p#*:}
   $AB set viewport 1440 900 >/dev/null
   $AB storage local set lookout_ui "{\"range\":\"d1\",\"theme\":\"dark\",\"redact\":true}" >/dev/null
@@ -22,5 +25,5 @@ for p in dash:dashboard ins:insights map:map wifi:coverage topo:topology radios:
   $AB set viewport 1440 "$h" >/dev/null; $AB wait 1500 >/dev/null
   $AB screenshot "$O/$n.png" >/dev/null && echo "$O/$n.png ($h px)"
 done
-cp "$O/dashboard.png" "$O/hero.png"
+[ -f "$O/dashboard.png" ] && case " $VIEWS " in *" dash:dashboard "*) cp "$O/dashboard.png" "$O/hero.png" ;; esac
 $AB close >/dev/null 2>&1

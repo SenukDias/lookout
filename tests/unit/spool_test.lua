@@ -24,6 +24,7 @@ T.test("validate: the fixed list, argument kinds, optional and dropped arguments
   T.eq(select(2, validate("block", "02:00:5e:00:00:0a")), "args")
   T.same(validate("rename", { mac = "02:00:5e:00:00:0a", name = 'TV <"living">\n' }), { mac = "02:00:5e:00:00:0a", name = "TV living" })
   T.same(validate("rename", { mac = "02:00:5e:00:00:0a" }), { mac = "02:00:5e:00:00:0a" })
+  T.eq(select(2, validate("rename", { mac = "02:00:5e:00:00:0a", device_type = "bogus" })), "device_type")
   T.same(validate("capture", { mac = "02:00:5e:00:00:0a", ip = "10.0.0.7" }), { mac = "02:00:5e:00:00:0a", ip = "10.0.0.7" })
   for _, ip in ipairs({ "10.0.0.256", "10.0.0", "010.0.0.1", "10.0.0.1; reboot" }) do
     T.eq(select(2, validate("capture", { mac = "02:00:5e:00:00:0a", ip = ip })), "ip", ip)
@@ -369,6 +370,18 @@ local function fakes(log, ro)
                                                       allow = function(_, d, yes) log[#log + 1] = "allow " .. d .. " " .. tostring(yes); return d ~= "bad" end } }
 end
 
+T.test("actions: a full icon store refuses a new icon without changing the name", function()
+  local _, run, data = fresh()
+  local H = actions.new({ cfg = {}, base = "/nonexistent", data = data, run = run })
+  local mac, path = "02:00:5e:00:00:01", data .. "/names.json"
+  local full = { [mac] = "Old", ["icon:02:00:5e:00:00:02"] = string.rep("a", 256 * 1024) }
+  T.writef(path, sys.json.stringify(full))
+  T.eq(select(2, H.rename({ mac = mac, name = "New", icon = "iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAAZElEQVR4nO3PMQ0AIADAMCQhC_0YABEcDcmO_d2Ya5-fGxrQgAY0oAENaEADGtCABjSgAQ1oQAMa0IAGNKABDWhAAxrQgAY0oAENaEADGtCABjSgAQ1oQAMa0IAGNKABDWjAaxeV0NJLd7ddhAAAAABJRU5ErkJggg==" })), "icons_full")
+  T.eq(sys.loadjson(path)[mac], "Old")
+  H.rename({ mac = "02:00:5e:00:00:02", icon = "" })
+  T.same(sys.loadjson(path), { [mac] = "Old" })
+end)
+
 T.test("actions: names, blocks and kicks through the chosen probes, ad block, Wi-Fi rooms, capture", function()
   local _, run, data = fresh()
   local ran = {}
@@ -377,6 +390,12 @@ T.test("actions: names, blocks and kicks through the chosen probes, ad block, Wi
                           probe = function(dom) return P[dom] end })
   T.same(H.rename({ mac = "02:00:5e:00:00:0a", name = "Phone" }), { ok = true, name = "Phone" })
   T.same(sys.loadjson(data .. "/names.json"), { ["02:00:5e:00:00:0a"] = "Phone" })
+  local mac = "02:00:5e:00:00:0a"
+  H.rename({ mac = mac, device_type = "light" })
+  H.rename({ mac = mac, name = "Desk" })
+  T.same(sys.loadjson(data .. "/names.json"), { [mac] = "Desk", ["type:" .. mac] = "light" })
+  H.rename({ mac = mac, name = "Desk", device_type = "auto" })
+  T.same(sys.loadjson(data .. "/names.json"), { [mac] = "Desk" })
   T.ok(sys.exists(run .. "/reload"), "reload requested")
   H.rename({ mac = "02:00:5e:00:00:0a" })
   T.same(sys.loadjson(data .. "/names.json"), {})
@@ -438,4 +457,62 @@ T.test("spool + actions end to end, as lookoutd would run it", function()
   spool.process(run, CMD.handlers({ cfg = { run_dir = run, data_dir = data }, data = data, run = run }))
   T.eq(spool.result(run, id).ok, true)
   T.same(sys.loadjson(data .. "/names.json"), { ["02:00:5e:00:00:0c"] = "Laptop" })
+end)
+
+T.test("spool: only the reserved worker may take a shared job lock", function()
+  local d, run = fresh()
+  local store = require("lookout.jobs").store({sys=sys, dir=run .. "/cmd-done"})
+  local lock = store.pdir .. "/update.lock"
+  local function reserve()
+    local id = spool.newid()
+    assert(store:put_secret(id, {id=id, action="update_install", lock="update"}))
+    return id
+  end
+  for _, owner in ipairs({false, "start other", "pid 1"}) do
+    local id = reserve()
+    if owner then T.writef(lock, owner) end
+    T.eq(spool.claim(run, id), nil)
+    T.eq(spool.result(run, id).error, "busy")
+    T.eq(sys.readf(lock) or false, owner)
+  end
+  local id = reserve()
+  T.writef(lock, "start " .. id)
+  local r = assert(spool.claim(run, id))
+  T.eq(sys.readf(lock), "pid " .. sys.getpid())
+  spool.release(run, r)
+  T.ok(not sys.exists(lock))
+  id = reserve()
+  T.writef(lock, "start " .. id)
+  local write = sys.writef
+  sys.writef = function(p, s) if p ~= lock then return write(p, s) end end
+  local ok, result = pcall(spool.claim, run, id)
+  sys.writef = write
+  assert(ok, result)
+  T.eq(result, nil)
+  T.eq(spool.result(run, id).error, "spool")
+  os.execute("rm -rf " .. d)
+end)
+
+T.test("reset: remaining commands in a claimed batch cannot write old history back", function()
+  local _, run = fresh()
+  local reset = assert(spool.submit(run, "reset_all", {}))
+  local erase = assert(spool.submit(run, "erase_history", { mac = "02:00:5e:00:00:0a" }))
+  local collector, called = {}, false
+  spool.process(run, {
+    reset_all = function() collector.reset_restart = true; return { ok = true } end,
+    erase_history = function() called = true; return { ok = true } end,
+  }, { collector = collector })
+  T.eq(spool.result(run, reset).ok, true)
+  T.eq(called, false)
+  T.eq(spool.result(run, erase).ok, false)
+  T.match(spool.result(run, erase).error, "Retry")
+end)
+
+T.test("spool: command IDs from one sender stay ordered across decimal boundaries", function()
+  local previous = spool.newid()
+  for _ = 1, 100 do
+    local current = spool.newid()
+    T.ok(previous < current)
+    previous = current
+  end
 end)

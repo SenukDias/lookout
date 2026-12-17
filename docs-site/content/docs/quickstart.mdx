@@ -48,9 +48,13 @@ Setup: http://192.168.1.1:8080/#setup=xxxxx-xxxxx-xxxxx-xxxxx-xxxxxx
 Open the printed setup link in a browser on your LAN. The wizard shows every change before applying it:
 
 1. Confirm the interfaces and listen address (LAN only by default).
-2. Choose whether to enable dnsmasq query logging for per-device app and site detection.
-3. Download the location table (`geo.bin`) if prompted so the data map works.
-4. Set your dashboard access key and click **Apply**.
+2. Choose where to keep history. A writable USB drive with enough space offers [12 months of local history](/docs/dashboard#keep-a-year-on-usb).
+3. Choose whether to enable dnsmasq query logging for per-device app and site detection.
+
+   Turning it on restarts dnsmasq, so DNS stops for a few seconds, and setup checks that dnsmasq came back. If the step fails, **Retry failed step** runs the restart or start again; if that fails too, run the command the step names on the router (`/etc/init.d/dnsmasq start` for a stopped dnsmasq), then retry. If you continue without it instead, the step stays listed with the command to run on the router. If setup could not save the settings, dnsmasq was not touched.
+
+4. Download the location table (`geo.bin`) if prompted so the data map works.
+5. Set your dashboard access key and click **Apply**.
 
 If you prefer to finish setup over SSH without a browser, run:
 

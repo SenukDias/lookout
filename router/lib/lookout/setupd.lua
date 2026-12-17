@@ -78,6 +78,7 @@ function M.step_ctx(cfg, base, run, draft, probes, report, progress)
            settings_backup = p.backup,
            -- the key goes to server.key_file (package installs), else into the data dir the draft chose
            key_path = cfg.key_file or (draft and draft.storage and draft.storage.data_dir and (draft.storage.data_dir .. "/key")) or p.key, token_path = p.token, web_group = p.web_group,
+           web_user = (cfg and cfg.server_user) or p.web_group,
            old_key_path = p.key,   -- the key the dashboard uses now (setup.lua's password step carries it over)
            sched_path = p.sched, baseline_path = p.baseline, progress = progress }
 end
@@ -166,7 +167,7 @@ function M.handlers(ctx)
   function H.setup_apply(a)
     local settings = S.load(ctx.base)
     local st = S.setup_state(settings)
-    local pl = SETUP.plan(a.draft, ctx.report(), inventory(), { state = st, settings = settings, cfg = cfg })
+    local pl = SETUP.plan(a.draft, ctx.report(), inventory(a.draft.storage.preset == "year"), { state = st, settings = settings, cfg = cfg })
     if not pl.valid then
       prepdir(p)
       JS:save({ id = a.job, kind = "setup", done = true, ok = false, steps = {}, error = "invalid", errors = pl.errors })

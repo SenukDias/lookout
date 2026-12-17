@@ -212,6 +212,19 @@ T.test("wifi_iwinfo: local ubus wins over iw without hostapd and reports associa
   end)
 end)
 
+T.test("wifi_iwinfo: a mesh interface outside the AP list still pins the shared phy", function()
+  local IWINFO = require "lookout.probes.wifi_iwinfo"
+  local ubus = sys.ubus
+  sys.ubus = function(_, method, args)
+    if method == "devices" then return { devices = { "ap0", "mesh0", "ap1" } } end
+    return { phy = "phy0", mode = args.device == "mesh0" and "Mesh Point" or "Master" }
+  end
+  local p = IWINFO.new({ cfg = { wifi = { "ap0" } } })
+  local ok, radios = pcall(p.radios, p)
+  sys.ubus = ubus
+  T.ok(ok); T.eq(radios[1].mesh, true); T.eq(#radios[1].bss, 1)
+end)
+
 T.test("wifi_iwinfo: a configured AP list restricts detection, radios and stations", function()
   local IWINFO = require "lookout.probes.wifi_iwinfo"
   replay(G .. "iwinfo-fallback", function()
@@ -243,6 +256,16 @@ T.test("wifi_iwinfo: an empty auto-discovered AP list leaves the fallback unrest
 end)
 
 local WH = require "lookout.probes.wifi_hostapd"
+
+T.test("wifi_hostapd: only active mesh interfaces pin their own radio, never count as an AP", function()
+  local function mesh(disabled) return { ifname = "mesh0", config = { mode = "mesh", disabled = disabled } } end
+  local r = WH.build_radios({
+    radio0 = { up = true, interfaces = { mesh(), { ifname = "wlan0", config = { mode = "ap" } } } },
+    radio1 = { up = true, interfaces = { mesh("1") } },
+    radio2 = { up = false, interfaces = { mesh() } }
+  })
+  T.eq(r[1].mesh, true); T.eq(#r[1].bss, 1); T.eq(r[2].mesh, nil); T.eq(r[3].mesh, nil)
+end)
 
 T.test("wifi_hostapd: iw station dump (mt76), EHT rates, survey", function()
   replay(G .. "jio-pppoe", function()
@@ -844,6 +867,7 @@ T.test("dnsmasq_uci: real 25.12 config with query logging on", function()
     T.same(s, { source = "dnsmasq", running = true, port = 53, log_path = "/tmp/lookout/dns.log", logging = true,
                 covers_all_clients = true, adblock_listed = true })
     T.eq(p:log_path(), "/tmp/lookout/dns.log")
+    T.same(p:pids(), { 3026 })
     local dns = require("lookout.probes.dns_dnsmasq")
     local probe = dns.new({ cfg = { run_dir = "/tmp/lookout" }, probes = { dns_setup = p } })
     T.eq(probe:activity(), 106)
@@ -854,6 +878,52 @@ T.test("dnsmasq_uci: real 25.12 config with query logging on", function()
                            "uci del_list dhcp.@dnsmasq[0].addnhosts='/tmp/lookout/adblock.hosts'", "uci commit dhcp" })
     T.eq(plan.needs_restart, true)
   end)
+end)
+
+-- what pidof dnsmasq lists on OpenWrt 25.12.6 with dnsmasq in a procd jail (captured): the ujail
+-- wrapper (comm "dnsmasq", parent procd), the daemon (parent the wrapper), init script shells
+-- (comm "dnsmasq", busybox), and a child per open TCP DNS connection (parent the daemon)
+T.test("dnsmasq_uci: daemons() keeps only main dnsmasq daemons", function()
+  local Z = "\0"
+  local procs = {
+    [30223] = { "30223 (dnsmasq) S 1 30223 30223 0 -1", "/sbin/ujail" .. Z .. "-t" .. Z .. "5" .. Z .. "-n" .. Z .. "dnsmasq" .. Z },
+    [30252] = { "30252 (dnsmasq) S 30223 30252 30252 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-C" .. Z .. "/var/etc/dnsmasq.conf.cfg01411c" .. Z .. "-k" .. Z },
+    [30301] = { "30301 (dnsmasq) S 30252 30252 30252 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-C" .. Z .. "/var/etc/dnsmasq.conf.cfg01411c" .. Z .. "-k" .. Z },
+    [30400] = { "30400 (dnsmasq) S 29990 29990 29990 0 -1", "/bin/sh" .. Z .. "/etc/rc.common" .. Z .. "/etc/init.d/dnsmasq" .. Z .. "restart" .. Z },
+    [30410] = { "30410 (dnsmasq) S 1 29990 29990 0 -1", "/bin/sh" .. Z .. "/etc/rc.common" .. Z .. "/etc/init.d/dnsmasq" .. Z .. "restart" .. Z },
+    [4100] = { "4100 (dns) masq) S 1 4100 4100 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-k" .. Z },
+    [29990] = { "29990 (ash) S 1 29990 29990 0 -1", "-ash" .. Z },
+    [1] = { "1 (procd) S 0 1 1 0 -1", "/sbin/procd" .. Z },
+    -- a TCP child whose daemon is gone (no /proc entry), or a zombie (empty cmdline)
+    [31001] = { "31001 (dnsmasq) S 30999 30252 30252 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-k" .. Z },
+    [31002] = { "31002 (dnsmasq) S 31003 30252 30252 0 -1", "/usr/sbin/dnsmasq" .. Z .. "-k" .. Z },
+    [31003] = { "31003 (dnsmasq) Z 1 30252 30252 0 -1", "" },
+    [31004] = { "31004 (my-dnsmasq) S 1 31004 31004 0 -1", "/usr/sbin/my-dnsmasq" .. Z },
+    [31005] = { "31005 (dnsmasq) S 1 31005 31005 0 -1", "/usr/sbin/dnsmasq" },
+    [31006] = { "31006 (dnsmasq) S 1 31006 31006 0 -1", "dnsmasq" .. Z .. "-C" .. Z .. "/var/etc/dnsmasq.conf.second" .. Z },
+  }
+  local stats = {}
+  local function readf(p)
+    local pid, f = p:match("^/proc/(%d+)/(%a+)$")
+    if f == "stat" then stats[#stats + 1] = tonumber(pid) end
+    local e = procs[tonumber(pid)]
+    return e and (f == "stat" and e[1] or e[2]) or nil
+  end
+  T.same(DQ.daemons("30252 30223\n", readf), { 30252 }, "jail wrapper and daemon")
+  T.same(DQ.daemons("30301 30252 30223\n", readf), { 30252 }, "daemon and a TCP child")
+  T.same(DQ.daemons("30410 30400\n", readf), {}, "init shell and a leftover shell, no daemon")
+  T.same(DQ.daemons("4100\n", readf), { 4100 }, "no jail: parent procd; comm with a parenthesis")
+  T.same(DQ.daemons("", readf), {}, "nothing running")
+  T.same(DQ.daemons("30252 30999 30223\n", readf), { 30252 }, "a pid gone before /proc is read")
+  T.same({ DQ.daemons("30252 30223\n", readf) }, { { 30252 }, { 30252, 30223 } }, "and every pid pidof listed")
+  T.same(DQ.daemons("31001\n", readf), {}, "parent gone: unknown, not counted")
+  T.same(DQ.daemons("31002 31003\n", readf), {}, "parent a zombie (empty cmdline): unknown, not counted")
+  T.same(DQ.daemons("31004\n", readf), {}, "another binary whose name ends in dnsmasq")
+  T.same(DQ.daemons("31005\n", readf), { 31005 }, "a cmdline without a trailing NUL")
+  T.same(DQ.daemons("30252 31006 30223\n", readf), { 30252, 31006 }, "two daemons")
+  stats = {}
+  DQ.daemons("30223 30400 30252\n", readf)
+  T.same(stats, { 30252 }, "stat is read only for the dnsmasq binary")
 end)
 
 T.test("dnsmasq: activity caches eligibility, but refreshes resolver counters", function()
@@ -889,6 +959,7 @@ T.test("dnsmasq_uci: Jio default config (logging off), port 0, named sections", 
     local p = DQ.new({ cfg = { run_dir = "/tmp/lookout" } })
     local s = p:status()
     T.eq(s.logging, false); T.eq(s.note, "logqueries_off"); T.eq(s.running, true); T.eq(p:log_path(), nil)
+    T.same(p:pids(), { 2201 })
     local plan = p:setup(true)
     T.same(plan.changes, { "uci set dhcp.@dnsmasq[0].logqueries='1'", "uci set dhcp.@dnsmasq[0].logfacility='/tmp/lookout/dns.log'",
                            "uci add_list dhcp.@dnsmasq[0].addnhosts='/tmp/lookout/adblock.hosts'", "uci commit dhcp" },
@@ -1154,4 +1225,22 @@ T.test("wifi_hostapd.parse_clients: normalizes unsigned 32-bit signal and drops 
   T.eq(c["02:00:5e:20:00:52"].signal, -62, "signed -62 preserved")
   T.eq(c["02:00:5e:20:00:53"].signal, nil, "0 dBm rejected so iw fills it")
   T.eq(c["02:00:5e:20:00:54"].signal, nil, "positive dBm rejected so iw fills it")
+end)
+
+T.test("domain rules: custom blocks work alone, skip duplicates and respect exceptions", function()
+  local dir = T.tmpdir()
+  local function apply()
+    return os.execute("LOOKOUT_NOHUP=1 LOOKOUT_DATA=" .. dir .. " LOOKOUT_RUN=" .. dir .. " sh " .. T.ROOT .. "/router/adblock.sh apply")
+  end
+  T.writef(dir .. "/adblock.list", "auto.example\ncustom.example\nallowed.example\n")
+  T.writef(dir .. "/adblock.deny", "custom.example\nallowed.example\n")
+  T.writef(dir .. "/adblock.allow", "allowed.example\n")
+  T.eq(apply(), 0)
+  local custom = "0.0.0.0 custom.example\n:: custom.example\n"
+  T.eq(T.readf(dir .. "/adblock.hosts"), custom)
+  T.writef(dir .. "/adblock.on", "1")
+  T.eq(apply(), 0)
+  T.eq(T.readf(dir .. "/adblock.hosts"), custom .. "0.0.0.0 auto.example\n:: auto.example\n")
+  T.eq(T.readf(dir .. "/adblock.count"), "2\n")
+  os.execute("rm -rf " .. dir)
 end)

@@ -76,11 +76,85 @@ check "a device row names its network" "$(js "document.querySelector('li[data-de
 check "capture: a device on another network (IPv4)" "$(capture 44:65:0d:2a:71:c3)" '"Capturing 30 seconds of traffic | 200"'
 check "capture: a device seen over IPv6 only (by MAC)" "$(capture 00:55:da:61:4f:20)" '"Capturing 30 seconds of traffic | 200"'
 check "the device page names its network" "$(js "document.querySelector('#detail .dtitle p').textContent.includes('IoT network')")" true
+# Device name, type and custom icon use one Save. Exercise a real image file in the browser.
+js "document.querySelector('#detail [data-act=rename]').click()" >/dev/null
+until_js "document.getElementById('dlg').open"
+check "select arrows leave room for text" "$(js "[...document.querySelectorAll('select.field')].every(el => { const css = getComputedStyle(el); return css.appearance === 'none' && css.backgroundImage.includes('svg') && parseFloat(css.paddingRight) >= 30; })")" true
+js "(async () => {
+  const canvas = document.createElement('canvas'), input = document.getElementById('iconFile'), files = new DataTransfer();
+  canvas.width = 120; canvas.height = 80;
+  canvas.getContext('2d').fillRect(0, 0, 120, 80);
+  files.items.add(new File([await new Promise(resolve => canvas.toBlob(resolve))], 'icon.png', {type:'image/png'}));
+  input.files = files.files; input.dispatchEvent(new Event('change'));
+})()" >/dev/null
+until_js "document.querySelector('#iconPreview img')?.naturalWidth === 48"
+js "document.getElementById('dlgType').value = 'console'; document.getElementById('dlgOk').click()" >/dev/null
+until_js "!!document.querySelector('#detail .bigico img.user-icon')"
+check "saved device icon is available separately from state" "$(js "(async () => Object.keys((await (await fetch('api/x?op=device_icons')).json()).icons).length)()")" 1
+js "document.querySelector('#detail [data-act=rename]').click()" >/dev/null
+until_js "document.getElementById('dlg').open"
+js "document.getElementById('iconRemove').click(); document.getElementById('dlgOk').click()" >/dev/null
+until_js "!document.querySelector('#detail .bigico img.user-icon')"
+check "removing an icon preserves the type" "$(js "document.querySelector('#detail .dtitle p').textContent.includes('Game console')")" true
+js "document.getElementById('devPrivacy').click()" >/dev/null
+until_js "document.getElementById('devPrivacy')?.checked && !document.getElementById('devPrivacy').disabled"
+js "document.querySelector('#detail [data-act=rename]').click()" >/dev/null
+until_js "document.getElementById('dlg').open"
+check "privacy hides the saved type and keeps the name editable" "$(js "document.getElementById('dlgType').disabled && document.getElementById('dlgType').value === 'auto' && !document.getElementById('dlgI').disabled")" true
+js "document.getElementById('dlgI').value = 'Private room'; document.getElementById('dlgOk').click()" >/dev/null
+until_js "document.querySelector('#detail .dtitle').textContent.includes('Private room')"
+js "document.getElementById('devPrivacy').click()" >/dev/null
+until_js "!document.getElementById('devPrivacy')?.checked && !document.getElementById('devPrivacy').disabled"
+check "editing a private name preserves the type for when privacy ends" "$(js "document.querySelector('#detail .dtitle p').textContent.includes('Game console')")" true
 check "no page errors" "$(errs)" '"[]"'
 
 echo "test-browser: one network, stock firmware (--device generic)"
 start --device generic
 check "no Network filter" "$(js "document.getElementById('fNet').parentNode.hidden")" true
+js "LK.ap.go('sync')" >/dev/null
+until_js "!!document.getElementById('yClient-auto')" >/dev/null
+check "Cloud sync uses curl automatically when OpenSSL is absent" "$(js "!document.getElementById('yClient-openssl').disabled && document.getElementById('yClient-auto').ariaPressed === 'true' && document.querySelector('.a-client [role=status]').textContent === 'Using curl'")" true
+js "const nameInput = document.getElementById('yLb'); nameInput.value = 'My database'; nameInput.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('yClient-curl').click()" >/dev/null
+until_js "document.getElementById('yClient-curl')?.ariaPressed === 'true'" >/dev/null
+check "changing the HTTPS client preserves unsaved destination edits" "$(js "document.getElementById('yLb').value")" '"My database"'
+check "the HTTPS client saves independently of the draft" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.clients.mode === 'curl' && !s.sinks.length; })()")" true
+js "document.getElementById('yClient-openssl').click()" >/dev/null
+check "selecting missing OpenSSL offers installation and keeps curl active" "$(js "!!document.getElementById('yInstall') && document.querySelector('.a-client [role=status]').textContent === 'Using curl'")" true
+js "document.getElementById('yInstall').click()" >/dev/null
+until_js "document.querySelector('.a-client [role=status]')?.textContent === 'Using OpenSSL'" >/dev/null
+check "install and use saves the client and preserves the draft" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.clients.mode === 'openssl' && s.clients.openssl && document.getElementById('yLb').value === 'My database'; })()")" true
+js "document.getElementById('yLv-devices').click()" >/dev/null
+until_js "!!document.getElementById('yTable-devices')" >/dev/null
+check "per-device preview starts collapsed and omits sites" "$(js "document.getElementById('yTable-devices')?.open === false && !document.getElementById('yTable-dns')")" true
+js "for (const [id, value] of [['yUrl','turso://db.turso.io'],['yTok','test-token']]) { const el = document.getElementById(id); el.value = value; el.dispatchEvent(new Event('input', { bubbles: true })); } document.getElementById('ySave').click()" >/dev/null
+until_js "document.getElementById('yOn')?.checked && !document.getElementById('yOn').disabled" >/dev/null
+check "the status text does not toggle the destination" "$(js "document.getElementById('yState').click(); document.getElementById('yOn').checked && !document.getElementById('yOn').disabled")" true
+for enabled in false true; do
+  js "document.getElementById('yOn').click()" >/dev/null
+  until_js "document.getElementById('yOn')?.checked === $enabled && !document.getElementById('yOn').disabled" >/dev/null
+  check "the switch saves enabled=$enabled without Save changes" "$(js "(async () => { const s = await (await fetch('api/x?op=sync')).json(); return s.sinks.length === 1 && s.sinks[0].enabled === $enabled; })()")" true
+done
+# Hold removal open across a status refresh, then let the real mock request finish.
+check "removing locks the editor immediately and keeps it locked across a status poll" "$(js "(async () => {
+  const original = window.fetch, byId = id => document.getElementById(id);
+  let release, polled = false;
+  const hold = new Promise(resolve => { release = resolve; });
+  const locked = () => byId('yRm').disabled && !document.querySelector('#syncBody [data-sk]:enabled, .a-edit :is(input,select,button):enabled');
+  window.fetch = async (url, opts) => {
+    const q = new URL(url, location.href).searchParams;
+    if (q.get('op') === 'sync_remove') await hold;
+    if (q.get('op') === 'sync' && q.get('known_client') === 'openssl') polled = true;
+    return original(url, opts);
+  };
+  try {
+    byId('yRm').click(); byId('yRm').click();
+    const immediate = locked();
+    await LK_SYNC.load();
+    return immediate && polled && locked() && byId('yClient-openssl').ariaPressed === 'true';
+  } finally { window.fetch = original; release(); }
+})()")" true
+until_js "!!document.getElementById('ySave') && !document.getElementById('yRm')" >/dev/null
+check "removal unlocks the new destination form" "$(js "!document.getElementById('yLb').disabled && !document.getElementById('ySave').disabled")" true
 check "no page errors" "$(errs)" '"[]"'
 
 echo "test-browser: vendor firmware (--device airtel)"
@@ -107,7 +181,7 @@ js "document.querySelector('button[data-view=\"dash\"]').click()" >/dev/null; ab
 check "Home: one line, a count only, until it is dismissed" "$(js "document.querySelector('#hBanner .phint').textContent.trim().replace(/\s+/g, ' ')")" \
   '"Note: 3 other boxes on your network answer as lookout. Add the ones that are yours to the menu to switch between their dashboards. Review"'
 js "document.querySelector('#hBanner [data-phint][data-apsec]').click()" >/dev/null; ab wait 700 >/dev/null
-check "Review opens Other lookouts, marked in the index" "$(js "[document.activeElement.textContent, document.querySelector('#sIdx a.on').textContent].join()")" '"Other lookouts,Other lookouts"'
+check "Review opens Other lookouts, marked in the index" "$(js "[document.activeElement.textContent, document.querySelector('#sIdx a.on').hash].join()")" '"Other lookouts,#network"'
 check "the line above the rows names this box's address (no menu on this page)" "$(js "document.getElementById('pIntro').textContent.split('. ').pop()")" \
   '"Add the ones that are yours to the menu; you can switch to them when you open this dashboard at 192.168.1.1."'
 check "count, labels, no Open on this page, glyph lines" "$(js "[document.getElementById('pNote').textContent, [...document.querySelectorAll('#pUn [data-pconf]')].map(b => b.textContent).join('/'), document.querySelectorAll('#sPeers a[target]').length, document.querySelector('#pUn .pst.itx.drop .gl') ? 1 : 0].join()")" \
@@ -122,6 +196,7 @@ check "no page errors" "$(errs)" '"[]"'
 echo "test-browser: other lookouts, yours first (in the menu, then gone) (--nodes=4 --missing=3 --same-id)"
 start --nodes=4 --missing=3 --same-id
 js "document.querySelector('button[data-view=\"settings\"]').click()" >/dev/null; ab wait 700 >/dev/null
+js "document.querySelector('#sIdx a[href=\"#network\"]').click()" >/dev/null
 check "count: on the network, and the ones of yours gone" "$(js "document.getElementById('pNote').textContent")" '"4 on your network · 3 gone"'
 check "yours (in the menu, then gone), then the others under their own line" \
   "$(js "[[...document.querySelectorAll('#pList .dm, #pMiss .dm, #pUnH:not([hidden]), #pUn .dm')].map(e => e.textContent).join('/')].join()")" \
@@ -171,10 +246,10 @@ check "the header names the broken box; a channel clash and a look-alike above t
 js "document.querySelector('#v-aps [data-apopen=\"5ea1ab00\"]').click()" >/dev/null; ab wait 700 >/dev/null
 check "a box's page: its devices weakest first, radios, moves, activity, connection" \
   "$(js "[document.querySelector('#v-aps h1').textContent, (s => s.every((v, i) => !i || v >= s[i - 1]))([...document.querySelectorAll('#v-aps .dtab .dr .sg .n')].map(e => parseInt(e.textContent.replace('−', '-')))), [...document.querySelectorAll('#v-aps .card2 h2')].map(h => h.textContent.replace(/ on .*/, '')).join('/')].join()")" \
-  '"Upstairs,true,Devices/Radios/Moves today/Activity/Connection"'
+  '"Upstairs,true,Devices/Radios/Wired ports/Moves today/Activity/Connection"'
 js "document.querySelector('#v-aps [data-apact=\"weak\"]').click()" >/dev/null; ab wait 300 >/dev/null
 check "the weak filter shows only the weak ones" "$(js "[document.querySelector('#v-aps [data-apact=\"weak\"]').getAttribute('aria-pressed'), document.querySelectorAll('#v-aps .dtab .dr').length, document.querySelector('#v-aps [data-apact=\"weak\"]').textContent].join()")" '"true,2,2 weak"'
-check "room for lookout: one quiet suggestion in Connection" "$(js "[document.querySelectorAll('#v-aps .sugg2').length, /Has room for lookout/.test(document.querySelector('#v-aps .sugg2').textContent)].join()")" '"1,true"'
+check "the private link already reports wired ports without an install suggestion" "$(js "document.querySelectorAll('#v-aps .sugg2').length")" 0
 js "history.back()" >/dev/null; ab wait 700 >/dev/null
 check "back: the list" "$(js "[!!document.querySelector('#v-aps .apt'), !!document.querySelector('#v-aps h1')].join()")" '"true,false"'
 js "history.forward()" >/dev/null; ab wait 700 >/dev/null
@@ -206,9 +281,29 @@ check "no room on it: installing is offered disabled, with the reason" \
   "$(js "[document.querySelector('#addDlg input[value=\"lookout\"]').disabled, /Not enough room for lookout: it needs about 2 MB of free storage and this one has 144 KB/.test(document.querySelector('#addDlg input[value=\"lookout\"]').closest('.opt').textContent)].join()")" '"true,true"'
 js "document.querySelector('#addDlg [data-f=\"close\"]').click()" >/dev/null; ab wait 300 >/dev/null
 js "document.querySelector('button[data-view=\"settings\"]').click()" >/dev/null; ab wait 600 >/dev/null
+js "document.querySelector('#sIdx a[href=\"#network\"]').click()" >/dev/null
+check "Network is the only visible Settings panel" "$(js "[location.hash, document.querySelectorAll('#sDetail .scol:not([hidden])').length].join()")" '"#network,1"'
 js "document.querySelector('#sAps [data-apgo]').click()" >/dev/null; ab wait 600 >/dev/null
 check "Settings keeps one row; it opens the page" "$(js "[document.querySelectorAll('#aRows > *').length, location.pathname].join()")" '"1,/access-points"'
 check "no page errors" "$(errs)" '"[]"'
+
+echo "test-browser: the older connection needs lookout for wired ports"
+start --aps=3 --ubus --ap-http
+js "LK.ap.go('aps', '5ea1ab00')" >/dev/null
+until_js "!!document.querySelector('#v-aps .sugg2:has([data-apact=install])')" 12
+check "room for lookout: one quiet suggestion in Connection" "$(js "[document.querySelectorAll('#v-aps .sugg2:has([data-apact=install])').length, /Has room for lookout/.test(document.querySelector('#v-aps .sugg2:has([data-apact=install])').textContent)].join()")" '"1,true"'
+
+echo "test-browser: the history picker in Settings"
+MOCK_INS=year start --device generic
+js "document.querySelector('button[data-view=\"settings\"]').click()" >/dev/null
+until_js "!!document.getElementById('sPeriod')" 12
+check "USB history length" "$(js "document.getElementById('sPeriod').textContent")" '"12 months"'
+js "document.getElementById('sPeriod').click()" >/dev/null
+until_js "!!document.querySelector('#historyChoices input:checked')" 12
+check "the current history length is selected" "$(js "document.querySelector('#historyChoices input:checked').value")" '"year"'
+js "document.querySelector('#historyChoices input[value=long]').click(); document.getElementById('historyNext').click()" >/dev/null
+until_js "!!document.querySelector('input[name=ret][value=long]:checked')" 16
+check "a new length opens in setup for review" "$(js "[location.hash, document.querySelector('input[name=ret]:checked').value].join()")" '"#step=storage,long"'
 
 echo "test-browser: the Access points dialogs and Back (--aps=3 --ubus --feeder)"
 start --aps=3 --ubus --feeder

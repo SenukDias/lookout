@@ -12,6 +12,8 @@ Served by the router itself. No extra hardware, no cloud account, no telemetry.<
 
 ![lookout dashboard](docs/screens/hero.png)
 
+<p align="center"><b><a href="https://try-lookout.rohitm.dev/">Try the live demo</a></b>: the real dashboard with made-up example data, nothing to install.</p>
+
 > **Supported and tested.** Fully supported and tested on **JioRouter AX6000 (JIDU6101)**,
 > **Airtel AOT5222ZY** (Airtel's vendor OpenWrt 22.03 build), and **OpenWrt 24.10 and 25.12**.
 > Only the package needs OpenWrt 24.10 or newer; older and vendor OpenWrt builds use the standalone
@@ -20,13 +22,28 @@ Served by the router itself. No extra hardware, no cloud account, no telemetry.<
 
 ## What it shows
 
-- **Devices**, sorted by live bandwidth, Wi-Fi and wired, named via mDNS where possible.
+- **Devices**, sorted by live bandwidth, Wi-Fi and wired, named via mDNS where possible. Search,
+  sort and download the list as CSV.
 - **Using now**: which apps and sites each device is talking to (about 100 known apps).
 - **Wi-Fi health**: signal, retries, link rates, channels, and a room-by-room coverage check.
-- **Access points**: one page for every box on your network, with the devices on each, moves between them, and joins and leaves as they happen.
-- **History**: an hour to a month of traffic, daily usage per device, insights, a map of where data goes.
-- **DNS and ad blocker**, router health, topology, live connections.
-- **Actions**: rename, block a device, 30-second packet capture.
+- **Access points**: one page for every box on your network, with the devices on each, moves
+  between them, and joins and leaves as they happen. lookout reads a stock OpenWrt access point
+  over a private SSH link, or runs on it and shares its wired ports too.
+- **Every network**: guest, IoT and VLAN networks are listed alongside the main LAN.
+- **VPN for single devices**: send chosen devices through a WireGuard connection (from your
+  provider's file or QR code), an existing tunnel, or a Tailscale exit node, while the rest of the
+  network keeps the normal connection. Choose what they do when the VPN stops.
+- **Performance**: how busy the processor is and where the memory goes, split by service, over
+  the last hour or day.
+- **History**: an hour to a month of traffic, daily usage per device (CSV export), insights, a
+  map of where data goes.
+- **DNS and ad blocker** (the built-in list, or AdGuard Home in one click), router health,
+  topology, live connections.
+- **Actions**: rename, block a device, 30-second packet capture, pause or erase a device's history.
+- **Runs anywhere on the network**: on the main router, on an access point, or on a modem in
+  bridge mode. Several lookouts on one network find each other and share one menu.
+- **Remote access and updates**: Settings sets up Tailscale or Cloudflare Tunnel, and the
+  dashboard says when a new release is out and installs it with Update now.
 
 <table>
   <tr>
@@ -38,6 +55,16 @@ Served by the router itself. No extra hardware, no cloud account, no telemetry.<
     <td align="center"><sub>Devices and what they're using</sub></td>
     <td align="center"><sub>Where your data goes</sub></td>
     <td align="center"><sub>Wi-Fi coverage by room</sub></td>
+  </tr>
+  <tr>
+    <td width="33%"><a href="docs/screens/access-points.png"><img src="docs/screens/access-points.png" alt="Access points page: every box with its devices and channels"></a></td>
+    <td width="33%"><a href="docs/screens/vpn.png"><img src="docs/screens/vpn.png" alt="VPN page: two connections and the devices sent through each"></a></td>
+    <td width="33%"><a href="docs/screens/performance.png"><img src="docs/screens/performance.png" alt="Performance page: processor and memory by service"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Every access point on one page</sub></td>
+    <td align="center"><sub>A VPN for chosen devices</sub></td>
+    <td align="center"><sub>Processor and memory by service</sub></td>
   </tr>
 </table>
 
@@ -99,8 +126,8 @@ You need about 1 MB of flash for the program, 5 MB for the data map's location t
 Copy the files to the router and install (one file fits every router):
 
 ```sh
-apk add --allow-untrusted ./lookout-0.9.10-r1.apk     # OpenWrt 25.12
-opkg update && opkg install ./lookout_0.9.10-r1_all.ipk   # OpenWrt 24.10
+apk add --allow-untrusted ./lookout-1.0.7-r1.apk     # OpenWrt 25.12
+opkg update && opkg install ./lookout_1.0.7-r1_all.ipk   # OpenWrt 24.10
 ```
 
 The package pulls in `lua`, `luci-lib-jsonc`, `luci-lib-nixio`, `iw` and `uhttpd`, so the router
@@ -116,10 +143,10 @@ setup; history in `/srv/lookout` is lost unless it is on a USB stick.
 
 For firmware without OpenWrt 24.10+ packages. The router needs Lua 5.1, `luci-lib-jsonc`,
 `luci-lib-nixio`, and `uhttpd` or busybox `tcpsvd` already installed. Download
-`lookout-0.9.10-generic.tgz` and unpack it in a folder that survives a reboot:
+`lookout-1.0.7-generic.tgz` and unpack it in a folder that survives a reboot:
 
 ```sh
-mkdir -p /opt/lookout && { [ ! -x /opt/lookout/stop.sh ] || /opt/lookout/stop.sh; true; } && tar xzf lookout-0.9.10-generic.tgz -C /opt/lookout && /opt/lookout/install.sh
+mkdir -p /opt/lookout && { [ ! -x /opt/lookout/stop.sh ] || /opt/lookout/stop.sh; true; } && tar xzf lookout-1.0.7-generic.tgz -C /opt/lookout && /opt/lookout/install.sh
 ```
 
 The archive already includes the data map's location table. To build it yourself instead:
@@ -159,7 +186,7 @@ monitored.** The defaults keep it small:
 - Packet capture and cloud sync are off. Nothing leaves the router unless you add a destination.
 - No telemetry. A router report is a file you send yourself, after reading it.
 - Every 6 hours the router asks lookout.rohitm.dev for the newest version number (a plain download:
-  no version, id or anything about your network). Settings › Updates turns it off. Nothing is
+  no version, id or anything about your network). Settings › System › Updates turns it off. Nothing is
   installed unless you press "Update now".
 
 ## Add your router

@@ -656,6 +656,12 @@ function C:result()
       where[ifn] = { radio = phy, ssid = ssid, r = r }
     end
   end
+  for ifn, mode in pairs(self.cache.ifaces) do
+    if mode == "Mesh Point" then
+      local phy = (self.info[ifn] or {}).phy or ifn:match("^(phy%d+)%-")
+      if byid[phy] then byid[phy].mesh = true end
+    end
+  end
   table.sort(radios, function(a, b) return a.id < b.id end)
   doc.radios = radios
   -- stations

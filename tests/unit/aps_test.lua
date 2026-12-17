@@ -18,6 +18,7 @@ local function sim(o)
   o = o or {}
   local S = { sessions = {}, logins = 0, bodies = {}, password = o.password or "pw", acl = o.acl ~= false, n = 0 }
   local devices = o.devices or DEVICES.devices
+  local INFO = o.info or INFO
   local ASSOC = o.assoc or ASSOC
   local objs = {
     system = function(fn) if fn == "info" then return 0, o.sysinfo or SYSINFO elseif fn == "board" then return 0, o.board or BOARD end end,
@@ -95,6 +96,13 @@ end
 local function count(t) local n = 0; for _ in pairs(t or {}) do n = n + 1 end; return n end
 
 ------------------------------------------------------------------ one poll
+T.test("stock AP: an 802.11s backhaul marks only its own physical radio", function()
+  local info = copy(INFO)
+  info["phy1-mesh0"] = { mode = "Mesh Point", phy = "phy1" }
+  local doc = run(sim({ info = info, devices = { "phy0-ap0", "phy1-ap0", "phy1-mesh0" } }))
+  T.eq(doc.radios[1].mesh, nil); T.eq(doc.radios[2].mesh, true); T.eq(#doc.radios[2].bss, 1)
+end)
+
 T.test("first poll: sign in, interfaces, their modes, the AP interfaces' stations", function()
   local S = sim()
   local doc, cache, n, signed = run(S)

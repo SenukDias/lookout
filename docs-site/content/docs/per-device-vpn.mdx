@@ -5,6 +5,8 @@ description: Send selected devices through a WireGuard tunnel, an existing route
 
 Use the **VPN** page to route specific devices on your network through a VPN connection while leaving every other device on your normal internet connection.
 
+![VPN page with a WireGuard connection and a Tailscale exit node, and the devices sent through each](/screens/vpn.png)
+
 ## Supported VPN sources
 
 You can add three types of VPN connections:
@@ -45,6 +47,12 @@ Add devices from the connection card, or open any device page and toggle its VPN
 
 </Step>
 </Steps>
+
+## Check a connection
+
+Open **Connection details** on a VPN card to see the interface, VPN address, endpoint, last handshake, speeds and transfer totals that the router reports. Speeds need two readings from the same interface. After a reconnect they may take a moment to appear. Exit nodes share an interface with other traffic, so they omit this panel.
+
+[View connection details on a phone](/screens/vpn-details.png)
 
 ## Per-connection and per-device options
 
