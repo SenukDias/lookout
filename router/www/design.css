@@ -443,13 +443,14 @@
 @media (max-width:600px){ [data-redesign] #updDlg{margin-top:16px} }
 
 /* Keep the arrow inside the field and leave space for the selected value. */
-:root[data-redesign] select:is(.field,.ssel,.vsel,.xsel,#v-sync .xin){
+:root[data-redesign]{--chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23878790' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+:root[data-redesign] select:is(.field,.ssel,.vsel,.xsel,[data-record],#v-sync .xin){
   appearance:none; -webkit-appearance:none; text-overflow:ellipsis; padding-right:32px;
   background-repeat:no-repeat; background-position:right 12px center; background-size:10px 6px;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23878790' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+  background-image:var(--chev)}
 [data-redesign] select:enabled{cursor:pointer}
 @media (forced-colors:active){
-  :root[data-redesign] select:is(.field,.ssel,.vsel,.xsel,#v-sync .xin){appearance:auto; -webkit-appearance:auto; background-image:none}
+  :root[data-redesign] select:is(.field,.ssel,.vsel,.xsel,[data-record],#v-sync .xin){appearance:auto; -webkit-appearance:auto; background-image:none}
 }
 
 /* Device editor */
@@ -541,6 +542,7 @@
 [data-redesign] #detail .recbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:12px}
 [data-redesign] #detail .recbar select{max-width:50%;min-width:0;font-size:13px;padding:0 8px}
 [data-redesign] #detail .records ul{list-style:none;padding:0;margin:0}
+[data-redesign] #detail .records .atile.mini{width:20px;height:20px;border-radius:6px}
 [data-redesign] #detail .records li{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 [data-redesign] #detail .records li>:last-child{flex:none;margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
 [data-redesign] #detail .records :is(time,small){color:var(--t2);font-size:12px;display:block}
@@ -566,7 +568,7 @@
 [data-redesign] #v-clients .clientname>span{display:flex;align-items:center;gap:4px;min-width:0}
 [data-redesign] #detail .records li small,[data-redesign] #detail .hop .hx>span{margin-top:4px;line-height:1.35}
 :root[data-redesign] #v-perf .pfdetails .btn2{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;padding:0 10px}
-:root[data-redesign] #v-map #mHomeCc{width:auto;max-width:175px;padding:0 8px;cursor:pointer}
+:root[data-redesign] #v-map #mHomeCc{width:auto;max-width:175px;padding:0 28px 0 10px;cursor:pointer;appearance:none;-webkit-appearance:none;text-overflow:ellipsis;background-image:var(--chev);background-repeat:no-repeat;background-position:right 10px center;background-size:10px 6px}
 @media(max-width:760px){
   :root[data-redesign] #v-perf :is(.pfdetails .btn2,.chips .chip),:root[data-redesign] #v-map #mHomeCc{min-height:36px}
   :root[data-redesign] #v-perf .pfdetails .btn2{flex:1;padding-inline:6px}
@@ -606,6 +608,8 @@
 :root[data-redesign] #detail .recbar b{margin-right:auto}
 :root[data-redesign] #detail .recbar [data-record-pause]{margin-left:auto;min-width:76px}
 :root[data-redesign] #detail :is(.recbar,.recfilter) .btn{min-width:0;height:32px;padding:0 8px;font-size:13px;border-radius:8px}
+/* .btn rules (hover, dark) set the background shorthand, so this needs both ids to keep the arrow */
+:root[data-redesign] #v-clients #detail :is(.recbar,.recfilter) select.btn[data-record]{padding:0 32px 0 10px;background-image:var(--chev);background-repeat:no-repeat;background-position:right 12px center;background-size:10px 6px}
 :root[data-redesign] #detail .recfilter select{flex:none}
 :root[data-redesign] #detail #recordSearch{flex:1;min-width:0;width:100%;height:32px;font:inherit;font-size:13px;color:var(--t1);background:var(--card);border:1px solid var(--line-2);padding:0 10px;border-radius:8px}
 :root[data-redesign] #detail #recordSearch::placeholder{color:var(--t3)}
@@ -616,7 +620,8 @@
   [data-redesign] #detail .ratechart{padding:14px 16px}
   [data-redesign] #detail .charttitle{gap:10px}
   [data-redesign] #detail .rateplot svg{height:92px}
-  :root[data-redesign] #detail :is(.recbar,.recfilter) :is(.btn,#recordSearch){min-height:36px;padding-inline:6px}
+  :root[data-redesign] #detail :is(.recbar,.recfilter) :is(.btn:not(select),#recordSearch){min-height:36px;padding-inline:6px}
+  :root[data-redesign] #v-clients #detail :is(.recbar,.recfilter) select.btn[data-record]{min-height:36px}
   :root[data-redesign] #detail .recbar select{flex:1 1 auto}
   :root[data-redesign] #detail .recbar [data-record-pause]{flex:none;min-width:64px}
   :root[data-redesign] #detail .recbar:has([data-record="logRange"]) select{flex:0 1 auto}
@@ -722,3 +727,9 @@
 [data-redesign] #historyChoices small{margin-left:auto; max-width:54%; text-align:right; font-weight:400; color:var(--t2); font-size:13px; line-height:1.4}
 [data-redesign] #historyNext:disabled{opacity:.55; cursor:default}
 @media(hover:hover){[data-redesign] #historyChoices label:has(:enabled):hover{background:var(--hover)}}
+
+/* High contrast: the native arrow, after the rules above that draw their own */
+@media (forced-colors:active){
+  :root[data-redesign] #v-clients #detail :is(.recbar,.recfilter) select.btn[data-record]{background-image:none; padding-right:8px}
+  :root[data-redesign] #v-map #mHomeCc{appearance:auto; -webkit-appearance:auto; background-image:none; padding-right:8px}
+}

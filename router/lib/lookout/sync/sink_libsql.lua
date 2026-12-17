@@ -5,10 +5,11 @@
 -- Table layout 1 or 2 (sync/libsql.lua) is decided per database: <data>/turso.layout for the
 -- sink "turso", <data>/sink-<id>.layout for others.
 --
--- The sink "turso" keeps the old paths (outbox <run>/q, status <run>/sent.ok|sent.err, lock
--- <run>/send.lock) and, while its token file is <data>/turso.env and its URL the one in it,
--- the old command line (`turso-send.sh` with no arguments): a router migrated from turso.env
--- writes byte-identical batches and runs the same command.
+-- The sink "turso" keeps the old outbox (<run>/q) and layout file and, while its token file is
+-- <data>/turso.env and its URL the one in it, the old command line (`turso-send.sh` with no
+-- arguments) and status/lock paths (<run>/sent.ok|sent.err, <run>/send.lock): a router migrated
+-- from turso.env writes byte-identical batches and runs the same command. With any other token
+-- file the sender gets arguments and writes <run>/sent-turso.*, so the status is read there.
 --
 -- Public:
 --   new(sink, ctx) -> object { id, outbox, status_ok, status_err, layout_file, ... }
@@ -48,13 +49,17 @@ function M.new(s, ctx)
   local legacy_paths = s.id == "turso"
   local root = ctx.persist and (ctx.data .. "/outbox") or ctx.run
   o.outbox = (legacy_paths and not ctx.persist) and (ctx.run .. "/q") or (root .. "/q-" .. s.id)
-  o.status_ok = ctx.run .. (legacy_paths and "/sent.ok" or ("/sent-" .. s.id .. ".ok"))
-  o.status_err = ctx.run .. (legacy_paths and "/sent.err" or ("/sent-" .. s.id .. ".err"))
-  o.lock = ctx.run .. (legacy_paths and "/send.lock" or ("/send-" .. s.id .. ".lock"))
   o.layout_file = ctx.data .. (legacy_paths and "/turso.layout" or ("/sink-" .. s.id .. ".layout"))
   -- the old command line: same queue dir, the token in turso.env and the URL written there
   local env = legacy_paths and SINKS.legacy_env(cfg) or nil
-  o.plain_cmd = legacy_paths and o.outbox == ctx.run .. "/q" and s.token_file == ctx.data .. "/turso.env" and env and env.url == s.url
+  o.plain_cmd = legacy_paths and o.outbox == ctx.run .. "/q" and s.token_file == ctx.data .. "/turso.env" and env and env.url == s.url or false
+  -- status and lock follow the command line: turso-send.sh writes sent.ok|sent.err and send.lock
+  -- only when run with no arguments, and sent-<id>.* with them (a "turso" sink whose token sits
+  -- in its own file, as Settings saves it, takes the arguments)
+  local tag = o.plain_cmd and "" or ("-" .. s.id)
+  o.status_ok = ctx.run .. "/sent" .. tag .. ".ok"
+  o.status_err = ctx.run .. "/sent" .. tag .. ".err"
+  o.lock = ctx.run .. "/send" .. tag .. ".lock"
   return o
 end
 
