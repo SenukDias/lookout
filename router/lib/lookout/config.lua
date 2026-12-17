@@ -32,7 +32,7 @@
 --   lan_pattern(ip, mask) -> Lua pattern matching addresses in the LAN (e.g. "^10%.0%.0%.")
 --   public(cfg) -> the JSON-safe view written to config.json
 --   FEATURES, set_feature(base, key, value) -> true, "uci" | "file" | nil, reason   (api.lua op=features)
---   read_features(base) -> { per_device_domains = bool | nil, update_check = bool | nil }
+--   read_features(base) -> { per_device_domains = bool | nil, performance = bool | nil, update_check = bool | nil }
 local sys = require "lookout.sys"
 local M = {}
 
@@ -403,6 +403,7 @@ local function sections_to_flat(secs)
       if port and port >= 1 and port <= 65535 and port == math.floor(port) then f.server_port = port end
     elseif s.type == "features" then
       if o.per_device_domains and o.per_device_domains ~= "" then f.per_device_domains = truthy(o.per_device_domains) end
+      if o.performance and o.performance ~= "" then f.performance = truthy(o.performance) end
       -- '0': the router never asks the download site whether a newer lookout is out (update.lua)
       if o.update_check and o.update_check ~= "" then f.update_check = truthy(o.update_check) end
     elseif s.type == "dns" then
@@ -606,7 +607,7 @@ function M.setup_complete(cfg) return cfg.setup_state == nil or cfg.setup_state 
 ------------------------------------------------------------------ features (Settings switches)
 -- Switches the dashboard may change (api.lua op=features), with their type. Stored as options of
 -- `config features 'features'` in lookout's settings (settings.lua). lookoutd re-reads them on reload.
-M.FEATURES = { per_device_domains = "boolean", update_check = "boolean" }
+M.FEATURES = { per_device_domains = "boolean", performance = "boolean", update_check = "boolean" }
 
 -- persist one feature switch; returns true, "uci" | "file", or nil, reason
 function M.set_feature(base, key, value)

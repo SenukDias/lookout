@@ -560,6 +560,9 @@
 [data-redesign] #detail .unow{padding-bottom:16px}
 [data-redesign] #detail .unow .unote:last-child{margin-bottom:0}
 [data-redesign] #detail .hop .hx span.mono{display:inline}
+[data-redesign] #v-perf .pfControl{display:flex;align-items:center;gap:16px;min-height:36px}
+[data-redesign] #pfTitle{font-size:var(--fs-title);font-weight:500;line-height:1.35;margin:0}
+[data-redesign] #pfHelp{max-width:54ch;color:var(--t2);line-height:1.5;margin:0}
 [data-redesign] #v-perf .pfdetails{display:flex;gap:8px;flex-wrap:wrap}
 [data-redesign] #v-perf .pfdetails button[aria-expanded=true] svg{transform:rotate(180deg)}
 [data-redesign] #v-perf #pfReadings:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:16px;width:100%;margin:8px 0 0;padding-block:16px;border-block:1px solid var(--line)}

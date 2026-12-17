@@ -6,6 +6,7 @@
 -- Public:
 --   init(L)                 load the last history from <run>/perf-hist.json (a restart of lookout
 --                           keeps it; a reboot starts over: the run dir is in RAM)
+--   stop()                  release process snapshots and rings without writing history
 --   save()                  write the history to <run>/perf-hist.json: every minute from tick, and
 --                           on a clean stop, so a restart loses only the minute it stopped in
 --   tick(t)                 a scan when due: every SCAN_LIVE s while the page keeps <run>/perf.want
@@ -191,9 +192,7 @@ function M.group(p, ctx, depth)
 end
 
 ------------------------------------------------------------------ one scan
-local L, RUN, HIST
-local st = { prev = nil, svc = {}, svc_t = -1e9, gcache = {}, last = -1e9, saved = 0, now = nil }
-local acc = {}
+local L, RUN, HIST, st, acc
 
 local function read_svc()
   local out = {}
@@ -404,8 +403,14 @@ function M.doc(t)
 end
 
 ------------------------------------------------------------------ loop
+function M.stop()
+  L, RUN, HIST, M.HIST, st, acc = nil, nil, nil, nil, nil, nil
+end
+
 function M.init(L_)
   L, RUN = L_, L_.cfg.run_dir
+  st = { svc = {}, svc_t = -1e9, gcache = {}, last = -1e9, saved = 0 }
+  acc = {}
   M.PAGE = pagesize()
   local h = sys.loadjson(RUN .. "/perf-hist.json", nil)
   HIST = newhist()

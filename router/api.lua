@@ -408,6 +408,9 @@ end
 -- the Performance page (lib/lookout/analytics/perf.lua): <run>/perf.json, which the collector
 -- rewrites every 10 s while this keeps <run>/perf.want fresh. The first ask waits up to 3 s.
 local function perf(req)
+  -- The built-in server can keep this handler across collector reloads.
+  local current = MODE == "module" and sys.loadjson(RUN .. "/config.json", cfg) or cfg
+  if current.performance == false then return res("200 OK", { v = 1, disabled = true }) end
   sys.touch(RUN .. "/viewer"); sys.touch(RUN .. "/perf.want")
   local st = sys.stat(RUN .. "/perf.json")
   if not st or sys.time() - st.mtime > 30 then   -- none yet, or from an earlier visit: wait for a fresh one

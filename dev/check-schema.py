@@ -159,6 +159,7 @@ def mock_perf():
     import importlib
     sys.path.insert(0, HERE)
     mp = importlib.import_module('mock_perf')
+    yield 'performance off', {'v': 1, 'disabled': True}
     for opt in ({}, {'empty': True}, {'perf': 'tight'}, {'perf': 'pending'}, {'no-adguard': True}):
         yield 'mock_perf ' + json.dumps(opt), mp.perf(opt)
 

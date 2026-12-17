@@ -2207,6 +2207,39 @@ async function setDnsProvider(provider) {
   drawSettings(true); drawHero();
   if (focused && $('dnsProv')) $('dnsProv').focus({ preventScroll: true });
 }
+// Both switches follow the collector's state. Keep the choice visible while a
+// queued write and the next state snapshot make their way back to the page.
+const perfChange = { on: null, saving: false, until: 0 };
+function syncPerformance() {
+  const p = perfChange;
+  if (!p.saving && (D.performance === p.on || Date.now() > p.until)) p.on = null;
+  const on = p.on ?? D.performance;
+  for (const input of [$('pfOn'), $('sPerfOn')]) {
+    input.checked = on;
+    input.disabled = p.saving;
+  }
+  const active = on && D.performance;
+  $('pfHelp').hidden = active;
+  put('pfHelp', on ? 'Starting monitoring…' : 'Monitoring is off. Turn it on to track processor and memory use by service.');
+  $('pfBody').hidden = !active;
+  if (!active) window.LK_PERF?.clear();
+  return active;
+}
+async function setPerformance(on) {
+  perfChange.on = on;
+  perfChange.saving = true;
+  render();
+  try {
+    await call('x', 'features', { performance: on });
+    perfChange.until = Date.now() + Math.max(30000, 2000 * (D.interval_s || 0));
+    toast(on ? 'Performance monitoring turned on' : 'Performance monitoring turned off');
+  } catch (f) {
+    perfChange.on = null;
+    failed(f, "Couldn't change performance monitoring.");
+  }
+  perfChange.saving = false;
+  render();
+}
 async function setSites(on) {
   sitesPend.on = on; sitesPend.at = Date.now(); drawSettings();
   try { await call('x', 'features', { per_device_domains: on }); toast(on ? 'Per-device site lists turned on' : 'Per-device site lists turned off. App totals are still kept.'); }
@@ -2466,7 +2499,7 @@ function drawSettings(force) {
     return `<div${tip ? ` tabindex="0" data-k="r${i}" data-tip="${tip}"` : ''}><span class="k">${k}</span><span class="v">${val}</span><span class="bar" role="img" aria-label="${k} ${p == null ? 'unknown' : Math.round(p) + '%'}"><b style="width:${p == null ? 0 : Math.max(1, p)}%" class="${p >= 90 ? 'r' : p >= 75 ? 'y' : ''}"></b></span></div>`; }).join(''));
   const sitesTip = 'Show site lookups and destination addresses in device activity. Anyone with dashboard access can read them.';
   drawStorage(r);
-  $('sRec').hidden = apOff('dns');
+  $('sData').hidden = apOff('dns');
   put('sData', apOff('dns') ? '' : sRow('DNS logging', sSt(log ? 'ok' : 'off', log ? 'On' : 'Off'), log ? 'Record app and site lookups for usage statistics.' : esc(D.why('dns')), 'dns')
     + `<div><span class="k" tabindex="0" data-k="sites" data-tip="${sitesTip}">Per-device site lists</span><span class="v"><span class="${log ? 'swst' : ''}${son && log ? '' : ' dimv'}">${!log ? 'Needs DNS logging' : son ? 'On' : 'Off'}</span><label class="sw"><input type="checkbox" id="sitesOn" role="switch" aria-label="Per-device site lists"${son ? ' checked' : ''}${log ? '' : ' disabled'}><i aria-hidden="true"></i></label></span></div>`);
   const syncHint = bad ? 'Uploads failed. Open Destinations to see why.' : 'Save a copy of your history outside this ' + BOX() + '.';
@@ -2586,6 +2619,8 @@ function render() {
     if (linkAG.busy) resetAgLink();
     else if (linkAG.visited) { closeAgForm(); linkAG.visited = false; }
   }
+  const performanceOn = syncPerformance();
+  if (S.view === 'perf' && !performanceOn) return;
   const viewAt = S.view, wait = needScripts(viewAt);
   if (wait) wait.then(() => { lazyErr.delete(viewAt); if (D) render(); }).catch(() => {
     if (!lazyErr.has(viewAt)) { lazyErr.add(viewAt); toast('Could not load this page. Trying again.', 'bad'); }
@@ -2834,6 +2869,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.id === 'adOn' || t.id === 'adOn2') return toggleAd(t.checked);
+  if (t.id === 'pfOn' || t.id === 'sPerfOn') return setPerformance(t.checked);
   if (t.id === 'sitesOn') return setSites(t.checked);
   if (t.id === 'dnsProv') return setDnsProvider(t.value);
   if (t.id === 'devPrivacy' && D.byMac[S.sel]) return devicePrivacy(D.byMac[S.sel], t.checked);

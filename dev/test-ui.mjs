@@ -732,6 +732,8 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   check("model: every event kept, oldest first", [A.events.length, A.events.every((e, i) => !i || A.events[i - 1].ts <= e.ts)], [v2.events.length, true]);
   check("model: vendor ssh guard read through the model", A.ssh_guard, { ok: true, iface: "LAN", port: 22, listening: true, checked: 1796488850, firmware: "AOT5222ZY_V1.0.9" });
   check("model: no raw vendor pass-through", "vendor" in A, false);
+  check("model: performance monitoring defaults on and follows the router setting",
+    [A.performance, ...[false, true].map(performance => M.load({ schema: 2, features: { performance } }).performance)], [true, false, true]);
   ok("model: caps decide features", typeof A.has("wifi") === "boolean" && A.why("wifi") === "");
   // the schema 1 document of the same run, upgraded, reads the same where both carry the field
   check("model: v1 upgraded", B.schema, 2);

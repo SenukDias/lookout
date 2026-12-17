@@ -138,7 +138,7 @@ module sees the current one; tables that are only changed are captured once.
 | `devices.lua` | `step(t, dt, st)` -> devs, offline, apps, retryhist | devices_step |
 | `adblock.lua` | `tick(t)`, `ab`, `st` (probe status) | adblock_tick |
 | `router.lua` | `step(st, ctot, cidle, mt, ma, up_s)` -> cpu_pct, uptime | sys_step |
-| `perf.lua` | `init(L)`, `tick(t)` (reached as `L.perf_tick`: `step()` is at Lua 5.1's 60-upvalue limit), `doc(t)`; pure `parse_stat parse_statm parse_cpu parse_mem script group split push` | new (the Performance page, `op=perf`; docs/schema.md, Performance). Off in replay and one-shot runs, so the golden runs are unchanged |
+| `perf.lua` | `init(L)`, `stop()`, `tick(t)` (reached as `L.perf.tick`: `step()` is at Lua 5.1's 60-upvalue limit), `doc(t)`; pure `parse_stat parse_statm parse_cpu parse_mem script group split push` | new (the Performance page, `op=perf`; docs/schema.md, Performance). Off in replay and one-shot runs, so the golden runs are unchanged |
 
 Module dependencies have no cycles at load time; `geoprobe.lua` reaches `geo.lua` through a
 lazy `require` because `geo.lua` requires it.
@@ -2206,10 +2206,14 @@ The v1 goldens are untouched. The v2 goldens changed by `wan.home_cc: "IN"` (Air
   `analytics/blackbox.lua` and `reboots.lua` use `L.probes.crash` (`klog`, `dump`,
   `last_crash`), so ramoops works the same as Airtel's pstore. `dns_dnsmasq` follows
   `dns_setup:log_path()` when dnsmasq logs somewhere else.
-- **Features.** `config.FEATURES` lists run-time switches (`per_device_domains`). `op=features`
-  stores them (`config.set_feature`) and touches `<run>/reload`; `lookoutd.reload()` re-reads them
-  with `config.read_features`, updates `L.perdom` and `config.json`. The v2 document reports them
-  as `features`.
+- **Features.** `op=features` validates switches against `config.FEATURES`, stores them with
+  `config.set_feature` and touches `<run>/reload`. The collector re-reads the switches and
+  updates `config.json` and the next state. Site lists control `L.perdom`. Performance monitoring
+  defaults on. When `features.performance` is false, the collector skips loading the sampler at
+  startup. On a live disable it drops the process snapshots and rings, unhooks tick and save,
+  and removes the live reading. Keep the web user's pre-created `perf.want` and the last saved
+  history. Re-enabling loads the closed buckets and starts a new CPU interval. The basic health
+  readings in `analytics/router.lua` are independent. Update checks read their own setting.
 - **Schema.** `docs/schema/state.v2.schema.json` is the only state schema. `tests/unit/schema_test.lua`
   and `dev/check-schema.py` both validate the Airtel v2 goldens and lookoutd output on every
   generic fixture; check-schema also covers `dev/fixture.json` and `dev/mock.py`.

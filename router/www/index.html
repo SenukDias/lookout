@@ -639,7 +639,16 @@ dialog::backdrop{background:var(--shade)}
         <div class="card2" id="chNets"></div>
       </div></section>
       <!-- PERFORMANCE (perf.js): processor and memory by service -->
-      <section class="view nv" id="v-perf" aria-label="Performance"><div class="fw" id="pfBody"></div></section>
+      <section class="view nv" id="v-perf" aria-label="Performance">
+        <div class="fw">
+          <div class="pfControl">
+            <h1 id="pfTitle">Performance monitoring</h1>
+            <label class="sw"><input type="checkbox" role="switch" id="pfOn" disabled aria-labelledby="pfTitle"><i aria-hidden="true"></i></label>
+          </div>
+          <p id="pfHelp" role="status" hidden></p>
+          <div id="pfBody" class="mainc" hidden></div>
+        </div>
+      </section>
       <section class="view nv" id="v-remote" aria-labelledby="rTitle"><div class="col fw">
         <div class="fbar"><button class="icbtn bk" data-go="settings" aria-label="Back to Settings" data-tip="Back to Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button><h1 class="rtitle" id="rTitle">Remote access</h1></div>
         <div id="remoteBody" style="display:contents"></div>
@@ -781,6 +790,9 @@ dialog::backdrop{background:var(--shade)}
             </div>
             <div class="card2 grow" id="sRec">
               <div class="th"><h2>Recording</h2></div>
+              <div class="kv">
+                <div data-tip="Track processor and memory use by service, even when the dashboard is closed."><span class="k" id="sPerfTitle">Performance monitoring</span><span class="v"><label class="sw"><input type="checkbox" role="switch" id="sPerfOn" disabled aria-labelledby="sPerfTitle"><i aria-hidden="true"></i></label></span></div>
+              </div>
               <div class="kv" id="sData"></div>
             </div>
             <div class="card2">
