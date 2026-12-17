@@ -3,6 +3,13 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## Unreleased
+
+### Added
+
+- Turn **Performance monitoring** off or on from **Performance** or **Settings → Recording & history**.
+  Turning it off stops background scans and history updates for processor and memory use by service.
+
 ## 1.0.7: a year of history on a USB drive, and a deeper device page
 
 ### Added

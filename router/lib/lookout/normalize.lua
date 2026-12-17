@@ -543,7 +543,7 @@ function M.build(L, x)
   -- (otherwise app figures are the estimated ones: lookups and open connections)
   if flow_bytes_ok(L) then doc.app_bytes = topbytes(Days.DAY.ab, 20) or {} end
   -- Settings switches as in effect (the UI's switch state; api.lua op=features changes them)
-  doc.features = { per_device_domains = perdom }
+  doc.features = { per_device_domains = perdom, performance = cfg.performance }
   -- every WAN, when there is more than one (net_ubus); wan is the primary one
   local tws = x.topo and x.topo.wans
   if type(tws) == "table" and #tws > 1 then

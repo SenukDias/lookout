@@ -108,7 +108,7 @@ when phases 3, 4 and 5 were integrated (see "Integration notes" in `docs/dev-not
 
 **Added at integration**
 
-26. `features` (top level): `{ per_device_domains: bool }`, the run-time switches, set with
+26. `features` (top level): `{ per_device_domains: bool, performance?: bool }`, the run-time switches, set with
     `POST op=features` (authenticated like the other writes) and applied on the next tick.
 27. `segments[].role` is one of `lan`, `guest`, `vpn`, `uplink`, `other`; probe roles outside
     that set (a firewall zone name) are reported as `other`.
@@ -153,7 +153,7 @@ Emitted by the collector, in no particular order:
 | `router` | object | The router itself. | `router` |
 | `wan` | object | The internet connection (the primary one). | `wan` |
 | `wans` | array | Every WAN, primary first, same shape as `wan`; only with more than one. | new |
-| `features` | object | Run-time switches: `{ per_device_domains }` (see "Per-device site lists"). | new |
+| `features` | object | Run-time switches: `{ per_device_domains, performance? }`. Performance defaults on. | new |
 | `uplink` | object | Access point only: the link to the main router (see "Access point"). Absent on a router. | new |
 | `lookouts` | array | The other lookouts found on this network (see "Other lookouts"). `[]` when none; absent when finding them is switched off. | new |
 | `lookouts_more` | integer | How many more lookouts answered in the last 10 minutes than `lookouts` holds (16). Absent when none. | new |
@@ -881,7 +881,7 @@ use. `POST op=login {"handoff":"<code>"}` signs in with it. While setup is unfin
 | `adguard_login` | POST | `{}` → `{ user, pass, link }`: the sign-in lookout made for AdGuard Home's page (only one lookout installed) |
 | `adguard_drop_list` | POST | `{}`: takes the list lookout added before 0.9.10 (StevenBlack Unified) off an AdGuard Home lookout installed (`adblock.extra_list`). Error `adguard_not_managed` |
 | `geo_update` | POST | `{}`, queued: download `geo.bin` (`lookout geo update`); errors `geo_failed`, `geo_unpublished` |
-| `features` | POST | `{ per_device_domains }` |
+| `features` | POST | One or more booleans from `per_device_domains`, `performance`, `update_check`. |
 | `wifi_save`, `wifi_del` | POST | coverage rooms |
 | `chan_set` | POST | `{ band, ch?, width?, restore? }`: a radio's channel and width (Channels, below) |
 | `peer_confirm` | POST | `{ id, addr, on, replace? }`: confirm (`on=1`) another lookout at a private address, or remove it from the header menu. Confirming takes only an `id` at an address the collector lists or turned away right now (`400 gone` otherwise), and its port and path from there; an `id` confirmed at another address moves only with `replace` set to that address (`400 moved`). `400` also for a bad id, a public address, or `full` at 32 |
@@ -1007,9 +1007,13 @@ Older records with `dst2` and no `remote_flows` flag stored the client IP in col
 Optional fields include `cpu_cores` (percent busy per core), `cpu_split` (user, sys, irq and idle percentages), `intr_s` (interrupts per second) and `mem` counters for buffers, cached pages, slab, reclaimable and non-reclaimable slab, and swap in bytes.
 
 The Performance page's document ([schema/perf.v1.schema.json](schema/perf.v1.schema.json)),
-built by `lib/lookout/analytics/perf.lua`. The collector reads `/proc` once a minute whatever the
-page is doing (every 30 s, for the history), and every 10 s while this op keeps being asked,
-when it also writes `<run>/perf.json` (at once from the last reading when the page opens). The
+is built by `lib/lookout/analytics/perf.lua`. Monitoring defaults on. To stop the sampler, send
+`POST op=features` with `{"performance":false}` or set `option performance '0'` in the
+`features` section. When off, `op=perf` returns `{ v: 1, disabled: true }` immediately without
+requesting a scan. Clients stop polling until the state reports monitoring is enabled again.
+
+While enabled, the collector scans processes on the first tick due after 30 seconds in the
+background or 10 seconds while this page is open. While the page is open it also writes `<run>/perf.json` (at once from the last reading when the page opens). The
 first ask waits up to 3 s for it, then answers `{ v: 1, pending: true }`; so does an ask that finds
 only a file over 2 min old.
 Off in replay and one-shot runs.

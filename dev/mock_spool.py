@@ -69,7 +69,7 @@ def ap_name(v):   # actions.lua K.ap_name: nodes.check_name (spaces off the ends
     v = v.strip(' ') if isinstance(v, str) else None
     return (v, None) if v and text_ok(v, 48) and "'" not in v else (None, 'name')
 def ap_id(v): return (v.lower(), None) if isinstance(v, str) and re.fullmatch(r'[0-9A-Fa-f]{8}', v) else (None, 'id')
-FEATURES = {'per_device_domains': bool, 'update_check': bool}
+FEATURES = {'per_device_domains': bool, 'performance': bool, 'update_check': bool}
 def features(v):
     if not isinstance(v, dict): return None, 'features'
     for k, x in v.items():

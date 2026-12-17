@@ -120,7 +120,6 @@ local RB   = require "lookout.analytics.reboots"
 local DV   = require "lookout.analytics.devices"
 local AB   = require "lookout.analytics.adblock"
 local RT   = require "lookout.analytics.router"
-local PF   = require "lookout.analytics.perf"
 local SW   = require "lookout.analytics.sweep"
 local PE   = require "lookout.peers"
 local NODES = require "lookout.nodes"
@@ -344,9 +343,20 @@ RB.init(L)
 DV.init(L)
 AB.init(L)
 RT.init(L)
--- the Performance page (perf.lua): /proc and ubus reads the fixtures do not hold. Reached through L in step()
--- (step is at Lua 5.1's limit of 60 upvalues)
-if not sys.replay and not ONESHOT then PF.init(L); L.perf_tick, L.perf_save = PF.tick, PF.save end
+-- Keep the optional sampler off the startup path when disabled. The web user
+-- owns perf.want but cannot recreate it, so only discard the live reading.
+local function set_performance(enabled)
+  if sys.replay or ONESHOT then return end
+  if enabled then
+    local perf = require "lookout.analytics.perf"
+    perf.init(L)
+    L.perf = perf
+  else
+    if L.perf then L.perf.stop(); L.perf = nil end
+    sys.remove(RUN .. "/perf.json")
+  end
+end
+set_performance(cfg.performance ~= false)
 SW.init(L)
 PE.init(L)
 NODES.init(L)   -- the access points the owner named (Settings › Access points): up or down, latency
@@ -876,7 +886,7 @@ local function step()
   local devs, offline, apps, retryhist = DV.step(t, dt, st, ports_eff, prates, COV.good())
   L.here = st   -- the devices connected now (devices[]; the VPN Health count)
   local cpu_pct, up_s = RT.step(st, ctot, cidle, mt, ma, smp.uptime)
-  if L.perf_tick then local ok, err = pcall(L.perf_tick, t); if not ok then io.stderr:write("lookout: performance: " .. tostring(err) .. "\n") end end
+  if L.perf then local ok, err = pcall(L.perf.tick, t); if not ok then io.stderr:write("lookout: performance: " .. tostring(err) .. "\n") end end
   if L.feed.on then L.feed.step(t, tickn, st, smp) end
 
   -- nobody looking: skip building state.json (shell-outs + a big JSON encode)
@@ -984,10 +994,19 @@ local function reload()
     pcall(feed_check)     -- paired with the main router, or not any more (op=feed_pair, feed_unpair)
     do local okv, errv = pcall(L.vpn_load); if not okv then warn("vpn: ", errv) end end   -- op=vpn_device, vpn_conn, a connection added or removed
     local ok, f = pcall(CONFIG.read_features, BASE)
-    if ok and f.per_device_domains ~= nil and f.per_device_domains ~= N.truthy(cfg.per_device_domains) then
-      cfg.per_device_domains = f.per_device_domains; cfg.src.per_device_domains = "api"
-      L.perdom = f.per_device_domains
-      if not sys.replay then writef(RUN .. "/config.json", json.stringify(CONFIG.public(cfg))) end
+    if ok then
+      local changed = false
+      if f.per_device_domains ~= nil and f.per_device_domains ~= N.truthy(cfg.per_device_domains) then
+        cfg.per_device_domains = f.per_device_domains; cfg.src.per_device_domains = "api"
+        L.perdom = f.per_device_domains
+        changed = true
+      end
+      if (f.performance ~= false) ~= (cfg.performance ~= false) then
+        set_performance(f.performance ~= false)
+        cfg.performance = f.performance; cfg.src.performance = f.performance ~= nil and "api" or nil
+        changed = true
+      end
+      if changed and not sys.replay then writef(RUN .. "/config.json", json.stringify(CONFIG.public(cfg))) end
     end
   end
 end
@@ -1069,7 +1088,7 @@ while true do
   -- queued rows, then exit
   if readf(RUN .. "/stop") or (cfg.ticks and loops >= cfg.ticks) or SETUPD.restart_wanted then
     sys.remove(RUN .. "/stop"); writef(DATA .. "/hist.json", json.stringify(P)); Days.save(); I.save(now(), false, true)
-    if L.perf_save then pcall(L.perf_save) end   -- the Performance page's last minutes
+    if L.perf then pcall(L.perf.save) end   -- the Performance page's last minutes
     if not ONESHOT then local m = {}; for k, v in pairs(dns.old) do m[k] = v end; for k, v in pairs(dns.ip2dom) do m[k] = v end; writef(RUN .. "/ipdom.json", json.stringify(m)) end
     if not ONESHOT and I.q.floor then pcall(GP.prsave, DATA .. "/geoprobe.txt") end
     Q.stop()   -- rows still pending: one last batch for every sink, senders started

@@ -2,11 +2,11 @@
 -- cookie under the new name, and the old nd_key cookie accepted once and replaced (rename-shim).
 local T = ...
 
-local function api(env, state, files, body, old)
+local function api(env, state, files, body, old, extra)
   local tmp = T.tmpdir()
   local base, run = tmp .. "/base", tmp .. "/run"
   os.execute("mkdir -p " .. base .. "/data " .. run)
-  T.writef(base .. "/lookout.conf", "config lookout 'main'\n\toption profile 'airtel-aot5222zy'\n\toption run_dir '" .. run .. "'\n")
+  T.writef(base .. "/lookout.conf", "config lookout 'main'\n\toption profile 'airtel-aot5222zy'\n\toption run_dir '" .. run .. "'\n" .. (extra or ""))
   T.writef(base .. "/data/key", "k3y\n")
   T.writef(run .. "/state.json", state or '{"v":1,"devices":[]}')
   for k, v in pairs(files or {}) do T.writef(run .. "/" .. k, v) end
@@ -87,6 +87,14 @@ T.test("api: op=perf serves perf.json and asks the collector to keep it fresh; p
   T.match(api({ QUERY_STRING = "op=perf", HTTP_COOKIE = "lookout_key=k3y" }, nil, { ["perf.json"] = doc }, nil, { "perf.json" }), '{"pending":true,"v":1}$')
 end)
 
+T.test("api: disabled performance ignores an old reading and never requests a scan", function()
+  local out, viewer, _, want = api({ QUERY_STRING = "op=perf", HTTP_COOKIE = "lookout_key=k3y" }, nil,
+    { ["perf.json"] = '{"v":1,"t":123}' }, nil, nil, "config features 'features'\n\toption performance '0'\n")
+  T.match(out, "^Status: 200 OK")
+  T.match(out, '"disabled":true')
+  T.ok(not viewer and not want, "neither viewer nor perf.want touched")
+end)
+
 T.test("api: op=doctor serves doctor.json, 404 before the first run", function()
   T.match(api({ QUERY_STRING = "op=doctor", HTTP_COOKIE = "lookout_key=k3y" }), "^Status: 404")
   local out = api({ QUERY_STRING = "op=doctor", HTTP_COOKIE = "lookout_key=k3y" }, nil, { ["doctor.json"] = '{"v":1,"checks":[]}' })
@@ -132,6 +140,17 @@ T.test("api: op=features stores per_device_domains and asks the collector to rel
   T.match(r.conf, "config features 'features'\n\toption per_device_domains '0'\n\nconfig network 'n'\n\toption isp_name 'X'\n")
 end)
 
+T.test("api: performance can be disabled and enabled without changing site lists", function()
+  for _, on in ipairs({ false, true }) do
+    local r = features('{"performance":' .. tostring(on) .. '}', {
+      extra = "config features 'features'\n\toption per_device_domains '1'\n" })
+    T.match(r.out, "^Status: 200 OK")
+    T.match(r.conf, "option performance '" .. (on and "1" or "0") .. "'")
+    T.eq(r.read, true)
+    T.ok(r.reload, "reload requested")
+  end
+end)
+
 T.test("api: op=features validates and needs the key and POST", function()
   local function refused(body, opts, status, why)
     local r = features(body, opts)
@@ -142,6 +161,7 @@ T.test("api: op=features validates and needs the key and POST", function()
   end
   refused('{"per_device_domains":"yes"}', nil, "400", "must be a boolean")
   refused('{"per_device_domains":1}', nil, "400", "must be a boolean")
+  refused('{"performance":"false"}', nil, "400", "must be a boolean")
   refused('{"sites":true}', nil, "400", "unknown feature")
   refused('{}', nil, "400", "no feature")
   refused('{"per_device_domains":true}', { key = "nope" }, "401")

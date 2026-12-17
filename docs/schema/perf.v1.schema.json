@@ -12,6 +12,10 @@
     "v": {
       "const": 1
     },
+    "disabled": {
+      "const": true,
+      "description": "Performance monitoring is off. Stop polling until re-enabled."
+    },
     "pending": {
       "const": true,
       "description": "the collector has not written one yet; ask again"

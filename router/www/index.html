@@ -639,7 +639,36 @@ dialog::backdrop{background:var(--shade)}
         <div class="card2" id="chNets"></div>
       </div></section>
       <!-- PERFORMANCE (perf.js): processor and memory by service -->
-      <section class="view nv" id="v-perf" aria-label="Performance"><div class="fw" id="pfBody"></div></section>
+      <section class="view nv" id="v-perf" aria-label="Performance">
+        <div class="fw">
+          <div class="pfMonitor">
+            <div id="pfHelp" hidden>
+              <svg viewBox="0 0 240 88" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <g stroke="var(--blue-fill)">
+                  <path d="M92 32H70L54 16H34M92 44H14M92 56H62L46 72H34M148 32H178L194 16H206M148 44H226M148 56H170L186 72H206"/>
+                  <circle cx="31" cy="16" r="3"/><circle cx="11" cy="44" r="3"/><circle cx="31" cy="72" r="3"/>
+                  <circle cx="209" cy="16" r="3"/><circle cx="229" cy="44" r="3"/><circle cx="209" cy="72" r="3"/>
+                </g>
+                <path d="M108 10v6m12-6v6m12-6v6m-24 56v6m12-6v6m12-6v6M86 32h6m-6 12h6m-6 12h6m56-24h6m-6 12h6m-6 12h6"/>
+                <rect x="92" y="16" width="56" height="56" rx="10" fill="var(--blue-soft)"/>
+                <rect x="102" y="26" width="36" height="36" rx="5" fill="var(--tile)"/>
+                <path d="M115 37v14m10-14v14" stroke-width="5"/>
+              </svg>
+              <p role="status">Monitoring is off</p>
+              <p>Lookout isn’t recording CPU or memory use by service.</p>
+            </div>
+            <div class="pfControl">
+              <div>
+                <h1 id="pfTitle"><label for="pfOn">Performance monitoring</label></h1>
+                <p>When on, it runs even with the dashboard closed.</p>
+              </div>
+              <label class="sw"><input type="checkbox" role="switch" id="pfOn" disabled aria-labelledby="pfTitle"><i aria-hidden="true"></i></label>
+            </div>
+          </div>
+          <p id="pfStarting" role="status" hidden>Starting monitoring…</p>
+          <div id="pfBody" class="mainc" hidden></div>
+        </div>
+      </section>
       <section class="view nv" id="v-remote" aria-labelledby="rTitle"><div class="col fw">
         <div class="fbar"><button class="icbtn bk" data-go="settings" aria-label="Back to Settings" data-tip="Back to Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6-6 6 6 6"/></svg></button><h1 class="rtitle" id="rTitle">Remote access</h1></div>
         <div id="remoteBody" style="display:contents"></div>
@@ -781,6 +810,9 @@ dialog::backdrop{background:var(--shade)}
             </div>
             <div class="card2 grow" id="sRec">
               <div class="th"><h2>Recording</h2></div>
+              <div class="kv">
+                <div data-tip="Track processor and memory use by service, even when the dashboard is closed."><span class="k" id="sPerfTitle">Performance monitoring</span><span class="v"><label class="sw"><input type="checkbox" role="switch" id="sPerfOn" disabled aria-labelledby="sPerfTitle"><i aria-hidden="true"></i></label></span></div>
+              </div>
               <div class="kv" id="sData"></div>
             </div>
             <div class="card2">

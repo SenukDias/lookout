@@ -529,5 +529,23 @@ check "Live defers rebuilding protocols until focus leaves the selector" "$(js "
   return kept && includesNumber();
 })()")" true
 
+echo "test-browser: Performance monitoring"
+js "LK.ap.go('perf')" >/dev/null
+until_js "!!document.querySelector('#pfBody .pfnow')"
+check "monitoring starts on" "$(js "document.getElementById('pfOn').checked")" true
+js "document.getElementById('pfOn').click()" >/dev/null
+until_js "LK.D().performance === false"
+check "turning monitoring off clears the readings" "$(js "document.getElementById('pfBody').hidden && !LK_PERF.data() && !document.querySelector('#pfBody .pfnow')")" true
+ab reload >/dev/null
+until_js "window.LK?.D()?.performance === false"
+check "an off page offers the switch without loading the charts" "$(js "!window.LK_PERF && !document.getElementById('pfOn').checked && document.getElementById('pfHelp').offsetWidth > 0 && document.getElementById('pfStarting').hidden")" true
+js "LK.ap.go('settings'); document.querySelector('#sIdx a[href=\"#history\"]').click()" >/dev/null
+check "Settings shows the same choice" "$(js "document.getElementById('sPerfOn').offsetWidth > 0 && !document.getElementById('sPerfOn').checked")" true
+js "document.getElementById('sPerfOn').click()" >/dev/null
+until_js "LK.D().performance === true"
+js "LK.ap.go('perf')" >/dev/null
+until_js "!!document.querySelector('#pfBody .pfnow')"
+check "Settings restores monitoring and the charts" "$(js "document.getElementById('pfOn').checked && document.getElementById('pfHelp').hidden && document.getElementById('pfStarting').hidden && !!window.LK_PERF?.data()?.hist")" true
+
 echo "test-browser: $((n - bad)) of $n passed"
 [ $bad -eq 0 ]

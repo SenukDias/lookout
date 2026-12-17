@@ -219,7 +219,7 @@ SHOWCASE = ['--device', 'generic', '--vlans', '--aps=3', '--ubus', '--feeder', '
 SETUP = [None]
 REMOTE = [None]
 VPN = [None]   # dev/mock_vpn.py: connections, the devices on them, setup jobs
-FEATURES = {'per_device_domains': False}
+FEATURES = {'per_device_domains': False, 'performance': True}
 HANDOFF = ['0' * 32]   # the one LuCI hand-off code this mock accepts (once)
 HOMEORG = lambda: 'Airtel' if OPT['device'] == 'airtel' else 'Example Fibre'   # who the WAN address belongs to (map: "inside <ISP>")
 rnd = random.Random(7)
@@ -1456,7 +1456,7 @@ class H(SimpleHTTPRequestHandler):
             if method != 'GET': return self.j(405, {'error': 'GET'})
             return self.j(200, VPN[0].status())
         if op == 'channels': return self.j(200, mock_channels.channels(dict(OPT, own_nets=own_nets())))   # dev/mock_channels.py
-        if op == 'perf': return self.j(200, mock_perf.perf(OPT))   # dev/mock_perf.py
+        if op == 'perf': return self.j(200, mock_perf.perf(OPT) if FEATURES['performance'] else {'v': 1, 'disabled': True})   # dev/mock_perf.py
         if op == 'history':   # the router reading old days back from a libSQL destination (sync/admin.lua)
             f = q.get('from', [''])[0]
             if not re.fullmatch(r'\d{4}-\d\d-\d\d', f): return self.j(400, {'error': 'from=YYYY-MM-DD'})
