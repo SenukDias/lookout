@@ -51,8 +51,9 @@ local function adguard_offer(t, s)
   local shown = ok and r and (r.ok or SHOWN_WHY[r.why or ""])
   offer = shown and { can = r.ok == true, why = r.why, download_bytes = r.download_bytes, installed_bytes = r.installed_bytes, free_bytes = r.free_bytes,
                      mem_bytes = r.mem_bytes, mem_free_bytes = r.mem_free_bytes, mem_need_bytes = r.mem_need_bytes } or nil
-  if not sys.replay and (not shown or sys.low_mem) then
+  if not sys.replay then
     package.loaded["lookout.adguard_setup"] = nil
+    package.loaded["lookout.platform"] = nil
     if not package.loaded["lookout.probes.dns_adguard"] and not package.loaded["lookout.probes.adblock_adguard"] then
       package.loaded["lookout.probes.adguard"] = nil
     end
@@ -72,6 +73,7 @@ local function adblock_tick(t)
     up_at = t
     local ok, u = pcall(require("lookout.dns_provider").read, L.cfg)
     if ok then M.upstream = u end
+    package.loaded["lookout.dns_provider"] = nil
   end
   M.ab = { on = s.on, count = s.count or 0, updated = upd, busy = s.busy,
          msg = s.msg, allow = s.allow, deny = s.deny, today = P.today.blocked or 0, top = top, adguard = adguard_offer(t, s) }

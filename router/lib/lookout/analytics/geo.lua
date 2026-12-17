@@ -44,15 +44,7 @@ M.PAGE, M.PAGES = 4096, 64
 M.CACHE = sys.low_mem == true and 512 or 4096
 M.TREE_DEPTH = sys.low_mem == true and 6 or 8
 
--- where geo.bin is: the data dir (`lookout geo update` puts it there), else next to the program
--- (installs from before phase 8). nil when neither exists.
-function M.path(c)
-  c = c or cfg
-  for _, d in ipairs({ c.data_dir or false, c.snapshot_dir or false, c.base or false }) do   -- false, not nil: ipairs stops at a hole
-    if d then local p = d .. "/geo.bin"; if sys.exists(p) then return p end end
-  end
-  return nil
-end
+function M.path(c) return ISP.geo_path(c or cfg) end
 
 local function u16s(b) local a, c = sbyte(b, 1, 2); return a * 256 + c end
 local function u32s(b, i) i = i or 1; local a, c, d, e = sbyte(b, i, i + 3); return ((a * 256 + c) * 256 + d) * 256 + e end

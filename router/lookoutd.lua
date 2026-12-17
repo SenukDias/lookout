@@ -27,9 +27,9 @@ do
   if not base then base = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "." end
   base = base:gsub("/+$", "")
   sys.setup({ own = { BASE = base, RUN = run } })
-  -- Keep Lua 5.1's incremental GC from letting the heap double before collecting (200 -> 110/125)
-  -- without increasing step multiplier so collection stays smooth with no tick stalls.
-  if not sys.replay then collectgarbage("setpause", sys.low_mem and 110 or 125) end
+  -- Boot loads many short-lived probes. Start the next incremental GC
+  -- cycle promptly, then restore the steady-state pause after the first tick.
+  if not sys.replay then collectgarbage("setpause", 102) end
   cfg = require("lookout.config").load({ base = base })
   if cfg.run_dir ~= run then sys.add_own("RUN", cfg.run_dir) end
   -- storage mode (store.lua): ram mode moves the data dir into the run dir; the USB guard
@@ -128,23 +128,6 @@ if not sys.replay and not ONESHOT then writef(RUN .. "/config.json", json.string
 ---------------------------------------------------------------- modules
 local U    = require "lookout.util"
 local Q    = require "lookout.sync.queue"
-local E    = require "lookout.analytics.events"
-local H    = require "lookout.analytics.history"
-local Days = require "lookout.analytics.days"
-local DNS  = require "lookout.analytics.dnsstate"
-local US   = require "lookout.analytics.using"
-local I    = require "lookout.analytics.insights"
-local GP   = require "lookout.analytics.geoprobe"
-local G    = require "lookout.analytics.geo"
-local ISPD = require "lookout.isp"
-local MD   = require "lookout.analytics.mdns"
-local BX   = require "lookout.analytics.blackbox"
-local DV   = require "lookout.analytics.devices"
-local AB   = require "lookout.analytics.adblock"
-local RT   = require "lookout.analytics.router"
-local SW   = AP and require("lookout.analytics.sweep") or nil
-local PE   = require "lookout.peers"
-local NODES = require "lookout.nodes"
 -- apfeed (+ aps + aplive + roaming + feedc: ~711 kB) is lazy-loaded only when access points
 -- share station lists, saved roaming history exists, or <run>/ap has state. A lightweight
 -- proxy stands in package.loaded["lookout.apfeed"] (and aplive) until then so normalize.lua
@@ -258,41 +241,15 @@ do
   if not package.loaded["lookout.apfeed"] then package.loaded["lookout.apfeed"] = APF end
 end
 local FD   = (AP and not sys.replay and not ONESHOT) and require("lookout.feeder") or nil
-local N    = require "lookout.normalize"
+local fields = require "lookout.device_fields"
 
-local CAPS = require "lookout.caps"
 local ST   = require "lookout.store"
 local COV  = require "lookout.analytics.coverage"
 local LANS = require "lookout.lans"
-local dns, ct = DNS.dns, US.ct
--- grouped module table so step() stays well below Lua 5.1's 60-upvalue limit
-local MOD = {
-  U = U, Q = Q, E = E, H = H, Days = Days, DNS = DNS, US = US, I = I, GP = GP, G = G,
-  DV = DV, AB = AB, RT = RT, SW = SW, PE = PE, NODES = NODES, APF = APF, N = N,
-  ST = ST, COV = COV, LANS = LANS, CONFIG = CONFIG,
-}
-
 -- State shared by the modules. Fields that are replaced (not just changed) during a run live
 -- here, so every module sees the current table: names/blocked (reload), the address maps
 -- (every cycle), rad, prev, tickn.
-local L = { cfg = cfg, SCRIPTENV = SCRIPTENV, vcall = vcall, VENDOR = VENDOR, perdom = N.truthy(cfg.per_device_domains), bridge = BRIDGE }
--- the provider when config and profile name none (state wan.isp, isp.lua): geo.bin owner of the
--- WAN's public addresses, else a known IPv6 range or PPPoE login domain. The login itself is read
--- once and only its domain kept.
-local function isp_auto(wan)
-  if AP or (cfg.isp_name and cfg.isp_name ~= "") or type(wan) ~= "table" then L.isp_auto = nil; return end
-  if L.isp_realm == nil and wan.proto then
-    L.isp_realm = false
-    -- the logical interface (network.<id>), not the device (pppoe-wan)
-    if wan.proto == "pppoe" and type(wan.id) == "string" and wan.id:match("^[%w_]+$") then
-      L.isp_realm = ISPD.realm((sys.run("uci -q get network." .. wan.id .. ".username 2>/dev/null") or ""):match("^%s*(.-)%s*$")) or false
-    end
-  end
-  L.isp_auto = (ISPD.detect(wan, G.where, L.isp_realm or nil))
-end
-L.find_isp = isp_auto   -- (for step(), through L: Lua 5.1 allows a function 60 upvalues)
-
-
+local L = { cfg = cfg, SCRIPTENV = SCRIPTENV, vcall = vcall, VENDOR = VENDOR, perdom = fields.truthy(cfg.per_device_domains), bridge = BRIDGE }
 -- the doctor picks one probe per domain (plan section 4) and says what this router can report;
 -- caps in the state document is its report reduced (caps.lua). Written to <run>/doctor.json
 -- for the web server and `lookout doctor` (not in one-shot mode, not in replay: like config.json). Re-checked every 5 minutes;
@@ -300,9 +257,11 @@ L.find_isp = isp_auto   -- (for step(), through L: Lua 5.1 allows a function 60 
 local PR
 local function unload_doctor(rep)
   if sys.replay or ONESHOT then return end
-  if type(rep) == "table" and type(rep.probes) == "table" then CAPS.unload_unused(rep.probes) end
+  if type(rep) == "table" and type(rep.probes) == "table" then require("lookout.caps").unload_unused(rep.probes) end
   package.loaded["lookout.doctor"] = nil
   package.loaded["lookout.doctor_text"] = nil
+  package.loaded["lookout.caps"] = nil
+  package.loaded["lookout.platform"] = nil
   if not Q.SYNC then
     package.loaded["lookout.sync.sinks"] = nil
     package.loaded["lookout.sync.https"] = nil
@@ -313,7 +272,7 @@ local function run_doctor()
   if not ok then io.stderr:write("lookout: doctor: " .. tostring(rep) .. "\n"); return end
   if rep.topology == "router" then L._doc_topo = "router"
   elseif not AP and L._doc_topo == "router" and rep.topology == "ap" then rep.topology = "router" end
-  L.report, L.caps = rep, CAPS.reduce(rep)
+  L.report, L.caps = rep, require("lookout.caps").reduce(rep)
   ST.state.tier = rep.tier
   if not PR then PR = probes; L.probes = probes end
   L.board = L.probes.system:board()
@@ -350,6 +309,53 @@ local function run_doctor()
   end
 end
 run_doctor()
+-- Discard detection scratch space before loading history and steady-state analytics.
+if not sys.replay and not ONESHOT then
+  package.loaded["lookout.migrate"] = nil
+  collectgarbage("collect")
+end
+
+local E    = require "lookout.analytics.events"
+local H    = require "lookout.analytics.history"
+local Days = require "lookout.analytics.days"
+local DNS  = require "lookout.analytics.dnsstate"
+local US   = require "lookout.analytics.using"
+local I    = require "lookout.analytics.insights"
+local GP, G
+local ISPD = require "lookout.isp"
+local MD   = require "lookout.analytics.mdns"
+local BX   = require "lookout.analytics.blackbox"
+local DV   = require "lookout.analytics.devices"
+local AB   = require "lookout.analytics.adblock"
+local RT   = require "lookout.analytics.router"
+local SW   = AP and require("lookout.analytics.sweep") or nil
+local PE   = require "lookout.peers"
+local NODES
+local dns, ct = DNS.dns, US.ct
+-- grouped module table so step() stays well below Lua 5.1's 60-upvalue limit
+local MOD = {
+  U = U, Q = Q, E = E, H = H, Days = Days, DNS = DNS, US = US, I = I,
+  DV = DV, AB = AB, RT = RT, SW = SW, PE = PE, APF = APF,
+  ST = ST, COV = COV, LANS = LANS, CONFIG = CONFIG,
+}
+
+-- the provider when config and profile name none (state wan.isp, isp.lua): geo.bin owner of the
+-- WAN's public addresses, else a known IPv6 range or PPPoE login domain. The login itself is read
+-- once and only its domain kept.
+local function isp_auto(wan)
+  if AP or (cfg.isp_name and cfg.isp_name ~= "") or type(wan) ~= "table" then L.isp_auto = nil; return end
+  if L.isp_realm == nil and wan.proto then
+    L.isp_realm = false
+    -- the logical interface (network.<id>), not the device (pppoe-wan)
+    if wan.proto == "pppoe" and type(wan.id) == "string" and wan.id:match("^[%w_]+$") then
+      L.isp_realm = ISPD.realm((sys.run("uci -q get network." .. wan.id .. ".username 2>/dev/null") or ""):match("^%s*(.-)%s*$")) or false
+    end
+  end
+  L.isp_auto = (ISPD.detect(wan, G and G.where, L.isp_realm or nil))
+end
+L.find_isp = isp_auto   -- (for step(), through L: Lua 5.1 allows a function 60 upvalues)
+
+
 local SP, NP, WIFI, HN, FW = PR.system, PR.net, PR.wifi, PR.hosts, PR.fw
 L.peer_topo = function() return NP.read_topology and NP:topology() or nil end
 -- every network (lans.lua): a router on stock firmware (netifd) reads its neighbours on every
@@ -469,7 +475,13 @@ function L.wifi_live(st)
   end
   writef(RUN .. "/wifi-live.json", json.stringify({ t = math.floor(sys.time()), sta = out }))
 end
-L.sw = require("lookout.switch").new(cfg)
+-- A configured WAN or manual port is usable even without switch discovery.
+if not AP and not sys.replay then
+  local sw = require("lookout.switch").new(cfg)
+  local ok, active = pcall(sw.active, sw)
+  if not ok or active or next(sw.manual or {}) then L.sw = sw
+  else package.loaded["lookout.switch"] = nil end
+end
 Days.init(L)
 DNS.init(L)
 US.init(L)
@@ -505,8 +517,7 @@ local sync_state = { on = false }
 local lastsave = sys.mono()
 
 I.init(L)
-GP.init(L)
-G.init(L)
+if cfg.home_cc and cfg.home_cc ~= "" then L.home_cc = cfg.home_cc end
 MD.init(L)
 BX.init(L)
 DV.init(L)
@@ -517,7 +528,30 @@ RT.init(L)
 if not sys.replay and not ONESHOT then local PF = require "lookout.analytics.perf"; PF.init(L); L.perf_tick, L.perf_save = PF.tick, PF.save end
 if SW then SW.init(L) end
 PE.init(L)
-NODES.init(L)   -- the access points the owner named (Settings › Access points): up or down, latency
+-- Discovery stays on even with no peers. The AP monitor only has work once
+-- there is an AP section, a confirmed peer, or a stale ping to clean up.
+local function start_nodes()
+  local nodes = require "lookout.nodes"
+  nodes.init(L)
+  NODES = nodes
+end
+local function reload_nodes()
+  if NODES then return NODES.reload() end
+  if sys.replay or ONESHOT then return end
+  local S = require "lookout.settings"
+  if #S.sections(S.load(BASE), "ap") > 0 then return start_nodes() end
+  for _, name in ipairs(sys.ls(RUN) or {}) do
+    if name:match("^aps%.ping") then return start_nodes() end
+  end
+end
+reload_nodes()
+function L.nodes_for(peers)
+  if not NODES and peers then
+    for _, peer in ipairs(peers) do if peer.confirmed then start_nodes(); break end end
+  end
+  return NODES
+end
+HEALTH.register("aps", function() if NODES then return NODES.health() end; return APF.health() end)
 APF.init(L)     -- ... and the ones that share their station lists: asked in the background, merged with this router's
 
 -- an access point that runs its dashboard and was paired from its own Settings (op=feed_pair):
@@ -599,11 +633,10 @@ local function apply_coverage()
   for _, c in ipairs(L.report and L.report.checks or {}) do
     if c.id == "flows.offload" then
       require("lookout.doctor").coverage(c, COV.state())
-      L.caps = CAPS.reduce(L.report)
+      L.caps = require("lookout.caps").reduce(L.report)
       if not sys.replay and not ONESHOT then
         writef(RUN .. "/doctor.json", json.stringify(L.report))
-        package.loaded["lookout.doctor"] = nil
-        package.loaded["lookout.doctor_text"] = nil
+        unload_doctor(L.report)
       end
     end
   end
@@ -649,13 +682,16 @@ end
 -- the Channels page (wifienv.lua): radar heard is logged about once a minute (every 5 minutes when
 -- idle) whatever the page is doing; <run>/channels.json is rebuilt at most once a minute, and only
 -- while api.lua's op=channels keeps touching <run>/channels.want
-local WENV = not ONESHOT and require("lookout.wifienv") or nil
-local WSRC = WENV and WENV.source(cfg) or nil
 local wenv_last = -1e9
 local function wifi_env(t, m, tickn)
-  if not WSRC or ONESHOT then return end
+  if ONESHOT then return end
   local wmt = sys.mtime(RUN .. "/channels.want")
-  if wmt and t - wmt < 30 then
+  local wanted = wmt and t - wmt < 30
+  if not wanted and tickn % 30 ~= 5 then return end
+  local WENV = require "lookout.wifienv"
+  local WSRC = WENV.source(cfg)
+  if not WSRC then return end
+  if wanted then
     -- every minute while the page is open; every 15 s for 5 min after a change, to show it land
     local cmt = sys.mtime(RUN .. "/chan.last")
     local every = (cmt and t - cmt < WENV.CHANGE_S) and 15 or 60
@@ -668,6 +704,11 @@ local function wifi_env(t, m, tickn)
   end
   if tickn % 30 == 5 then
     local ok, err = pcall(WENV.radar_tick, { cfg = cfg, now = math.floor(t) }, DATA, WSRC)
+    if not wanted and not sys.replay and not package.loaded["lookout.commands"]
+        and WSRC == package.loaded["lookout.probes.wifienv_iw"] then
+      package.loaded["lookout.probes.wifienv_iw"] = nil
+      package.loaded["lookout.wifienv"] = nil
+    end
     if not ok then io.stderr:write("lookout: radar: " .. tostring(err) .. "\n") end
   end
 end
@@ -777,7 +818,7 @@ local function step()
   local tickn = L.tickn
   local SP, NP, WIFI, HN = L.probes.system, L.probes.net, L.probes.wifi, L.probes.hosts
   local U, Days, H, DNS, US, I, GP, G = MOD.U, MOD.Days, MOD.H, MOD.DNS, MOD.US, MOD.I, MOD.GP, MOD.G
-  local SW, PE, NODES, APF, LANS = MOD.SW, MOD.PE, MOD.NODES, MOD.APF, MOD.LANS
+  local SW, PE, APF, LANS = MOD.SW, MOD.PE, MOD.APF, MOD.LANS
   local full6 = U.full6
   Days.roll()
 
@@ -805,7 +846,7 @@ local function step()
   if tickn % 30 == 1 or #L.rad == 0 or (#L.rad < 2 and tickn % 3 == 0) then
     L.rad = WIFI:radios() or {}
     L.isp_peer = first_hop() or L.isp_peer
-    if tickn % 30 == 1 then local w = NP:topology().wan; pcall(G.sethome, w); pcall(L.find_isp, w); L.wan_phys = type(w) == "table" and w.phys_ifname or nil end
+    if tickn % 30 == 1 then local w = NP:topology().wan; if G then pcall(G.sethome, w) end; pcall(L.find_isp, w); L.wan_phys = type(w) == "table" and w.phys_ifname or nil end
   end
   local mac2ip, ip2mac, mac2dev = {}, {}, {}
   local nets, netof, per, other = EVERY and L.lans, {}, {}, {}
@@ -1022,9 +1063,9 @@ local function step()
     if not AP then US.scan(v6dev) end
     if MOD.COV.after_scan(t) then apply_coverage() end
     if not AP then flow_bytes(t) end
-    I.screen(t); if not AP then G.step(t) end
+    I.screen(t); if G and not AP then G.step(t) else I.q.gb = nil end
   elseif private_dns then DNS.read() end
-  pcall(GP.probe, t)   -- every tick; paces itself (one server per 5 s, only while the map is open)
+  if GP then pcall(GP.probe, t) end   -- every tick; paces itself (one server per 5 s, only while the map is open)
   if tickn % 300 == 0 then DNS.decay() end
   if tickn % 3 == 1 and not AP then MOD.AB.tick(t) end
   wifi_env(t, m, tickn)
@@ -1034,9 +1075,10 @@ local function step()
   do local ok, err = pcall(PE.tick, t, L.peer_topo); if not ok then io.stderr:write("lookout: peers: " .. tostring(err) .. "\n") end end
   -- the access points the owner named: one ping each when due, in the background (nodes.lua)
   local lk_ = PE.list(t)   -- (once a tick: the pings and the state document see the same list)
-  do local ok, err = pcall(NODES.tick, t, live_, lk_); if not ok then io.stderr:write("lookout: access points: " .. tostring(err) .. "\n") end end
+  local NODES = L.nodes_for(lk_)
+  if NODES then local ok, err = pcall(NODES.tick, t, live_, lk_); if not ok then io.stderr:write("lookout: access points: " .. tostring(err) .. "\n") end end
   -- the connected ones: a poll of their station lists when due, in the background (apfeed.lua, ap-poll.lua)
-  local ubus_l = NODES.ubus_list(lk_)
+  local ubus_l = NODES and NODES.ubus_list(lk_) or {}
   do local ok, err = pcall(APF.tick, t, live_, ubus_l); if not ok then io.stderr:write("lookout: access point lists: " .. tostring(err) .. "\n") end end
   -- every 2 min (30 s while watched); every 15 s while the internet looks down, to time the outage
   if m - TM.ping >= I.pingevery(live_) then TM.ping = m
@@ -1076,8 +1118,9 @@ local function step()
     do local ok, err = pcall(L.fwd_step, t); if not ok then io.stderr:write("lookout: port forwards: " .. tostring(err) .. "\n") end end
     local lk = lk_
     if sys.replay or not L.dns_status or tickn % 5 == 1 then L.dns_status = L.probes.dns:status() end
-    local okn, nlist = pcall(NODES.list, t, lk)
-    local state = MOD.N.build(L, { t = t, interval_s = live_ and cfg.tick_active or cfg.tick_idle, up_s = up_s, cpu_pct = cpu_pct, sample = smp,
+    local okn, nlist
+    if NODES then okn, nlist = pcall(NODES.list, t, lk) end
+    local state = require("lookout.normalize").build(L, { t = t, interval_s = live_ and cfg.tick_active or cfg.tick_idle, up_s = up_s, cpu_pct = cpu_pct, sample = smp,
                                down_bps = down_bps, up_bps = up_bps, devs = devs, offline = offline, apps = apps,
                                retryhist = retryhist, sync_state = sync_state, stations = st,
                                topo = NP:topology(), dns_status = L.dns_status, uplink = L.uplink,
@@ -1090,36 +1133,8 @@ local function step()
       if sys.replay then
         sys.writef(run_dir .. "/state.json", sys.json.stringify(state))
       else
-        local evs = state.events
-        if type(evs) == "table" and #evs > 0 then
-          local first, last = evs[1], evs[#evs]
-          local evrev = tostring(#evs) .. "-" .. tostring(type(first) == "table" and first[1] or 0) .. "-"
-            .. tostring(type(last) == "table" and last[1] or 0) .. "-" .. tostring(type(last) == "table" and last[3] or "") .. "-"
-            .. tostring(type(last) == "table" and type(last[4]) == "string" and #last[4] or 0)
-          local ev_changed = evrev ~= L._evrev or not L._evs_json
-          if ev_changed then
-            L._evrev = evrev
-            L._evs_json = sys.json.stringify(evs)
-          end
-          state.events = nil
-          local slim = sys.json.stringify(state)
-          state.events = evs
-          sys.writef(run_dir .. "/state-slim.json", slim)
-          local full
-          if type(slim) == "string" and #slim > 2 and slim:sub(-1) == "}" and type(L._evs_json) == "string" then
-            full = slim:sub(1, -2) .. ',"events":' .. L._evs_json .. "}"
-          else
-            full = sys.json.stringify(state)
-          end
-          sys.writef(run_dir .. "/state.json", full)
-          if ev_changed or not sys.exists(run_dir .. "/state.ev") then
-            sys.writef(run_dir .. "/state.ev", evrev)
-          end
-        else
-          L._evrev, L._evs_json = nil, nil
-          sys.writef(run_dir .. "/state.json", sys.json.stringify(state))
-          if sys.exists(run_dir .. "/state.ev") then sys.remove(run_dir .. "/state.ev") end
-        end
+        L.state_cache = L.state_cache or {}
+        require("lookout.live_state").write(L.state_cache, run_dir, state, H.revision, MOD.E.revision)
       end
     end
   end
@@ -1136,12 +1151,32 @@ local function warn(what, err) io.stderr:write("lookout: " .. what .. tostring(e
 
 -- remote access (remote/handlers.lua): its spool handlers join the others below; the tick keeps
 -- the remote-access Health items and the tunnel's daily check (not in one-shot or replay mode)
-local REMOTE
+local REMOTE, remote_check, remote_mtime
+local function remote()
+  if not REMOTE then
+    REMOTE = require("lookout.remote.handlers").new({ cfg = cfg, base = BASE, data = DATA, run = RUN, scriptenv = SCRIPTENV })
+  end
+  return REMOTE
+end
 HEALTH.register("remote", function() return REMOTE and REMOTE.health or {} end)
 local function remote_tick()
-  if not REMOTE then return end
-  local ok, err = pcall(REMOTE.tick, now())
-  if not ok then warn("remote: ", err) end
+  if sys.replay or ONESHOT then return end
+  local t = now()
+  if not REMOTE then
+    -- Check on settings changes and once a minute, just like the active handler.
+    -- Existing jobs also need pruning even after a service was removed.
+    local S = require "lookout.settings"
+    local _, path = S.where(BASE, sys)
+    local mt = sys.mtime(path)
+    if remote_check and t >= remote_check and t - remote_check < 60 and mt == remote_mtime then return end
+    remote_check, remote_mtime = t, mt
+    local needed = sys.exists(RUN .. "/remote")
+    for _, sec in ipairs(S.sections(S.load(BASE), "remote")) do
+      if sec.o.owner == "lookout" then needed = true; break end
+    end
+    if not needed then return end
+  end
+  remote().tick(t)
 end
 
 -- Is a newer lookout out (update.lua): `lookout update check` in the background, 10 to 20 min
@@ -1151,10 +1186,13 @@ end
 local UPD = { at = 0 }
 local function update_start()
   if sys.replay or ONESHOT then return end
-  local U = require "lookout.update"
-  local v = readf(BASE .. "/VERSION")
-  local doc, changed = U.adopt(loadjson(RUN .. "/update.json", nil), v and v:gsub("%s+$", "") or "dev")
-  if changed then writef(RUN .. "/update.json", json.stringify(doc)) end
+  local old = loadjson(RUN .. "/update.json", nil)
+  if old then
+    local v = readf(BASE .. "/VERSION")
+    local doc, changed = require("lookout.update").adopt(old, v and v:gsub("%s+$", "") or "dev")
+    if changed then writef(RUN .. "/update.json", json.stringify(doc)) end
+  end
+  if not sys.exists(RUN .. "/update/update.lock") then return end
   -- an "Update now" whose runner is gone (killed, or the router rebooted) is finished as stopped
   pcall(function()
     local UI = require "lookout.update_install"
@@ -1164,7 +1202,7 @@ end
 local function update_tick(t)
   if sys.replay or ONESHOT or t - UPD.at < 60 then return end
   UPD.at = t
-  local U, wall = require "lookout.update", sys.time()
+  local U, wall = require "lookout.update_schedule", sys.time()
   if not U.ver(readf(BASE .. "/VERSION")) or wall < U.SANE then return end   -- a development copy; no NTP time yet
   -- the first check: 10 to 20 min after the clock is set (routers that come back together after
   -- a power cut don't all ask at once)
@@ -1178,12 +1216,37 @@ local function update_tick(t)
   sys.exec(SCRIPTENV .. "LOOKOUT_BASE='" .. BASE .. "' lua '" .. BASE .. "/cli.lua' update check </dev/null >/dev/null 2>&1 &")
 end
 
+-- A later geo.reload can install the database without restarting lookoutd.
+local function load_geo()
+  local first = not G
+  if first and (sys.replay or ONESHOT or ISPD.geo_path(cfg)) then
+    GP, G = require("lookout.analytics.geoprobe"), require("lookout.analytics.geo")
+    GP.init(L)
+    G.init(L)
+    MOD.GP, MOD.G = GP, G
+  end
+  if G then
+    local ok, err = pcall(G.geoinit)
+    if not ok then warn("geo: ", err) end
+  end
+  L.geo_enabled = I.q.geo ~= nil
+  local w = NP:topology().wan
+  if G then pcall(G.sethome, w) end
+  pcall(isp_auto, w)
+  L.wan_phys = type(w) == "table" and w.phys_ifname or nil
+  if GP and first then
+    local ok, err = pcall(GP.hintsinit)
+    if ok then ok, err = pcall(GP.prload) end
+    if not ok then warn("geohints: ", err) end
+  end
+end
+
 -- reload names/blocks and the Settings switches (api.lua op=features) when the API touches them
 local function reload()
   -- `lookout geo update` installed a new location database
   if sys.exists(RUN .. "/geo.reload") then
-    sys.remove(RUN .. "/geo.reload"); local ok, err = pcall(G.geoinit); if not ok then warn("geo: ", err) end
-    local w = NP:topology().wan; pcall(G.sethome, w); pcall(isp_auto, w)   -- the new table can name the home country and provider
+    sys.remove(RUN .. "/geo.reload")
+    load_geo()
   end
   -- Settings → Cloud sync or `lookout sync` changed the destinations
   if sys.exists(RUN .. "/sync.reload") then sys.remove(RUN .. "/sync.reload"); local ok, err = pcall(Q.reload, L); if not ok then warn("sync: ", err) end end
@@ -1193,12 +1256,12 @@ local function reload()
     L.names = load_checked(DATA .. "/names.json", "names", L.names)
     L.blocked = load_checked(DATA .. "/blocked.json", "blocked", L.blocked)
     pcall(PE.reload)   -- the other lookouts the owner confirmed: apply what op=peer_confirm asked for
-    pcall(NODES.reload)   -- the access points the owner named (op=ap_add, ap_rename, ap_remove)
+    pcall(reload_nodes)   -- the access points the owner named (op=ap_add, ap_rename, ap_remove)
     pcall(AB.reload)      -- re-read DNS upstream provider right after op=dns_provider
     pcall(feed_check)     -- paired with the main router, or not any more (op=feed_pair, feed_unpair)
     do local okv, errv = pcall(L.vpn_load); if not okv then warn("vpn: ", errv) end end   -- op=vpn_device, vpn_conn, a connection added or removed
     local ok, f = pcall(CONFIG.read_features, BASE)
-    if ok and f.per_device_domains ~= nil and f.per_device_domains ~= N.truthy(cfg.per_device_domains) then
+    if ok and f.per_device_domains ~= nil and f.per_device_domains ~= fields.truthy(cfg.per_device_domains) then
       cfg.per_device_domains = f.per_device_domains; cfg.src.per_device_domains = "api"
       L.perdom = f.per_device_domains
       if not sys.replay then writef(RUN .. "/config.json", json.stringify(CONFIG.public(cfg))) end
@@ -1234,8 +1297,7 @@ do
   local ok, err = pcall(RB.check)
   if not ok then warn("reboot log: ", err) end
 end
-do local ok, err = pcall(G.geoinit); if not ok then warn("geo: ", err) end; local w = NP:topology().wan; pcall(G.sethome, w); pcall(isp_auto, w); L.wan_phys = type(w) == "table" and w.phys_ifname or nil end
-do local ok, err = pcall(GP.hintsinit); if ok then ok, err = pcall(GP.prload) end; if not ok then warn("geohints: ", err) end end
+load_geo()
 do local ok, err = pcall(I.boot); if not ok then warn("insights boot: ", err) end end
 do local ok, err = pcall(update_start); if not ok then warn("update: ", err) end end
 
@@ -1251,24 +1313,19 @@ if not sys.replay then
   if sys.exists(SPATHS.dir) then pcall(function() setupd().jobs(SPATHS):running("setup") end) end
   -- the slow ones (spec.background: cloud sync's network calls, setup's steps) run in command-job.lua
   START = SPOOL.starter({ run = RUN, base = BASE, scriptenv = SCRIPTENV })
-  -- remote access: long work starts as remote-job.lua in the background; its tick needs the same object
-  local okR, r = pcall(function() return require("lookout.remote.handlers").new({ cfg = cfg, base = BASE, data = DATA, run = RUN, scriptenv = SCRIPTENV }) end)
-  if okR then REMOTE = r else warn("remote: ", r) end
   local cmd_ctx = { cfg = cfg, base = BASE, data = DATA, run = RUN, scriptenv = SCRIPTENV, probe = function(dom) return PR[dom] end, collector = L,
     refresh = run_doctor, report = function() return L.report or {} end, probes = function() return L.probes or {} end }
-  local loaded_mod = { ["lookout.remote.handlers"] = true }
+  local loaded_mod = {}
   HANDLERS = {}
-  if REMOTE and type(REMOTE.handlers) == "table" then
-    for name, fn in pairs(REMOTE.handlers) do
-      if type(fn) == "function" and not name:match("^_") then HANDLERS[name] = fn end
-    end
-  end
   setmetatable(HANDLERS, { __index = function(self, action)
     local CMD = require "lookout.commands"
     local mod = CMD.LIST[action]
     if not mod or loaded_mod[mod] then return nil end
     loaded_mod[mod] = true
-    local okh, h = pcall(function() return require(mod).handlers(cmd_ctx) end)
+    local okh, h = pcall(function()
+      if mod == "lookout.remote.handlers" then return remote().handlers end
+      return require(mod).handlers(cmd_ctx)
+    end)
     if okh and type(h) == "table" then
       for name, fn in pairs(h) do
         if type(fn) == "function" and not name:match("^_") and CMD.LIST[name] == mod then self[name] = fn end
@@ -1280,9 +1337,9 @@ if not sys.replay then
   end })
   if not sys.lstat(RUN .. "/" .. SPOOL.CMD) then sys.mkdir(RUN .. "/" .. SPOOL.CMD) end
   -- Unload startup-only modules and unselected probes before entering the steady-state loop.
-  package.loaded["lookout.migrate"] = nil
   package.loaded["lookout.analytics.reboots"] = nil
   package.loaded["lookout.update_install"] = nil
+  package.loaded["lookout.update"] = nil
   unload_doctor(L.report)
   collectgarbage("collect")
 end
@@ -1307,7 +1364,7 @@ while true do
       sys.remove(SPATHS.dir .. "/restart"); restart_wanted = true
     end
   end
-  remote_tick()
+  do local okr, errr = pcall(remote_tick); if not okr then warn("remote: ", errr) end end
   if L.vpn then local okv, errv = pcall(L.vpn.tick, L.vpn, now(), L.tickn); if not okv then warn("vpn: ", errv) end end
   do local ok2, err2 = pcall(update_tick, sys.mono()); if not ok2 then warn("update: ", err2) end end
   reload()
@@ -1315,13 +1372,14 @@ while true do
     ok, err = pcall(setupd().due, SPATHS, L.probes, sys.time()); if not ok then warn("scheduled: ", err) end
   end
   loops = loops + 1
+  if loops == 1 and not sys.replay then collectgarbage("setpause", sys.low_mem and 110 or 125) end
   -- clean stop (stop.sh touches this, or LOOKOUT_TICKS cycles are done): save history and
   -- queued rows, then exit
   if sys.exists(RUN .. "/stop") or (cfg.ticks and loops >= cfg.ticks) or need_restart() then
     sys.remove(RUN .. "/stop"); sys.writef_if_changed(DATA .. "/hist.json", json.stringify(P)); Days.save(); I.save(now(), false, true)
     if L.perf_save then pcall(L.perf_save) end   -- the Performance page's last minutes
     if not ONESHOT then local m = {}; for k, v in pairs(dns.old) do m[k] = v end; for k, v in pairs(dns.ip2dom) do m[k] = v end; writef(RUN .. "/ipdom.json", json.stringify(m)) end
-    if not ONESHOT and I.q.floor then pcall(GP.prsave, DATA .. "/geoprobe.txt") end
+    if GP and not ONESHOT and I.q.floor then pcall(GP.prsave, DATA .. "/geoprobe.txt") end
     Q.stop()   -- rows still pending: one last batch for every sink, senders started
     pcall(PE.stop)   -- no hello from a collector that is not running
     pcall(ST.snapshot, now(), true)

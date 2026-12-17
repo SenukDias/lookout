@@ -15,7 +15,7 @@ local ring, r1 = U.ring, U.r1
 local loadjson = sys.loadjson
 local floor, abs = math.floor, math.abs
 
-local M = {}
+local M = { revision = 0 }
 local P
 local SPECS = { { k = "h1", sec = 60, n = 60 }, { k = "d1", sec = 600, n = 144 }, { k = "w1", sec = 3600, n = 168 }, { k = "m1", sec = 21600, n = 120 } }
 local acc = {}
@@ -23,6 +23,7 @@ local tot_cache = {}
 M.SPECS, M.acc = SPECS, acc
 
 local function push_bar(spec, a)
+  M.revision = M.revision + 1
   local h = P[spec.k]
   local secs = spec.sec
   ring(h.d, r1(a.rx * 8 / secs / 1e6), spec.n)
@@ -148,6 +149,7 @@ local function write_bounds(DATA, tnow, hstart)
 end
 
 function M.load(DATA)
+  M.revision = M.revision + 1
   tot_cache = {}
   P = loadjson(DATA .. "/hist.json", {})
   P.h1 = P.h1 or { d = {}, u = {}, w = {}, c = {} }       -- 60 x 1 min

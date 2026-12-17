@@ -4,6 +4,7 @@
 --   lua dev/bench-optimisation.lua cpu <repo>
 --   lua dev/bench-optimisation.lua replay <repo> <fixture> <active|idle>
 --   lua dev/bench-optimisation.lua viewer <repo>
+--   lua dev/bench-optimisation.lua json <repo>  (OpenWrt, encode only)
 
 local mode = arg[1]
 local repo = arg[2] or "."
@@ -66,7 +67,7 @@ if mode == "cpu" then
   }
   package.loaded["lookout.sys"] = sys_stub
   package.loaded["lookout.sync.queue"] = { uprow = function() end }
-  package.loaded["lookout.analytics.coverage"] = { flows = function() end }
+  package.loaded["lookout.analytics.coverage"] = { flows = function() end, good = function() return true end }
   local dns_names = {}
   for i = 1, 100 do
     dns_names[string.format("198.51.100.%d", i)] = (i % 2 == 0)
@@ -160,6 +161,43 @@ if mode == "cpu" then
   end
   local jmed, jp95 = median_p95(jtimes)
   io.write(string.format("dhcp_join %.3f %.3f 0.0\n", jmed, jp95))
+
+elseif mode == "json" then
+  local sys = require "lookout.sys"
+  local encode = require("lookout.live_state").encode
+  local state = assert(sys.loadjson(repo .. "/tests/golden/airtel-real/loop/run/state.json"))
+  local function measure(label)
+    local times = {}
+    for r = 1, 7 do
+      local cache, revision = {}, 0
+      collectgarbage("collect")
+      local start = os.clock()
+      for t = 1, 200 do
+        state.ts, state.history.totals.rx = 1000 + t, t
+        for i, d in ipairs(state.devices) do d.down_bps, d.up_bps = t * 124 + i, t * 343 - i end
+        if t % 30 == 0 and #state.history.h1.d > 0 then
+          revision = revision + 1
+          state.history.h1.d[1] = t
+        end
+        local full, slim = encode(cache, state, revision, 0)
+        assert(full and slim)
+      end
+      times[r] = (os.clock() - start) * 1000
+    end
+    local med, p95 = median_p95(times)
+    io.write(string.format("live_json_%s_200 %.3f %.3f %d\n", label, med, p95, #sys.json.stringify(state)))
+  end
+  measure("fresh")
+  for key, n in pairs({ h1 = 60, d1 = 144, w1 = 168, m1 = 120 }) do
+    for _, field in ipairs({ "d", "u", "c", "w" }) do
+      local values = {}
+      for i = 1, n do values[i] = field == "c" and i or i % 34 + 0.5 end
+      state.history[key][field] = values
+    end
+  end
+  measure("full")
+  while #state.devices > 5 do table.remove(state.devices) end
+  measure("full_5_devices")
 
 elseif mode == "replay" then
   local fx = assert(arg[3], "missing fixture path")
@@ -259,6 +297,6 @@ elseif mode == "viewer" then
   sys.touch, sys.stat, sys.time, sys.now = orig_touch, orig_stat, orig_time, orig_now
   io.write(string.format("viewer_writes %d\n", touches))
 else
-  io.stderr:write("usage: bench-optimisation.lua <cpu|replay|viewer> <repo> ...\n")
+  io.stderr:write("usage: bench-optimisation.lua <cpu|replay|viewer|json> <repo> ...\n")
   os.exit(1)
 end

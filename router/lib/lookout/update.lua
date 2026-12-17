@@ -34,15 +34,10 @@ M.LINK = "https://github.com/TheRohit/lookout/releases"
 M.COMMAND = "wget -qO- https://lookout.rohitm.dev/install.sh | sh"
 M.MAX_NOTES = 262144
 M.RELEASES, M.ITEMS, M.CHARS = 6, 12, 400
-M.FIRST_MIN, M.FIRST_MAX = 600, 1200   -- 10 to 20 minutes after the collector starts
-M.EVERY, M.RETRY = 21600, 3600          -- then every 6 hours; an hour after a failure
-M.SANE = 1700000000                     -- a clock before this (no NTP yet) never checks
-
-function M.ver(s)
-  local a, b, c = tostring(s or ""):match("^%s*v?(%d+)%.(%d+)%.(%d+)%-?r?%d*%s*$")
-  if not a then return nil end
-  return { tonumber(a), tonumber(b), tonumber(c) }
-end
+local schedule = require "lookout.update_schedule"
+M.FIRST_MIN, M.FIRST_MAX = schedule.FIRST_MIN, schedule.FIRST_MAX
+M.EVERY, M.RETRY, M.SANE = schedule.EVERY, schedule.RETRY, schedule.SANE
+M.ver, M.first_delay, M.due = schedule.ver, schedule.first_delay, schedule.due
 
 function M.cmp(a, b)
   local x, y = M.ver(a), M.ver(b)
@@ -192,18 +187,6 @@ function M.command(base, finds)
   if base == M.STANDALONE then return (M.COMMAND:gsub("| sh$", "| LOOKOUT_KIND=generic sh")) end
   if not base:match("^/[%w%._/%-]+$") then return M.COMMAND end
   return (M.COMMAND:gsub("| sh$", "| LOOKOUT_KIND=generic LOOKOUT_DIR=" .. base .. " sh"))
-end
-
--- n: anything that differs between routers (the clock plus the process id); not math.random,
--- whose sequence is the collector's
-function M.first_delay(n) return M.FIRST_MIN + math.floor(tonumber(n) or 0) % (M.FIRST_MAX - M.FIRST_MIN + 1) end
-
-function M.due(doc, now, first)
-  if not now or now < M.SANE then return false end
-  local tried = type(doc) == "table" and tonumber(doc.tried) or nil
-  if not tried then return now >= (first or now) end
-  if tried > now + 300 then return true end   -- the clock stepped back (NTP after a reboot)
-  return now - tried >= (doc.status == "error" and M.RETRY or M.EVERY)
 end
 
 function M.adopt(doc, current)

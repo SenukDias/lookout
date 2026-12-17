@@ -10,7 +10,6 @@
 --   tick(t, netdev) pingevery(live)
 local sys = require "lookout.sys"
 local store = require "lookout.store"
-local archive = require "lookout.ins_archive"
 local U = require "lookout.util"
 local Q = require "lookout.sync.queue"
 local E = require "lookout.analytics.events"
@@ -219,7 +218,7 @@ function insx.erase(mac, day)
   if INS.now then day({ geo = INS.now }, mac) end
   local data = json.stringify(INS)
   local ram = writef(insq.fr, data)
-  local archived = archive.erase(DATA, mac, day)
+  local archived = require("lookout.ins_archive").erase(DATA, mac, day)
   return writef(insq.fd, data) and ram and archived
 end
 function insx.save(t, live_, force)
@@ -229,7 +228,7 @@ function insx.save(t, live_, force)
     if store.state.mode == "usb" then
       local today = sys.date("%Y-%m-%d", t)
       if insq.archived ~= today or insq.fallback ~= store.state.fallback then
-        if archive.roll(DATA, INS, t, store.insights_days()) then
+        if require("lookout.ins_archive").roll(DATA, INS, t, store.insights_days()) then
           insq.archived, insq.fallback = today, store.state.fallback
         end
       end

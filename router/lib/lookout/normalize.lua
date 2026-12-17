@@ -41,62 +41,15 @@ local EMPTY = {}   -- shared read-only fallback for input tables only (never put
 
 local M = { SCHEMA = 2 }
 
--- names a device sends that are not names: its own Wi-Fi or wired interface name (many smart
--- plugs and cameras send that) or localhost. Hidden on every router, so the device shows as its type;
--- a profile adds its firmware's own (quirks.hostname_ignore).
-local DEFAULT_JUNK_NAMES = { "^wlan%d+$", "^eth%d+$", "^br%-lan$", "^localhost$", "^localhost%.localdomain$" }
-M.JUNK_NAMES = DEFAULT_JUNK_NAMES
-local junk_base, junk_base_n = {}, 0
-local junk_ext, junk_ext_n, junk_ext_ref, junk_ext_len = {}, 0, nil, 0
-
-function M.junk_name(hn, extra)
-  if type(hn) ~= "string" then return true end
-  local jn = M.JUNK_NAMES
-  local elen = extra and #extra or 0
-  if jn == DEFAULT_JUNK_NAMES and #jn == 5 then
-    if elen == 0 then
-      local c = junk_base[hn]
-      if c ~= nil then return c end
-      local res = not clean_name(hn)
-      local cap = sys.low_mem == true and 128 or 256
-      if junk_base_n >= cap then junk_base, junk_base_n = {}, 0 end
-      junk_base[hn] = res; junk_base_n = junk_base_n + 1
-      return res
-    end
-    if extra == junk_ext_ref and elen == junk_ext_len then
-      local c = junk_ext[hn]
-      if c ~= nil then return c end
-    else
-      junk_ext, junk_ext_n, junk_ext_ref, junk_ext_len = {}, 0, extra, elen
-    end
-    local res = false
-    if not clean_name(hn) then
-      res = true
-    else
-      for i = 1, elen do
-        if smatch(hn, extra[i]) then res = true; break end
-      end
-    end
-    local cap = sys.low_mem == true and 128 or 256
-    if junk_ext_n >= cap then junk_ext, junk_ext_n = {}, 0 end
-    junk_ext[hn] = res; junk_ext_n = junk_ext_n + 1
-    return res
-  end
-  if not clean_name(hn) then return true end
-  for i = 1, #jn do if smatch(hn, jn[i]) then return true end end
-  if elen > 0 then
-    for i = 1, elen do if smatch(hn, extra[i]) then return true end end
-  end
-  return false
-end
+local fields = require "lookout.device_fields"
+local wired_port, truthy = fields.wired_port, fields.truthy
+M.wired_port, M.truthy = wired_port, truthy
+M.JUNK_NAMES, M.junk_name = fields.JUNK_NAMES, fields.junk_name
 
 local function bandstr(b) return b == 5 and "5" or b == 2.4 and "2.4" or b and tostring(b) or nil end
 local function bps(mbit) return mbit and floor(mbit * 1e6 + 0.5) or nil end
 local function kb2b(kb) return (kb and kb > 0) and kb * 1024 or nil end
 local function nz(s) return (s ~= nil and s ~= "") and s or nil end
-local function truthy(v) return v == true or v == "1" or v == 1 or v == "true" or v == "yes" or v == "on" end
-M.truthy = truthy
-
 -- storage probe kind -> schema tier
 local TIER = { ram = "ram", flash_nand = "flash", flash_nor = "flash", emmc = "flash", extroot = "flash", vendor = "flash",
                usb = "usb", usb_fat = "usb" }
@@ -240,26 +193,6 @@ local function wifi_device(L, d, perdom, v6by4, F, fb_ok)
   return roam_of(e, F)
 end
 M.wifi_device = wifi_device   -- for the unit tests
-
--- the bridge port a MAC sits behind, when it is a wired port (hosts_fdb); nil otherwise
-local function wired_port(L, x, mac, fdb)
-  local port = x.ports and x.ports[mac]
-  if not port then return nil end
-  local meta = x.portmeta
-  if meta and meta.wifi and meta.wifi[port] then return nil end
-  local cwifi = L.cfg.wifi
-  if cwifi then for i = 1, #cwifi do if cwifi[i] == port then return nil end end end
-  local rad = L.rad
-  if rad then
-    for i = 1, #rad do
-      local bss = rad[i].bss
-      if bss then for j = 1, #bss do if bss[j].ifname == port then return nil end end end
-    end
-  end
-  if (fdb or loaded["lookout.probes.hosts_fdb"] or require("lookout.probes.hosts_fdb")).is_wifi(port) then return nil end
-  return port
-end
-M.wired_port = wired_port
 
 -- the port to the main router, and any VLAN of it ("lan1" and "lan1.20" are one cable)
 local function base_port(p)
@@ -750,23 +683,34 @@ function M.build(L, x)
     if not F then F = require("lookout.apfeed") end
     local nodes_mod = loaded["lookout.nodes"] or require("lookout.nodes")
     nodes_mod.attach(doc, x.nodes, F.own())
-    -- whether this box can ask access points for their station lists (only a router does)
-    local c = {}
-    for k, v in pairs(doc.caps or EMPTY) do c[k] = v end
-    c.aps = cfg.topology == "ap" and { ok = false, why = "ap_mode" } or { ok = true }
-    doc.caps = c
     -- today's moves between this router and the access points that share their devices
     doc.roaming = F.roaming(t)
   end
   -- whether this router can send single devices through a VPN (lookoutd: nftables, not an access
   -- point), and its connections (vpn.lua; none until one is added)
-  if L.vpn_caps then
-    local c = {}
-    for k, v in pairs(doc.caps or EMPTY) do c[k] = v end
-    c.vpn = L.vpn_caps
-    doc.caps = c
-    if L.vpn_caps.ok then doc.vpn = L.vpn and L.vpn:doc() or { max = 4, conns = {} } end
+  -- All three inputs are replaced on change. Keep a stable projection for
+  -- the live encoder; replay retains its original table construction order.
+  local projected = L.projected_caps
+  if projected and projected.base == L.caps and projected.vpn == L.vpn_caps and projected.aps == (not not x.nodes) then
+    doc.caps = projected.value
+  else
+    if x.nodes then
+      local c = {}
+      for k, v in pairs(doc.caps or EMPTY) do c[k] = v end
+      c.aps = cfg.topology == "ap" and { ok = false, why = "ap_mode" } or { ok = true }
+      doc.caps = c
+    end
+    if L.vpn_caps then
+      local c = {}
+      for k, v in pairs(doc.caps or EMPTY) do c[k] = v end
+      c.vpn = L.vpn_caps
+      doc.caps = c
+    end
+    if not sys.replay and not cfg.oneshot then
+      L.projected_caps = { base = L.caps, vpn = L.vpn_caps, aps = not not x.nodes, value = doc.caps }
+    end
   end
+  if L.vpn_caps and L.vpn_caps.ok then doc.vpn = L.vpn and L.vpn:doc() or { max = 4, conns = {} } end
   -- per-app bytes today, measured from connection byte deltas; only while caps.flow_bytes.ok
   -- (otherwise app figures are the estimated ones: lookups and open connections)
   if fb_ok then doc.app_bytes = topbytes(Days.DAY.ab, 20) or {} end

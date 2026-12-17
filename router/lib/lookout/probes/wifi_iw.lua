@@ -69,6 +69,9 @@ local function parse_uint_first(s, p, lend)
   return tonumber(smatch(ssub(s, p, lend), "(%d+)"))
 end
 
+local counters = { ["rx bytes"] = "rxb", ["tx bytes"] = "txb", ["tx packets"] = "txp",
+  ["tx retries"] = "txr", ["tx failed"] = "txf" }
+
 function M.parse_stations(r, text, st, order)
   if not text or text == "" then return st end
   local cur
@@ -85,57 +88,26 @@ function M.parse_stations(r, text, st, order)
         if order then order[#order + 1] = mac end
       end
     elseif cur then
-      local col = sfind(text, ":", pos, true)
-      if col and col <= lend then
-        local a = pos
-        while a < col do
-          local c = sbyte(text, a)
-          if c ~= 32 and c ~= 9 then break end
-          a = a + 1
-        end
-        local klen = col - a
-        if klen >= 6 and klen <= 14 then
-          local k0 = sbyte(text, a)
-          if k0 == 114 then
-            if klen == 8 and ssub(text, a, col - 1) == "rx bytes" then
-              cur.rxb = parse_uint_exact(text, col + 1, lend)
-            elseif klen == 10 and sbyte(text, a + 3) == 98 and ssub(text, a, col - 1) == "rx bitrate" then
-              local rate, std, nss = parse_bitrate(ssub(text, skip_ws(text, col + 1, lend), lend))
-              cur.link_rx = rate and rate / 1e6
-              cur.std, cur.nss = cur.std or std, cur.nss or nss
-            end
-          elseif k0 == 116 then
-            if klen == 8 and ssub(text, a, col - 1) == "tx bytes" then
-              cur.txb = parse_uint_exact(text, col + 1, lend)
-            elseif klen == 10 then
-              local k3 = sbyte(text, a + 3)
-              if k3 == 112 and ssub(text, a, col - 1) == "tx packets" then
-                cur.txp = parse_uint_exact(text, col + 1, lend)
-              elseif k3 == 114 and ssub(text, a, col - 1) == "tx retries" then
-                cur.txr = parse_uint_exact(text, col + 1, lend)
-              elseif k3 == 98 and ssub(text, a, col - 1) == "tx bitrate" then
-                local rate, std, nss = parse_bitrate(ssub(text, skip_ws(text, col + 1, lend), lend))
-                cur.link_tx = rate and rate / 1e6
-                cur.std, cur.nss = std or cur.std, nss or cur.nss
-              end
-            elseif klen == 9 and ssub(text, a, col - 1) == "tx failed" then
-              cur.txf = parse_uint_exact(text, col + 1, lend)
-            end
-          elseif k0 == 115 then
-            if klen == 6 and ssub(text, a, col - 1) == "signal" then
-              cur.sig = parse_signed_first(text, col + 1, lend)
-            elseif klen == 10 and ssub(text, a, col - 1) == "signal avg" then
-              cur.sigavg = parse_signed_first(text, col + 1, lend)
-            end
-          elseif k0 == 105 then
-            if klen == 13 and ssub(text, a, col - 1) == "inactive time" then
-              cur.inactive = parse_uint_first(text, col + 1, lend)
-            end
-          elseif k0 == 99 then
-            if klen == 14 and ssub(text, a, col - 1) == "connected time" then
-              cur.conn = parse_uint_first(text, col + 1, lend)
-            end
-          end
+      local key, p = smatch(text, "^[ \t]*([a-z][a-z ]*):()", pos)
+      local field = counters[key]
+      if field then
+        cur[field] = parse_uint_exact(text, p, lend)
+      elseif key == "signal" then
+        cur.sig = parse_signed_first(text, p, lend)
+      elseif key == "signal avg" then
+        cur.sigavg = parse_signed_first(text, p, lend)
+      elseif key == "inactive time" then
+        cur.inactive = parse_uint_first(text, p, lend)
+      elseif key == "connected time" then
+        cur.conn = parse_uint_first(text, p, lend)
+      elseif key == "rx bitrate" or key == "tx bitrate" then
+        local rate, std, nss = parse_bitrate(ssub(text, skip_ws(text, p, lend), lend))
+        if key == "tx bitrate" then
+          cur.link_tx = rate and rate / 1e6
+          cur.std, cur.nss = std or cur.std, nss or cur.nss
+        else
+          cur.link_rx = rate and rate / 1e6
+          cur.std, cur.nss = cur.std or std, cur.nss or nss
         end
       end
     end

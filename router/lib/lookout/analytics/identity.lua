@@ -52,7 +52,7 @@ function M.leases(L, rows, now)
   M.prune(L, now)
   local names, owners = {}, {}
   local ip2name, v6, lease4 = {}, {}, {}
-  local junk = require("lookout.normalize").junk_name
+  local junk = require("lookout.device_fields").junk_name
   for _, h in ipairs(rows) do
     local expires = tonumber(h.expires)
     if h.ip and (not expires or expires == 0 or expires > now) then

@@ -274,6 +274,7 @@ T.test("using + insights: live per-destination rates, media-CDN gating, and back
       { proto = "tcp", src = "192.168.10.228", sport = 40001, dst = "198.51.100.1", dport = 443, bytes_out = 500, bytes_in = 1000 },
     }
     US.scan({})
+    T.eq(#US.ct.dl["192.168.10.228"], 1, "no stale map entries when the list shrinks")
     local u4 = US.ct.using["192.168.10.228"]
     T.eq(I.pick({ e = 4e6, cur = "Netflix", sc = {}, pend = 0, gap = 0 }, u4, {}, 1020), nil, "sticky cur cleared when media CDN closes")
 
@@ -286,6 +287,27 @@ T.test("using + insights: live per-destination rates, media-CDN gating, and back
     US.scan({})
     T.eq(US.ct.dbytes["192.168.10.228"].down, 1000000, "skipped established flow does not re-count its lifetime bytes")
     T.eq(#US.ct.feed, feed_before, "skipped established flow does not spam live feed")
+    -- The seen window expires before byte baselines. Keep a second
+    -- flow active so this is not treated as the initial scan.
+    local row = scan_rows[1]
+    local control = { proto = "tcp", src = row.src, sport = 40006, dst = "198.51.100.1", dport = 443 }
+    L.geo_enabled, scan_rows, tnow = false, { control }, 1101
+    US.scan({})
+    feed_before = #US.ct.feed
+    tnow, row.bytes_in, scan_rows = 1102, 42000000, { row }
+    US.scan({})
+    T.eq(next(US.ct.dl), nil)
+    T.eq(#US.ct.feed, feed_before + 1)
+    T.eq(US.ct.dbytes[row.src].down, 1000000)
+    tnow, scan_rows = 1223, {}
+    US.scan({})
+    T.eq(next(US.ct.seen), nil, "byte baselines expired")
+    tnow, row.dst, scan_rows = 1224, "203.0.113.81", { row }
+    US.scan({})
+    T.eq(US.ct.using[row.src].ips, 1)
+    L.geo_enabled = true
+    US.scan({})
+    T.same(US.ct.dl[row.src], { { row.dst, row.dst } }, "map enabled after a reload")
   end)
   dns.ip2dom, dns.old, sys.now = saved_ip2dom, saved_old, saved_now
   if not ok then error(err, 0) end

@@ -8,7 +8,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import vm from "node:vm";
 
 const ROOT = new URL("..", import.meta.url).pathname;
-const read = p => readFileSync(ROOT + p, "utf8");
+// LOOKOUT_WWW can point at a staged package or tarball's www directory.
+const www = process.env.LOOKOUT_WWW, wwwPrefix = "router/www/";
+const read = p => readFileSync(www && p.startsWith(wwwPrefix) ? www + "/" + p.slice(wwwPrefix.length) : ROOT + p, "utf8");
 const json = p => JSON.parse(read(p));
 
 let n = 0, failed = 0;
@@ -719,7 +721,7 @@ function callPage(routes) {
   for (const file of ["index.html", "setup.html"]) {
     const html = read("router/www/" + file);
     check(file + " loads only local assets", html.match(/<(?:link|script|img)\b[^>]*\b(?:href|src)\s*=\s*["']?(?:https?:)?\/\/[^>]*>/gi) || [], []);
-    ok(file + " loads shared styles", html.includes('href="design.css"'));
+    ok(file + " loads shared styles", /href="design\.css(?:\?v=[a-f0-9]{8})?"/.test(html));
   }
   ok("ui: shared font uses the system stack", /--font:\s*system-ui,/.test(css));
   ok("ui: reduced motion disables animations and transitions", /@media\s*\(prefers-reduced-motion:\s*reduce\)[^}]*animation:none !important[^}]*transition:none !important/.test(css));
@@ -774,7 +776,7 @@ function callPage(routes) {
 }
 
 /* ---------- every page script parses (a name declared twice stops the whole file) ---------- */
-for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f => f.endsWith(".js")).sort()) {
+for (const f of readdirSync(www || new URL("../router/www/", import.meta.url)).filter(f => f.endsWith(".js")).sort()) {
   let err = ""; try { new vm.Script(read("router/www/" + f), { filename: f }); } catch (e) { err = e.message; }
   check(`ui: ${f} parses`, err, "");
 }
@@ -1041,7 +1043,7 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
     check("ui: Access points is its own page, between Wi-Fi and Devices, at /access-points", [VW.indexOf("aps") === VW.indexOf("radios") + 1, /aps: 'access-points'/.test(app),
       /data-view="radios"[^]*data-view="aps"[^]*data-view="clients"/.test(idx), /id="v-aps"/.test(idx)], [true, true, true, true]);
     check("ui: Performance is its own page at /performance, after Live, opened from Home's health card", [VW.indexOf("perf") === VW.indexOf("flows") + 1, /perf: 'performance'/.test(app),
-      /data-view="flows"[^]*data-view="perf"[^]*data-view="logs"/.test(idx), /id="v-perf"/.test(idx), /<script[^>]*src="perf\.js">/.test(idx), /<link href="perf\.css"/.test(idx),
+      /data-view="flows"[^]*data-view="perf"[^]*data-view="logs"/.test(idx), /id="v-perf"/.test(idx), /<script[^>]*src="perf\.js(?:\?v=[a-f0-9]{8})?">/.test(idx), /<link href="perf\.css(?:\?v=[a-f0-9]{8})?"/.test(idx),
       /id="rH2"[^\n]*data-go="perf"/.test(idx), /\|performance\|/.test(idx), /'flows', 'perf', 'logs'/.test(app)], [true, true, true, true, true, true, true, true, true]);
     {
       const pj = read("router/www/perf.js");

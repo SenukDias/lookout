@@ -36,6 +36,7 @@ local tonumber, pairs, ipairs, next, type = tonumber, pairs, ipairs, next, type
 local M = {}
 local L, cfg, LAN4, F, MEASURE
 local fby_src, src_dev, seen_count, had_prev_flag, lastscan = {}, {}, 0, false, nil
+local sweep_after
 local fresh_at = {}                                               -- dev -> { [rk] = ts }
 local resume, baseline, erased = {}, {}, {}
 local PREV_TTL, SEEN_TTL = 120, 60                                -- survive transient /proc/net/nf_conntrack seq_file skips
@@ -44,6 +45,7 @@ function M.init(L_)
   -- byte deltas are pointless where the profile says the counters are stale (hardware fast path)
   MEASURE = not (cfg.quirks and cfg.quirks.flow_bytes == false)
   fby_src, src_dev, seen_count, had_prev_flag, lastscan = {}, {}, 0, false, nil
+  sweep_after = nil
   fresh_at = {}
   resume, baseline, erased = {}, {}, {}
 end
@@ -133,6 +135,7 @@ local function ctscan(v6map)
   local had_prev = had_prev_flag
   local base_src_map = baseline
   local has_base = next(base_src_map) ~= nil
+  local map = L.geo_enabled ~= false
   local save_sites = L.perdom and COV.good()
   local tstart = sys.now()
   local tstamp = floor(tstart)
@@ -161,10 +164,7 @@ local function ctscan(v6map)
         }
         devctx[dev] = dctx
       end
-      local sflows = fby_src[src]
-      if not sflows then sflows = {}; fby_src[src] = sflows end
-      src_dev[src] = dev
-      sc = { dctx, sflows, has_base and base_src_map[src] or nil }
+      sc = { dctx, nil, has_base and base_src_map[src] or nil }
       scache[src] = sc
     elseif not sc then
       return
@@ -176,19 +176,27 @@ local function ctscan(v6map)
         dcache[dst] = false
         return
       end
-      local name = dns_name(dst) or dst
-      local app = name ~= dst and appof(name) or nil
-      local site = (not app and name ~= dst) and (smatch(name, "([^%.]+%.[^%.]+)$") or name) or nil
-      local media = app and is_media(name) == app or false
-      local rk = app and ("a:" .. app) or site and ("s:" .. site) or "i:"
-      local rname = app or site or ""
-      local rkind = app and "app" or site and "site" or "ip"
-      dc = { name, app, site, { dst, app or site or dst, app }, media, rk, rname, rkind }
+      local name = dns_name(dst)
+      if not name or name == dst then
+        -- An unnamed address needs no classification. Share the map tuple
+        -- directly or use a sentinel when destination mapping is disabled.
+        dc = map and { dst, dst } or true
+      else
+        local app = appof(name)
+        local site = not app and (smatch(name, "([^%.]+%.[^%.]+)$") or name) or nil
+        local media = app and is_media(name) == app or false
+        local rk = app and ("a:" .. app) or ("s:" .. site)
+        dc = { name, app, site, map and { dst, app or site, app }, media, rk }
+      end
       dcache[dst] = dc
     elseif not dc then
       return
     end
     local dctx, sflows = sc[1], sc[2]
+    if not sflows then
+      sflows = fby_src[src] or {}
+      sc[2], fby_src[src], src_dev[src] = sflows, sflows, dctx.dev
+    end
     local pk
     if type(sport_n) == "number" and type(dport_n) == "number"
        and sport_n >= 0 and sport_n <= 65535 and dport_n >= 0 and dport_n <= 65535 then
@@ -217,11 +225,12 @@ local function ctscan(v6map)
     else
       is_new = true
       seen_count = seen_count + 1
-      rec = { tstart }
+      rec = MEASURE and { tstart, nil, nil, nil } or { tstart }
       sd[pk] = rec
     end
     local bytes = (bo_raw or 0) + (bi_raw or 0)
-    local name, app, site = dc[1], dc[2], dc[3]
+    local name, app, site = dst
+    if dc ~= true and dc[6] then name, app, site = dc[1], dc[2], dc[3] end
     -- byte growth since the last scan (flows new since then count from zero)
     local fdu, fdd = 0, 0
     if MEASURE and (bo_raw or bi_raw) then
@@ -302,16 +311,17 @@ local function ctscan(v6map)
         use[dctx.dev] = u
         dctx.use = u
       end
-      local dl = dctx.dl
-      if not dl then
-        dl = {}
-        dls[dctx.dev] = dl
-        dctx.dl = dl
-        dctx.dln = 0
+      if map then
+        local dl = dctx.dl
+        if not dl then
+          -- geo.step consumes these synchronously. Refill the array only
+          -- after procfs opened successfully, retaining no previous entries.
+          dl = (ct.dl and ct.dl[dctx.dev]) or {}
+          dls[dctx.dev], dctx.dl, dctx.dn = dl, dl, 0
+        end
+        local i = dctx.dn + 1
+        dl[i], dctx.dn = dc[4] or dc, i
       end
-      local dln = dctx.dln + 1
-      dl[dln] = dc[4]
-      dctx.dln = dln
       if app then
         if is_new then u.nb[app] = (u.nb[app] or 0) + 1 end  -- new since the last scan
         u.apps[app] = (u.apps[app] or 0) + 1
@@ -321,7 +331,7 @@ local function ctscan(v6map)
       else
         u.ips = u.ips + 1; if sport_n then u.sp[sport_n] = (u.sp[sport_n] or 0) + 1 end
       end
-      if had_seen and is_new and dc[8] ~= "ip" then
+      if had_seen and is_new and (app or site) then
         local fa = dctx.fa
         if not fa then
           fa = fresh_at[dctx.dev]
@@ -331,9 +341,9 @@ local function ctscan(v6map)
         fa[dc[6]] = tstamp
       end
       if fdu + fdd > 0 then
-        local rk = dc[6]
+        local rk = (app or site) and dc[6] or "i:"
         local rb = u.rb[rk]
-        if not rb then rb = { dc[7], dc[8], 0, 0 }; u.rb[rk] = rb end
+        if not rb then rb = { app or site or "", app and "app" or site and "site" or "ip", 0, 0 }; u.rb[rk] = rb end
         rb[3], rb[4] = rb[3] + fdd, rb[4] + fdu
       end
     end
@@ -350,13 +360,24 @@ local function ctscan(v6map)
   end
   local n
   if type(F.scan_raw) == "function" then
-    n = F:scan_raw(on_flow)
+    n = F:scan_raw(on_flow, scache, dcache)
   else
     n = F:scan(function(e)
       on_flow(e.proto, e.src, e.sport, e.dst, e.dport, e.bytes_out, e.bytes_in)
     end)
   end
   if not n then return end
+  for dev, dl in pairs(dls) do
+    local used = devctx[dev].dn
+    if #dl > 256 and used < #dl / 4 then
+      -- Release a large backing array after a burst.
+      local small = {}
+      for i = 1, used do small[i] = dl[i] end
+      dls[dev] = small
+    else
+      for i = #dl, used + 1, -1 do dl[i] = nil end
+    end
+  end
   baseline, resume, erased = offsets, {}, {}
   local tnow = sys.now()
   if had_prev then COV.flows(total, acct) end
@@ -368,27 +389,36 @@ local function ctscan(v6map)
   local seen_cutoff = tnow - SEEN_TTL
   local prev_cutoff = MEASURE and (tnow - PREV_TTL) or nil
   if MEASURE then had_prev_flag = true; lastscan = tnow end
-  for src, sflows in pairs(fby_src) do
-    local s_empty = true
-    for dst, sd in pairs(sflows) do
-      local d_empty = true
-      for pk, rec in pairs(sd) do
-        if rec[1] and rec[1] < seen_cutoff then
-          rec[1] = nil
-          seen_count = seen_count - 1
+  -- The earliest possible expiry is a lower bound even across a clock step.
+  -- Refreshing a tuple can only postpone expiration. Usually the entire table
+  -- can stay untouched between sweeps, including flows absent on a short read.
+  if not sweep_after or tstart + SEEN_TTL < sweep_after then sweep_after = tstart + SEEN_TTL end
+  if tnow > sweep_after then
+    sweep_after = tstart + SEEN_TTL
+    for src, sflows in pairs(fby_src) do
+      local s_empty = true
+      for dst, sd in pairs(sflows) do
+        local d_empty = true
+        for pk, rec in pairs(sd) do
+          if rec[1] and rec[1] < seen_cutoff then
+            rec[1] = nil
+            seen_count = seen_count - 1
+          end
+          if MEASURE and rec[4] and rec[4] < prev_cutoff then
+            rec[2], rec[3], rec[4] = nil, nil, nil
+          end
+          if rec[1] == nil and rec[4] == nil then
+            sd[pk] = nil
+          else
+            if rec[1] and rec[1] + SEEN_TTL < sweep_after then sweep_after = rec[1] + SEEN_TTL end
+            if rec[4] and rec[4] + PREV_TTL < sweep_after then sweep_after = rec[4] + PREV_TTL end
+            d_empty = false
+          end
         end
-        if MEASURE and rec[4] and rec[4] < prev_cutoff then
-          rec[2], rec[3], rec[4] = nil, nil, nil
-        end
-        if rec[1] == nil and rec[4] == nil then
-          sd[pk] = nil
-        else
-          d_empty = false
-        end
+        if d_empty then sflows[dst] = nil else s_empty = false end
       end
-      if d_empty then sflows[dst] = nil else s_empty = false end
+      if s_empty then fby_src[src] = nil; src_dev[src] = nil end
     end
-    if s_empty then fby_src[src] = nil; src_dev[src] = nil end
   end
   for _, t in pairs(byip) do
     tsort(t, cmp_byip)

@@ -25,6 +25,9 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
   `nixio` syscalls, added zero-table conntrack scanning and single-encode live state writes,
   added bounded HTTP/API caching and pre-compressed `.gz` serving, and compacted staged Lua/CSS
   to shrink package and tarball flash size by ~540 KB.
+- The collector now skips unnecessary connection parsing, reuses completed graph bars and
+  events across refreshes, and loads optional features when needed. Smaller staged scripts
+  and inline styles bring the total unpacked package savings to about 570 KB.
 
 ### Fixed
 

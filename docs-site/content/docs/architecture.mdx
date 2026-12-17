@@ -24,6 +24,15 @@ Standard builds include a compact manufacturer list. For a larger build, set `LO
 
 ## Resource footprint
 
+When the dashboard is closed, the collector keeps recording traffic and performance history.
+It builds a new dashboard snapshot only while someone is viewing it. Completed graph bars
+and events can be reused across refreshes. Current traffic totals still update on every sample.
+The collector loads the data map when its database is present and starts monitoring access
+points when you configure one or confirm a peer.
+
+Packaged builds remove comments and indentation from eligible scripts and styles before
+calculating their content hashes. This reduces the space needed on flash.
+
 - **Memory**: About 4 MB RSS for `lookoutd.lua`.
 - **CPU**: Under 2% of one core while the dashboard is open.
 - **Sampling interval**: 2 seconds while someone is viewing the dashboard, relaxing to 10 seconds when idle. Loop intervals, throughput rates, and HTTP/process deadlines use a monotonic `/proc/uptime` clock so NTP or wall-clock jumps do not skew them.

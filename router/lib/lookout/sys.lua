@@ -193,6 +193,14 @@ function M.exists_checked(p)
   if b == nil and err then return false, "unreadable" end
   return true
 end
+-- A bounded read for hot /proc headers. Replay always returns the complete fixture.
+function M.readf_head(p, bytes)
+  if R then return M.readf(p) end
+  local f = io_open(REDIR and rd(p) or p, "r")
+  if not f then return nil end
+  local d = f:read(bytes); f:close()
+  return d
+end
 function M.readf(p)
   if REDIR then p = rd(p) end
   local fp

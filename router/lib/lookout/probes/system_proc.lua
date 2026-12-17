@@ -15,15 +15,22 @@
 --   cpus()         -> number of processors in /proc/cpuinfo, or nil
 local sys = require "lookout.sys"
 local readf, sh = sys.readf, sys.sh
+local head = sys.readf_head or readf
 local smatch, sgmatch, sbyte = string.match, string.gmatch, string.byte
 local floor = math.floor
 local tonumber, ipairs, type, setmetatable = tonumber, ipairs, type, setmetatable
 
 local M = { DOMAIN = "system", SRC = "proc" }
 
+function M.stat_head()
+  local s = head("/proc/stat", 256)
+  if s and #s == 256 and not s:find("\n", 1, true) then s = readf("/proc/stat") end
+  return s
+end
+
 -- Zero-table, zero-substring /proc/stat first-line parser.
 function M.cpu()
-  local s = readf("/proc/stat")
+  local s = M.stat_head()
   if not s then return 0, 0 end
   local b1, b2, b3, b4 = sbyte(s, 1, 4)
   if b1 ~= 99 or b2 ~= 112 or b3 ~= 117 or (b4 ~= 32 and b4 ~= 9) then return 0, 0 end
@@ -52,7 +59,8 @@ function M.cpu()
 end
 
 function M.meminfo()
-  local m = readf("/proc/meminfo")
+  local m = head("/proc/meminfo", 512)
+  if m and #m == 512 and not smatch(m, "MemAvailable:%s*%d+%s+kB") then m = readf("/proc/meminfo") end
   if not m then return 0, 0 end
   return tonumber(smatch(m, "MemTotal:%s*(%d+)")) or 0, tonumber(smatch(m, "MemAvailable:%s*(%d+)")) or 0
 end

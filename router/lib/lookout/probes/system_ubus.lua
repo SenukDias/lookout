@@ -97,8 +97,9 @@ function M.new()
     return M.parse_board(b, sys.readf("/proc/device-tree/compatible"))
   end
   function o:sample()
-    local s = M.parse_info(sys.ubus("system", "info"), sys.readf("/proc/stat"), {})
-    s.temp_c = require("lookout.probes.system_proc").temp()
+    local proc = require "lookout.probes.system_proc"
+    local s = M.parse_info(sys.ubus("system", "info"), proc.stat_head(), {})
+    s.temp_c = proc.temp()
     if not s.mem_total and not s.cpu_total then return nil, "no system info" end
     return s
   end

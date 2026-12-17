@@ -190,8 +190,12 @@ function long_open(s, pos,    n, i, eq) {
 # Lossless CSS compaction (POSIX awk): strips /* ... */ comments outside quoted strings,
 # blank lines, and leading/trailing whitespace.
 compact_css_file() {
-  awk '
+  awk -v page="${3:-0}" '
 BEGIN { in_com = 0; in_q = "" }
+# Only the standalone stylesheet in index.html. Preserve all other whitespace.
+page && /^<style>$/ { style = 1; print; next }
+page && /^<\/style>$/ { style = 0; print; next }
+page && !style { print; next }
 {
   line = $0
   sub(/\r$/, "", line)
@@ -280,14 +284,40 @@ compact_tree_lua() {
   )
 }
 
-compact_www_css() {
+# Only scripts with our own file header. Keep third-party notices and generated
+# files intact. Stop at the first possible multiline token, even if it might
+# just be a backtick inside a string or regexp. Preserve a newline between
+# statements so automatic semicolon insertion is unchanged.
+compact_js_file() {
+  LC_ALL=C awk '
+NR == 1 { if ($0 !~ /^\/\* lookout[: ]/) exit; header = 1 }
+verbatim { print; next }
+header {
+  endpos = index($0, "*/")
+  if (!endpos) next
+  header = 0
+  $0 = substr($0, endpos + 2)
+}
+/^[ \t]*$/ || /^[ \t]*\/\// { next }
+index($0, "`") || index($0, "/*") || /\\\r?$/ { verbatim = 1 }
+{ sub(/^[ \t]+/, ""); print }
+' "$1" > "$2" || return 1
+  if [ -s "$2" ]; then cat "$2" > "$1"; fi
+}
+
+compact_www() {
   (
     _t=$(mktemp "${TMPDIR:-/tmp}/lookout-compact.XXXXXX")
     trap 'rm -f "$_t"' EXIT
     trap 'rm -f "$_t"; exit 130' INT
     trap 'rm -f "$_t"; exit 143' TERM
-    find "$1" -type f -name '*.css' | while IFS= read -r _f; do
-      compact_css_file "$_f" "$_t"
+    for _f in "$1"/*.css "$1"/*.js "$1"/index.html; do
+      [ -f "$_f" ] || continue
+      case $_f in
+        *.css) compact_css_file "$_f" "$_t" ;;
+        *.html) compact_css_file "$_f" "$_t" 1 ;;
+        *.js) compact_js_file "$_f" "$_t" ;;
+      esac
     done
   )
 }
@@ -311,7 +341,7 @@ lines | while read -r src m p; do
         if [ -n "${LOOKOUT_OUI_FILE:-}" ]; then
           python3 "$HERE/makers.py" "$LOOKOUT_OUI_FILE" >> "$d/device-rules.js"
         fi
-        if [ "$COMPACT" != 0 ]; then compact_www_css "$d"; fi
+        if [ "$COMPACT" != 0 ]; then compact_www "$d"; fi
         stamp "$d"
       elif [ "$COMPACT" != 0 ]; then
         compact_tree_lua "$d"
