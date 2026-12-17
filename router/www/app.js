@@ -2219,8 +2219,8 @@ function syncPerformance() {
     input.disabled = p.saving;
   }
   const active = on && D.performance;
-  $('pfHelp').hidden = active;
-  put('pfHelp', on ? 'Starting monitoring…' : 'Monitoring is off. Turn it on to track processor and memory use by service.');
+  $('pfHelp').hidden = on;
+  $('pfStarting').hidden = !on || active;
   $('pfBody').hidden = !active;
   if (!active) window.LK_PERF?.clear();
   return active;
