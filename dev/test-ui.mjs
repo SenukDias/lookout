@@ -362,6 +362,63 @@ function callPage(routes) {
   ok("kit: sized glyph", K.si("ok", 14).includes('style="width:14px;height:14px"'));
 }
 
+/* ---------- shared page assets and dashboard interactions ---------- */
+{
+  const css = read("router/www/design.css"), kit = read("router/www/kit.js"), app = read("router/www/app.js");
+  for (const file of ["index.html", "setup.html"]) {
+    const html = read("router/www/" + file);
+    check(file + " loads only local assets", html.match(/<(?:link|script|img)\b[^>]*\b(?:href|src)\s*=\s*["']?(?:https?:)?\/\/[^>]*>/gi) || [], []);
+    ok(file + " loads shared styles", html.includes('href="design.css"'));
+  }
+  ok("ui: shared font uses the system stack", /--font:\s*system-ui,/.test(css));
+  ok("ui: reduced motion disables animations and transitions", /@media\s*\(prefers-reduced-motion:\s*reduce\)[^}]*animation:none !important[^}]*transition:none !important/.test(css));
+  ok("redact: wrapper blurs and cannot be selected", /\.redact lk-r\{[^}]*filter:blur\(5px\);[^}]*user-select:none/.test(css));
+  ok("redact: wrapper is not scanned again", /const SKIP = '[^']*lk-r,/.test(kit));
+  ok("redact: custom element lk-r is registered", /customElements\.define\('lk-r'/.test(kit));
+  const wrapper = kit.match(/const r = doc\.createElement\('([^']+)'\); r\.textContent = s;/)[1];
+  for (const file of ["index.html", "setup.css"]) {
+    const blur = read("router/www/" + file).match(/\.redact [^{}]+\{filter:blur\(/g) || [];
+    ok(file + " blurs the generated wrapper without shared styles", blur.some(rule => rule.includes(".redact " + wrapper)));
+  }
+  const oui = vm.runInNewContext("(" + app.match(/const OUI = (\{[^}]*\});/)[1] + ")");
+  check("ui: device prefixes do not identify the ISP", ["3c:f7:5d" in oui, Object.values(oui).includes("airtel")], [false, false]);
+
+  const events = {}, live = { dataset: {} }, raw = { ts: 100, you: { ip: "10.0.0.1" } };
+  let loads = 0, paints = 0, held = false, interval;
+  const ctx = page([], {
+    D: null, busy: false, failCount: 0, call: async () => raw,
+    LOOKOUT_MODEL: { load() { loads++; return {}; } }, apNote() {}, prep() {}, render() { paints++; },
+    getSelection: () => held ? { isCollapsed: false } : null,
+    $: id => id === "live" ? live : { hidden: true, contains: () => true },
+    document: { addEventListener(k, f) { events[k] = f; } }, setInterval(_f, ms) { interval = ms; },
+  });
+  vm.runInContext(app.slice(app.indexOf("const SEL_HOLD"), app.indexOf("const byTraffic")), ctx);
+  await ctx.poll(); await ctx.poll();
+  check("poll: repeated snapshots skip work at the live cadence", [interval, loads, paints], [2000, 1, 1]);
+  raw.ts += 2; held = true; events.selectionchange();
+  await ctx.poll(); await ctx.poll();
+  check("poll: selection defers paint without repeating preparation", [loads, paints], [2, 1]);
+  held = false; await ctx.poll(); await ctx.poll();
+  check("poll: a deferred snapshot paints once on release", [loads, paints], [2, 2]);
+  raw.you.ip = "10.0.0.2"; await ctx.poll();
+  check("poll: a new viewer updates the same snapshot", [loads, paints], [3, 3]);
+  await ctx.poll(true);
+  check("poll: explicit refresh still works", [loads, paints], [4, 4]);
+
+  let visible = true, stopped = 0;
+  ctx.xtip = { classList: { contains: () => visible, remove() { visible = false; } } };
+  ctx.S = { view: "dash", hi: 1 }; ctx.hover = i => { ctx.S.hi = i; };
+  vm.runInContext(app.match(/function dismissTooltip\(e\) \{[\s\S]*?\n\}\ndocument\.addEventListener\([^;]+;/)[0], ctx);
+  const escape = { key: "Escape", preventDefault() {}, stopPropagation() { stopped++; } };
+  events.keydown(escape); events.keydown(escape);
+  check("ui: Escape clears the tooltip and chart cursor, then passes through", [visible, ctx.S.hi, stopped], [false, null, 1]);
+  ctx.S.view = "perf"; ctx.Event = Event;
+  let dispatched;
+  ctx.document.querySelector = () => ({ parentElement: { dispatchEvent(e) { dispatched = e.type; } } });
+  events.keydown(escape);
+  check("ui: Escape also clears the Performance chart hover state", dispatched, "pointerleave");
+}
+
 /* ---------- every page script parses (a name declared twice stops the whole file) ---------- */
 for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f => f.endsWith(".js")).sort()) {
   let err = ""; try { new vm.Script(read("router/www/" + f), { filename: f }); } catch (e) { err = e.message; }
@@ -802,6 +859,7 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
   // S10: links only on a page opened by a home network address
   check("model: peerHome", ["192.168.1.1", "10.0.0.2", "172.16.4.1", "lookout.lan", "203.0.113.5", "127.0.0.1", "010.0.0.2", "192.168.1.256", "", "[::1]"].map(M.peerHome),
     [true, true, true, false, false, false, false, false, false, false]);
+  check("model: peerHome rejects non-string hosts", [null, ["10.0.0.1"], {}].map(M.peerHome), [false, false, false]);
   // what the page writes for them: the name as text, the link as it was checked
   const pg = M.load({ schema: 2, ts: 1040, lookouts: [{ ...peer, name: "Tom & Jerry's AP" }] }).lookouts[0];
   check("kit: a lookout's name is escaped where the page prints it", page(["kit.js"]).LOOKOUT_KIT.esc(pg.name), "Tom &amp; Jerry&#39;s AP");
@@ -1051,6 +1109,76 @@ for (const f of readdirSync(new URL("../router/www/", import.meta.url)).filter(f
     const slug = v => v in arms ? arms[v] : arms["*"] === "$1" ? v : undefined;
     check(`${f}: slug() gives SLUG's address for every view`, Object.keys(SLUG).map(slug), Object.values(SLUG));
   }
+}
+
+/* ---------- wifi.js & app.js: 6 GHz room coverage ---------- */
+{
+  const wj = read("router/www/wifi.js"), aj = read("router/www/app.js"), vc = read("router/www/views.css");
+  let body = { innerHTML: "" }, bar = { innerHTML: "" }, lastCols = null;
+  const radios2 = [{ band: "5", ssid: "Home-5" }, { band: "2.4", ssid: "Home-24" }];
+  const radios3 = [{ band: "6", ssid: "Home-6" }, ...radios2];
+  let curRadios = radios3;
+  const els = {
+    wifiBody: body,
+    wifiBar: bar,
+    wChips: { innerHTML: "" },
+    wRooms: {},
+    "v-wifi": { classList: { contains: () => true } },
+  };
+  let curResp = { mac: "aa:bb:cc:dd:ee:ff", sta: { sig: -58, band: "6", link: 1200 }, rooms: [{ n: "Desk", r: { "6": { sig: -58, link: 1200, rt: 2 }, "5": { sig: -61 }, "2.4": { sig: -52 } } }] };
+  const kit = {
+    $: id => els[id] || null,
+    esc: s => String(s),
+    arr: x => Array.isArray(x) ? x : [],
+    obj: x => x && typeof x === "object" ? x : {},
+    si: (k) => `<i data-k="${k}"></i>`,
+    pcols: (_el, items) => { lastCols = items; },
+    toast() {},
+  };
+  const lk = {
+    D: () => ({ radios: curRadios, byMac: { "aa:bb:cc:dd:ee:ff": { _c: { label: "Phone" } } }, nodeById: {}, router: { lan_ip: "192.168.1.1" } }),
+    box: () => "router",
+  };
+  const callApi = { call: async () => curResp, say: () => "" };
+  const ctx = page([], {
+    document: { addEventListener() {} },
+    location: { hostname: "192.168.1.1", port: "8080" },
+    setInterval() {},
+    LK: lk,
+    LOOKOUT_KIT: kit,
+    LOOKOUT_CALL: callApi,
+  });
+  Object.assign(ctx.window, { LK: lk, LOOKOUT_KIT: kit, LOOKOUT_CALL: callApi });
+  vm.runInContext(wj, ctx);
+  await ctx.window.LK_WIFI.load();
+  ctx.window.LK_WIFI.draw();
+  ok("wifi 6 GHz: renders 3-band grid, legend, and 6 GHz reading", body.innerHTML.includes('class="rl2 b3"') && body.innerHTML.includes("6 GHz") && body.innerHTML.includes("5 or 6 GHz") && body.innerHTML.includes("1200 Mbps"));
+  check("wifi 6 GHz: pcols receives 3 bars in 6 / 5 / 2.4 order", lastCols && lastCols[0].pair.map(p => p.c), ["var(--cat-3)", "var(--cat-1)", "var(--cat-2)"]);
+  ok("wifi 6 GHz: tooltip includes 6 GHz reading", lastCols && lastCols[0].tip.includes("6 GHz −58 dBm"));
+
+  // Tri-band advice picks the strongest fast band (weak 6 GHz + strong 5 GHz -> no contradiction)
+  curRadios = radios3;
+  curResp = { mac: "aa:bb:cc:dd:ee:ff", sta: { sig: -55, band: "5", link: 866 }, rooms: [{ n: "Hall", r: { "6": { sig: -82 }, "5": { sig: -55 }, "2.4": { sig: -50 } } }] };
+  await ctx.window.LK_WIFI.load();
+  ctx.window.LK_WIFI.draw();
+  ok("wifi 6 GHz advice: strong 5 GHz + weak 6 GHz does not contradict itself", body.innerHTML.includes("Nothing to do") && !body.innerHTML.includes("is weak here"));
+
+  // 2.4 GHz-only room avoids "0 of 0" copy
+  curRadios = radios2;
+  curResp = { mac: "aa:bb:cc:dd:ee:ff", sta: { sig: -60, band: "2.4", link: 144 }, rooms: [{ n: "Garage", r: { "2.4": { sig: -60 } } }] };
+  await ctx.window.LK_WIFI.load();
+  ctx.window.LK_WIFI.draw();
+  ok("wifi 2.4-only: avoids 0 of 0 rooms copy", !body.innerHTML.includes("0 of 0") && body.innerHTML.includes("on 2.4 GHz only"));
+
+  // Router with only 2.4/5 GHz radios and no 6 GHz measurements stays 2-band
+  curRadios = radios2;
+  curResp = { mac: "aa:bb:cc:dd:ee:ff", sta: { sig: -60, band: "5", link: 866 }, rooms: [{ n: "Desk", r: { "5": { sig: -60 }, "2.4": { sig: -55 } } }] };
+  await ctx.window.LK_WIFI.load();
+  ctx.window.LK_WIFI.draw();
+  ok("wifi 2-band: omits 6 GHz column on dual-band routers", !body.innerHTML.includes('class="rl2 b3"') && !body.innerHTML.includes("6 GHz"));
+  check("wifi 2-band: pcols receives 2 bars", lastCols && lastCols[0].pair.map(p => p.c), ["var(--cat-1)", "var(--cat-2)"]);
+  ok("wifi 6 GHz: responsive 3-band CSS rules exist", /\.rl2\.b3\{/.test(vc) && /\.rl2\.b3 \.rr\{grid-template-areas:/.test(vc));
+  ok("app drawRadioCov: handles 6 GHz band readings and ch 2", /c: rd\(r, '6'\)/.test(aj) && /ch === 2 \? \[\[2\], \.\.\.CH6\]/.test(aj));
 }
 
 console.log(failed ? `ui: ${failed} of ${n} failed` : `ui: ${n} passed`);

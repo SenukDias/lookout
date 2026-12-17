@@ -268,9 +268,10 @@ function draw() { if (Date.now() - P.at > 10000) poll(); paint(); }
 document.addEventListener('click', e => {
   const t = e.target; if (!t.closest || !t.closest('#v-perf')) return;
   const r = t.closest('[data-pfr]'); if (r) { P.range = r.dataset.pfr; P.hi = null; return paint(); }
-  const s = t.closest('[data-pfs]'); if (s) { P.sort = s.dataset.pfs; paint(); if (s.hasAttribute('data-pfgo')) $('pfSvc')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+  const sb = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  const s = t.closest('[data-pfs]'); if (s) { P.sort = s.dataset.pfs; paint(); if (s.hasAttribute('data-pfgo')) $('pfSvc')?.scrollIntoView({ block: 'start', behavior: sb() }); return; }
   const o = t.closest('[data-pfo]'); if (o) { P.open = P.open === o.dataset.pfo ? null : o.dataset.pfo; return paint(); }
-  const k = t.closest('[data-pfi]'); if (k) { const el = $('pfCpu'); if (el) { el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); show(hist(), +k.dataset.pfi, el); } }
+  const k = t.closest('[data-pfi]'); if (k) { const el = $('pfCpu'); if (el) { el.scrollIntoView({ block: 'nearest', behavior: sb() }); show(hist(), +k.dataset.pfi, el); } }
 });
 addEventListener('resize', () => { if (P.data && document.querySelector('#v-perf.on')) { $('pfBody').__h = null; paint(); } });
 window.LK_PERF = { draw, data: () => P.data };

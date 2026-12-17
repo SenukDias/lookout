@@ -33,7 +33,8 @@ function M.init(L_) L, cfg = L_, L_.cfg; INS, insq = I.INS, I.q; if cfg.home_cc 
 -- INS.now holds the same for the last interval only.
 -- The file is not loaded: geoinit() reads the header (country and owner names, where each
 -- section starts) and keeps the file open; gfind() binary-searches a section with seek + read
--- through a small page cache (PAGES pages of PAGE bytes), and where() caches answers per address.
+-- through a small page cache, and where() caches answers per address. Both keep two generations
+-- (PAGES pages of PAGE bytes and CACHE addresses per generation), promoting hits from the older one.
 -- About 40 small reads per uncached lookup instead of 5 MB held in the collector (plan 9.4).
 M.PAGE, M.PAGES, M.CACHE = 4096, 64, 4096
 
@@ -57,9 +58,12 @@ local function read_at(g, off, n)
     local pg = math.floor(off / M.PAGE)
     local page = g.pages[pg]
     if not page then
-      if g.npages >= M.PAGES then g.pages, g.npages = {}, 0 end
-      if not g.f:seek("set", pg * M.PAGE) then return nil end
-      page = g.f:read(M.PAGE) or ""
+      page = g.pages_old and g.pages_old[pg]
+      if not page then
+        if not g.f:seek("set", pg * M.PAGE) then return nil end
+        page = g.f:read(M.PAGE) or ""
+      end
+      if g.npages >= M.PAGES then g.pages_old, g.pages, g.npages = g.pages, {}, 0 end
       g.pages[pg] = page; g.npages = g.npages + 1
     end
     local i = off - pg * M.PAGE + 1
@@ -115,9 +119,7 @@ function M.gfind(k, hi, lo)
   local v = read_at(g, x.va + a - 1, 1)
   return v and v:byte() or 0
 end
-function M.where(ip)
-  local g = insq.geo; if not g then return nil end
-  local c = g.cache[ip]; if c then return c[1], c[2] end
+local function lookup(g, ip)
   local cc, og
   local a, b, c3, d = ip:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
   if a then
@@ -130,10 +132,18 @@ function M.where(ip)
     local hi, lo = h1 * 65536 + h2, h3 * 65536 + h4
     cc, og = M.gfind(3, hi, lo), M.gfind(4, hi, lo)
   else return nil end
-  cc, og = g.cc[cc] or "--", g.org[og] or ""
-  if g.nc >= M.CACHE then g.cache, g.nc = {}, 0 end
-  g.cache[ip] = { cc, og }; g.nc = g.nc + 1
-  return cc, og
+  return { g.cc[cc] or "--", g.org[og] or "" }
+end
+function M.where(ip)
+  local g = insq.geo; if not g then return nil end
+  local c = g.cache[ip]
+  if not c then
+    c = (g.cache_old and g.cache_old[ip]) or lookup(g, ip)
+    if not c then return nil end
+    if g.nc >= M.CACHE then g.cache_old, g.cache, g.nc = g.cache, {}, 0 end
+    g.cache[ip] = c; g.nc = g.nc + 1
+  end
+  return c[1], c[2]
 end
 
 -- the home country: config (home_cc), else the registry country of the WAN's public addresses

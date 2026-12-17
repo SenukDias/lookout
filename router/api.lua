@@ -28,9 +28,9 @@
 local MODE, OPT = ...
 OPT = type(OPT) == "table" and OPT or {}
 local HERE = (debug.getinfo(1, "S").source:match("^@(.*)/api%.lua$")) or "."
-local BASE = OPT.base or os.getenv("LOOKOUT_BASE") or HERE
 if not package.path:find(HERE .. "/lib/?.lua", 1, true) then package.path = HERE .. "/lib/?.lua;" .. package.path end
 local sys = require "lookout.sys"
+local BASE = OPT.base or sys.getenv("LOOKOUT_BASE") or HERE
 local EDGE = require "lookout.edge"
 local jsonc = sys.json
 local CONFIG = require "lookout.config"
@@ -50,9 +50,9 @@ local function probe(dom) return RUNTIME:probe(dom) end
 
 -- privileged actions: run here as root; unprivileged, queued for the root collector.
 -- LOOKOUT_API_SPOOL=1 forces the queue and LOOKOUT_API_WAIT the wait (tests); a request cannot set them.
-local SPOOLED = OPT.spool or os.getenv("LOOKOUT_API_SPOOL") == "1" or sys.getuid() ~= 0
+local SPOOLED = OPT.spool or sys.getenv("LOOKOUT_API_SPOOL") == "1" or sys.getuid() ~= 0
 local D = require("lookout.commands").new({ run = RUN, sys = sys, root = not SPOOLED,
-  wait = OPT.wait or tonumber(os.getenv("LOOKOUT_API_WAIT") or ""),
+  wait = OPT.wait or tonumber(sys.getenv("LOOKOUT_API_WAIT") or ""),
   ctx = { cfg = cfg, base = BASE, data = DATA, run = RUN, scriptenv = SCRIPTENV, probe = probe, sys = sys } })
 
 local function res(status, json, o)
@@ -62,11 +62,53 @@ local function res(status, json, o)
 end
 -- MAC of a LAN address from the neighbour table
 local function mac_of(ip)
+  if ip:find(":", 1, true) then
+    local full6 = require("lookout.util").full6
+    local target, hosts = full6(ip), probe("hosts")
+    local neighbours = hosts and hosts.neighbours and hosts:neighbours({ family = 6 })
+    for _, n in ipairs(neighbours or {}) do
+      if n.ip and n.mac and full6(n.ip) == target then return n.mac end
+    end
+    return nil
+  end
   local arp = readf("/proc/net/arp") or ""
   return arp:match("\n" .. ip:gsub("%.", "%%.") .. "%s+%S+%s+%S+%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
 end
 local function validmac(m) return m and m:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") and m:lower() end
-local function you(req) return (req.remote_addr or ""):match("^%d+%.%d+%.%d+%.%d+$") end
+local function you(req)
+  local ip = req.remote_addr
+  if type(ip) ~= "string" or ip == "" or #ip > 45 then return nil end
+  local literal = require "lookout.vpn.conf"
+  if not ip:find(":", 1, true) then return literal.ip4(ip) end
+  -- A dotted tail occupies the last two IPv6 groups. Validate before expanding:
+  -- full6 normalizes addresses but does not reject malformed input.
+  local prefix, tail = ip:match("^(.*:)(%d+%.%d+%.%d+%.%d+)$")
+  if prefix then
+    if not literal.ip4(tail) then return nil end
+    local a, b, c, d = tail:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+    ip = prefix .. string.format("%x:%x", a * 256 + b, c * 256 + d)
+  end
+  if not literal.ip6(ip) then return nil end
+  local hi, lo = require("lookout.util").full6(ip):match("^0000:0000:0000:0000:0000:ffff:(%x+):(%x+)$")
+  if hi then
+    hi, lo = tonumber(hi, 16), tonumber(lo, 16)
+    return string.format("%d.%d.%d.%d", math.floor(hi / 256), hi % 256, math.floor(lo / 256), lo % 256)
+  end
+  return ip
+end
+
+-- Keep the collector's bytes (including empty objects and arrays). Only parse when a
+-- top-level "you" might already exist. jsonc drops null fields, so mark them for this check.
+local function with_you(s, value)
+  local pos = s:match("^%s*{()")
+  if not pos then return s end
+  if s:find('"you"', 1, true) or s:find("\\u", 1, true) then
+    local ok, doc = pcall(jsonc.parse, (s:gsub(":%s*null", ":false")))
+    if not ok or type(doc) ~= "table" or doc.you ~= nil then return s end
+  end
+  local comma = s:match("^%s*{%s*}") and "" or ","
+  return s:sub(1, pos - 1) .. '"you":' .. jsonc.stringify(value) .. comma .. s:sub(pos)
+end
 local function key_cookie(req, v, age) return EDGE.cookie("lookout_key", v, age, req.secure) end
 
 ------------------------------------------------------------------ ops
@@ -120,12 +162,11 @@ local function state(req)
     local ok, doc = pcall(jsonc.parse, s)
     if not ok or type(doc) ~= "table" then return res("503 Service Unavailable", { error = "state not readable" }) end
     if doc.schema ~= nil then s = jsonc.stringify(require("lookout.v1").from_v2(doc)) end   -- (a v1 file from an old collector passes through)
-    if ip then s = s:gsub("^{", '{"you":"' .. ip .. '",', 1) end
+    if ip then s = with_you(s, ip) end
     return res("200 OK", s)
   end
   if ip then
-    local mac = mac_of(ip)
-    s = s:gsub("^{", '{"you":' .. jsonc.stringify({ ip = ip, mac = mac and mac:lower() or nil }) .. ',', 1)
+    s = with_you(s, { ip = ip, mac = validmac(mac_of(ip)) })
   end
   return res("200 OK", s)
 end
@@ -312,7 +353,7 @@ end
 -- box's uptime as it answers, so the main router times events by the answer, not by when the
 -- document was written.
 -- LOOKOUT_ROUTE_FILE (tests; a request cannot set it) is read instead of /proc/net/route.
-local ROUTEF = os.getenv("LOOKOUT_ROUTE_FILE") or "/proc/net/route"
+local ROUTEF = sys.getenv("LOOKOUT_ROUTE_FILE") or "/proc/net/route"
 local function feed(req)
   local FD = require "lookout.feeder"
   local ip = FD.caller_ok(req.remote_addr, readf(ROUTEF))

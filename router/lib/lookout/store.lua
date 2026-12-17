@@ -108,7 +108,7 @@ end
 function M.mark()
   local f = S.path .. "/" .. M.MARKER
   local have = sys.readf(f)
-  if not have then sys.exec("mkdir -p " .. S.path); sys.writef(f, marker_id() .. "\n"); have = marker_id() .. "\n" end
+  if not have then sys.mkdir(S.path); sys.writef(f, marker_id() .. "\n"); have = marker_id() .. "\n" end
   S.marker_ok = have:gsub("%s+$", "") == marker_id()
   return S.marker_ok
 end
@@ -119,7 +119,7 @@ function M.lose(t)
   S.fallback, S.since = true, math.floor(t)
   S.ram_dir = cfg.run_dir .. "/data-usb-missing"
   sys.redirect(nil)
-  sys.exec("mkdir -p " .. S.ram_dir .. "/days " .. S.ram_dir .. "/crashes")
+  sys.mkdir(S.ram_dir .. "/days", S.ram_dir .. "/crashes")
   sys.redirect(S.path, S.ram_dir)
   M.publish()
 end
@@ -167,7 +167,7 @@ end
 ------------------------------------------------------------------ ram mode snapshots
 local function snapfile() return (S.snapshot_dir or "") .. "/snapshot.tar.gz" end
 function M.restore()
-  if not S.snapshot_dir or not sys.exists(snapfile()) then sys.exec("mkdir -p " .. S.ram_dir); return false end
+  if not S.snapshot_dir or not sys.exists(snapfile()) then sys.mkdir(S.ram_dir); return false end
   sys.exec("mkdir -p " .. S.ram_dir .. " && tar -xzf " .. snapfile() .. " -C " .. S.ram_dir)
   return true
 end

@@ -891,7 +891,7 @@ function M.init(L, o)
   event = o.event or require("lookout.analytics.events").event
   -- (the moves are kept in hist.json's table: saved with it)
   RM.init(L.P or o.P or {}, { event = event, name = nodename, private = L.privacy })
-  mono_fn = o.mono or function() return tonumber((sys.readf("/proc/uptime") or ""):match("^([%d%.]+)")) end
+  mono_fn = o.mono or sys.mono
   -- live feed (aplive.lua): it starts its listener with sys.exec, or a test's live_exec (none with only exec)
   LIVE.init({ run = RUN, base = BASE, pass_dir = PASS, exec = o.live_exec or (o.exec == nil and sys.exec or nil), mono = mono_fn, name = nodename, event = event, pid = o.pid })
   idle_on = o.idle

@@ -64,6 +64,12 @@ T.test("httpd: a long request line, a long header, too many headers are refused"
   T.match((serve(d, "GET / HTTP/1.0\r\n" .. table.concat(many, "\r\n") .. "\r\n\r\n")), "^HTTP/1.0 431")
   -- no line end at all (a stream of bytes) stops at the line limit too
   T.match((serve(d, string.rep("G", 20000))), "^HTTP/1.0 414")
+  -- RFC 9112 framing guards: Transfer-Encoding, invalid Content-Length, HTTP/1.1 Host, truncated body
+  T.match((serve(d, "GET / HTTP/1.1\r\n\r\n")), "^HTTP/1.0 400", "HTTP/1.1 without Host")
+  T.match((serve(d, "POST /api/x?op=login HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n")), "^HTTP/1.0 501", "Transfer-Encoding rejected")
+  T.match((serve(d, "POST /api/x?op=login HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\nhello")), "^HTTP/1.0 400", "TE+CL conflict rejected")
+  T.match((serve(d, "POST /api/x?op=login HTTP/1.0\r\nContent-Length: 12abc\r\n\r\nhello")), "^HTTP/1.0 400", "invalid Content-Length rejected")
+  T.match((serve(d, "POST /api/x?op=login HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: 20\r\n\r\n{\"key\":\"k3y\"}")), "^HTTP/1.0 400", "truncated POST body rejected")
 end)
 
 T.test("httpd: a client that stops sending the head is cut off after the deadline", function()

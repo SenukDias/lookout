@@ -40,7 +40,8 @@ function M.freq_ch(f)
   if not f then return nil end
   if f == 2484 then return 14, "2.4" end
   if f >= 2412 and f <= 2472 then return math.floor((f - 2407) / 5 + 0.5), "2.4" end
-  if f >= 5150 and f <= 5925 then return math.floor((f - 5000) / 5 + 0.5), "5" end
+  if f >= 5150 and f < 5925 then return math.floor((f - 5000) / 5 + 0.5), "5" end
+  if f == 5935 then return 2, "6" end
   if f >= 5950 and f <= 7125 then return math.floor((f - 5950) / 5 + 0.5), "6" end
   return nil
 end
@@ -87,8 +88,8 @@ function M.log_events(t)
   for line in (t or ""):gmatch("[^\n]+") do
     if line:find("DFS-RADAR-DETECTED", 1, true) then
       local mo, d, H, Mi, S, Y = line:match("^%a+ (%a+)%s+(%d+) (%d+):(%d+):(%d+) (%d+)")
-      local at = mo and MON[mo] and os.time({ year = tonumber(Y), month = MON[mo], day = tonumber(d),
-                                               hour = tonumber(H), min = tonumber(Mi), sec = tonumber(S) }) or nil
+      local at = mo and MON[mo] and sys.mktime({ year = tonumber(Y), month = MON[mo], day = tonumber(d),
+                                                  hour = tonumber(H), min = tonumber(Mi), sec = tonumber(S) }) or nil
       local f = tonumber(line:match("freq=(%d+)") or "")
       if at then out[#out + 1] = { at = at, freq = f, ch = f and M.freq_ch(f) or nil, ifname = line:match("hostapd: ([%w%.%-_]+): DFS") } end
     end

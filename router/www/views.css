@@ -846,6 +846,7 @@
 #v-wifi .a-rooms .rooms .pc .trk.pair > span{--pw:14px}
 #v-wifi .note.warn{display:inline-flex; align-items:center; gap:6px; color:var(--t2)}
 #v-wifi .rl2{display:grid; grid-template-columns:minmax(76px,.6fr) minmax(0,1fr) minmax(0,1fr) 28px; column-gap:var(--s4); flex:1; grid-auto-rows:minmax(72px,1fr); grid-template-rows:auto}
+#v-wifi .rl2.b3{grid-template-columns:minmax(76px,.6fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 28px}
 #v-wifi .rl2 > *{display:grid; grid-template-columns:subgrid; grid-column:1 / -1; align-items:center}
 #v-wifi .rl2 .rh{font-size:var(--fs-micro); line-height:14px; color:var(--t3); padding-bottom:var(--s2)}
 #v-wifi .rl2 .rh span{display:inline-flex; align-items:center; gap:6px} #v-wifi .rl2 .rh i{width:8px; height:8px; border-radius:50%}
@@ -869,6 +870,10 @@
 #v-wifi .a-todo .inset{background:none; padding:var(--s2) 0}
 #v-wifi .fbar .icbtn svg{fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round}
 @media (max-width:1700px){ #v-wifi .a-rooms .th .r.legend{flex-basis:100%; margin-left:0} }
+@media (max-width:1360px){
+  #v-wifi .rl2.b3{column-gap:var(--s3)}
+  #v-wifi .rl2.b3 .l1{flex-wrap:wrap; row-gap:2px}
+}
 @media (max-width:1100px){
   #v-wifi .col{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); grid-template-areas:"bar bar" "live rooms" "read read" "todo todo"}
   #v-wifi .rl2{grid-auto-rows:minmax(64px,auto)}
@@ -880,9 +885,15 @@
   #v-wifi .a-rooms .rooms .pc .trk.pair > span{--pw:10px}
   #v-wifi .a-rooms .th .r.legend{flex-basis:100%; margin-left:0}
   #v-wifi .rl2{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 28px; column-gap:var(--s3)}
+  #v-wifi .rl2.b3{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 28px; column-gap:var(--s2)}
+  #v-wifi .rl2.b3 .l1{flex-wrap:wrap; gap:3px; font-size:var(--fs-cap)}
+  #v-wifi .rl2.b3 .l1 span{flex-basis:100%; font-size:var(--fs-micro)}
+  #v-wifi .rl2.b3 .bd:has(> .l1 > :is(svg,.si)) > :not(.l1){margin-left:0}
   #v-wifi .rl2 .rh span:first-child{display:none} #v-wifi .rl2 .rh{grid-template-columns:subgrid}
   #v-wifi .rl2 .rr{grid-template-areas:"rn rn del" "a b b"; row-gap:6px; padding:10px 0}
+  #v-wifi .rl2.b3 .rr{grid-template-areas:"rn rn rn del" "c a b b"}
   #v-wifi .rl2 .rn{grid-area:rn} #v-wifi .rl2 .rr .icbtn{grid-area:del} #v-wifi .rl2 .rr .bd:nth-of-type(1){grid-area:a} #v-wifi .rl2 .rr .bd:nth-of-type(2){grid-area:b}
+  #v-wifi .rl2.b3 .rr .bd:nth-of-type(1){grid-area:c} #v-wifi .rl2.b3 .rr .bd:nth-of-type(2){grid-area:a} #v-wifi .rl2.b3 .rr .bd:nth-of-type(3){grid-area:b}
   #v-wifi .rl2 .rr.cur .rn::after{display:inline; content:" · selected"}
   #v-wifi .a-live .meas .btn2{height:44px}
 }

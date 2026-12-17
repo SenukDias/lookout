@@ -79,16 +79,16 @@ local function devices_step(t, dt, st)
       if s.ap_down and s.ap_up and not s.held then down, up, rsrc = s.ap_down, s.ap_up, "ap"
       elseif fr then down, up, rsrc = fr.down or 0, fr.up or 0, (L.flowrate and L.flowrate[key]) and "flows" or "nlbwmon" end
       if p and dt > 0 then
-        local dp, dr = math.max(0, (s.tx_packets or 0) - (p.tx_packets or 0)), math.max(0, (s.tx_retries or 0) - (p.tx_retries or 0))
+        local dp, dr = U.delta(s.tx_packets or 0, p.tx_packets or 0), U.delta(s.tx_retries or 0, p.tx_retries or 0)
         if dp + dr > 0 then
           local r = live.retry[mac] or { p = 0, r = 0 }
           r.p = r.p * 0.9 + dp; r.r = r.r * 0.9 + dr; live.retry[mac] = r
         end
       end
     elseif p and dt > 0 then
-      down = math.max(0, (s.tx_bytes or 0) - (p.tx_bytes or 0)) * 8 / dt
-      up = math.max(0, (s.rx_bytes or 0) - (p.rx_bytes or 0)) * 8 / dt
-      local dp, dr = math.max(0, (s.tx_packets or 0) - (p.tx_packets or 0)), math.max(0, (s.tx_retries or 0) - (p.tx_retries or 0))
+      down = U.delta(s.tx_bytes or 0, p.tx_bytes or 0) * 8 / dt
+      up = U.delta(s.rx_bytes or 0, p.rx_bytes or 0) * 8 / dt
+      local dp, dr = U.delta(s.tx_packets or 0, p.tx_packets or 0), U.delta(s.tx_retries or 0, p.tx_retries or 0)
       local r = live.retry[mac] or { p = 0, r = 0 }
       r.p = r.p * 0.97 + dp; r.r = r.r * 0.97 + dr; live.retry[mac] = r
     end

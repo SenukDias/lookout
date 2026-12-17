@@ -20,9 +20,10 @@ Lookout records network activity on your LAN, including device names, bandwidth,
 ## Security model
 
 - **LAN-only binding**: Lookout binds only to your LAN interface by default and never exposes a WAN port. See [Remote access](/docs/remote-access) for Tailscale or Cloudflare Tunnel setup.
-- **Cookie and CSRF protection**: Signing in sends a `POST` request that sets an `HttpOnly; SameSite=Strict` cookie so page scripts cannot read the access key. Every write endpoint requires a JSON body or `X-Lookout` header. Failed sign-in attempts incur a 1-second delay.
+- **Offline UI**: The dashboard serves only local router assets with system fonts and makes zero external font or CDN requests.
+- **Cookie and HTTP hardening**: Signing in sends a `POST` request that sets an `HttpOnly; SameSite=Strict` cookie (parsed per RFC 6265) so page scripts cannot read the access key. Every write endpoint requires a JSON body or `X-Lookout` header, duplicate singleton request headers and oversized header blocks are rejected, and failed sign-in attempts incur a 1-second delay.
 - **Privilege separation**: The web server (`uhttpd` + `api.lua`) runs as the unprivileged `lookout` user. Privileged router actions (blocking a device, packet capture, updates, VPN changes) go through a fixed command spool executed by `lookoutd.lua`.
-- **Secret storage**: Access keys, setup codes, and sync or tunnel tokens are stored in mode-`600` files on the router and are never included in bundles, router reports, or API responses.
+- **Secret storage and verified sync**: Access keys, setup codes, and sync or tunnel tokens are stored in restricted files on the router (mode `0600`, or `0640` group-readable by the unprivileged `lookout` web user on packaged installs) and are never included in support bundles or router reports; temporary outbound HTTPS request files are created mode `0600`. libSQL/Turso sync batches are removed from the queue only after a complete, verified HTTP 200 Hrana response.
 - **Single access role**: Everyone who holds the access key can view all dashboard pages and run actions.
 
 ## Reporting security issues

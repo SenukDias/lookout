@@ -81,7 +81,7 @@ function M.init(o)
   o = o or {}
   RUN, BASE, PASS = o.run, o.base, o.pass_dir
   exec = o.exec            -- (nil: the listener is never started; the spools are still read)
-  mono_fn = o.mono or function() return tonumber((sys.readf("/proc/uptime") or ""):match("^([%d%.]+)")) end
+  mono_fn = o.mono or sys.mono
   name = o.name or function(id) return id end
   event = o.event
   PID = o.pid or sys.getpid()

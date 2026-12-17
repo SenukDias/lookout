@@ -61,8 +61,13 @@ local function line(too_long)
     if not ok then return nil, (why == "late" or clock() >= t0 + HEAD_S) and "408" or "gone" end
   end
 end
+local short_body = false
 local function body(n)
-  while #buf < n do if not fill(BODY_S * 1000) then break end end
+  local deadline = clock() + BODY_S
+  while #buf < n do
+    local left = (deadline - clock()) * 1000
+    if left <= 0 or not fill(left) then short_body = true; break end
+  end
   local d = buf:sub(1, n); buf = buf:sub(n + 1)
   return d
 end
@@ -71,29 +76,39 @@ local function refuse(why) if REFUSE[why] then return send(REFUSE[why], { ["Cont
 
 local first, why = line("414")
 if not first then return refuse(why) end
-local method, target = first:match("^(%u+) (%S+) HTTP/%d%.%d$")
+local method, target, ver = first:match("^(%u+) (%S+) HTTP/(%d%.%d)$")
 if not method then return send("400 Bad Request", { ["Content-Type"] = "text/plain" }, "bad request") end
-local hdr, n = {}, 0
+local hdr, n, hbytes = {}, 0, 0
 while true do
   local l, w = line("431")
   if not l then return refuse(w) end
   if l == "" then break end
-  n = n + 1; if n > MAX_HEADERS then return refuse("431") end
-  local k, v = l:match("^([^:]+):%s*(.-)$")
-  if k then hdr[k:lower()] = v end
+  n = n + 1; hbytes = hbytes + #l + 2
+  if n > MAX_HEADERS or hbytes > 16384 then return refuse("431") end
+  local k, v = l:match("^([^:%s]+):%s*(.-)$")
+  if not k then return send("400 Bad Request", { ["Content-Type"] = "text/plain" }, "bad request") end
+  -- repeated list headers are joined (RFC 9110 section 5.3); duplicate singleton headers are 400
+  if not EDGE.add_header(hdr, k, v) then return send("400 Bad Request", { ["Content-Type"] = "text/plain" }, "bad request") end
+end
+if ver == "1.1" and not hdr.host then return send("400 Bad Request", { ["Content-Type"] = "text/plain" }, "bad request") end
+if hdr["transfer-encoding"] then
+  if hdr["content-length"] then return send("400 Bad Request", { ["Content-Type"] = "text/plain" }, "bad request") end
+  return send("501 Not Implemented", { ["Content-Type"] = "text/plain" }, "not implemented")
+end
+if hdr["content-length"] and not hdr["content-length"]:match("^%d+$") then
+  return send("400 Bad Request", { ["Content-Type"] = "text/plain" }, "bad request")
 end
 local path, query = target:match("^([^?]*)%??(.*)$")
 
--- client IPv4 address: this busybox tcpsvd sets no env, so find our socket's inode in /proc/net/tcp
+-- client IPv4 address: this busybox tcpsvd sets no env, so find our socket's inode in /proc/net/tcp.
+-- The kernel prints the address as one 32-bit word in the CPU's byte order: reversed on
+-- little-endian ARM, x86 and mipsel, as it is on big-endian MIPS (ath79); EDGE.ip4_hex reads both.
 local function peer()
   local l = fs.readlink("/proc/self/fd/0") or ""; local ino = l:match("^socket:%[(%d+)%]"); if not ino then return nil end
   local f = io.open("/proc/net/tcp"); if not f then return nil end
   for line in f:lines() do
     local rem, i = line:match("^%s*%d+:%s+%x+:%x+%s+(%x+):%x+%s+%x+%s+%S+%s+%S+%s+%S+%s+%S+%s+%S+%s+(%d+)")
-    if i == ino and rem then f:close()
-      local a, b, c, d = rem:match("(%x%x)(%x%x)(%x%x)(%x%x)")  -- little-endian
-      return tonumber(d, 16) .. "." .. tonumber(c, 16) .. "." .. tonumber(b, 16) .. "." .. tonumber(a, 16)
-    end
+    if i == ino and rem then f:close(); return EDGE.ip4_hex(rem, EDGE.LE) end
   end
   f:close()
 end
@@ -118,6 +133,7 @@ if path == "/api/x" or setup_call or rname then
   local okl, handle = pcall(function() return assert(loadfile(BASE .. "/api.lua"))("module") end)
   if not okl or type(handle) ~= "function" then return fail() end
   local req = EDGE.request(function(k) return env[k] end, body)
+  if short_body then return send("400 Bad Request", { ["Content-Type"] = "text/plain" }, "bad request") end
   local okc, res = pcall(handle, req)
   if not okc or type(res) ~= "table" then return fail() end
   local status, hs, cookies, body = EDGE.parts(res)

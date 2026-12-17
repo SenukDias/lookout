@@ -1,17 +1,17 @@
 -- probes/putil: small pure helpers shared by the phase 5 probes (no I/O here).
---   uci(text) -> sections            `uci -q show <config>` output, via config.parse_uci_show
+--   uci(text) -> sections            `uci -q show <config>` output
 --   find(secs, type, name) -> section or nil;  all(secs, type) -> list
 --   list(v) -> table                 a UCI option that may be a string or a list
 --   mac(s) -> lower-case MAC or nil  ("02-00-5E-..." and "0200.5e.." are not accepted)
 --   cidr4(ip, mask) -> "192.0.2.0/24"
 --   band(x) -> "2.4" | "5" | "6" | "60" | nil   from a frequency in MHz or a UCI band ("2g", "5g", "6g", "60g")
 --   htwidth(htmode) -> MHz;  htstandard(htmode) -> "n" | "ac" | "ax" | "be" | nil
+--   parse_bitrate(v) -> bits/s, standard, spatial streams
 --   num(v) -> number or nil;  copy(t) -> shallow copy;  sorted_keys(t) -> list
 local M = {}
 
-local parse_uci_show = require("lookout.config").parse_uci_show
+M.uci = require("lookout.uci").parse_uci_show
 
-function M.uci(text) return parse_uci_show(text or "") end
 function M.find(secs, typ, name)
   for _, s in ipairs(secs or {}) do
     if (not typ or s.type == typ) and (not name or s.name == name) then return s end
@@ -60,11 +60,27 @@ function M.band(x)
     x = tonumber(x)
   end
   if type(x) ~= "number" then return nil end
-  if x >= 2400 and x < 2500 then return "2.4" end
-  if x >= 5925 and x < 7200 then return "6" end   -- 6 GHz starts at 5925 (channel 1 = 5955)
+  if x >= 2400 and x <= 2500 then return "2.4" end
   if x >= 4900 and x < 5925 then return "5" end
+  if x >= 5925 and x <= 7200 then return "6" end
   if x >= 57000 then return "60" end
   return nil
+end
+
+-- iw: "866.7 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 2". HT encodes NSS in MCS.
+function M.parse_bitrate(v)
+  v = v or ""
+  local r = tonumber(v:match("^%s*([%d%.]+)"))
+  local std = v:find("EHT-MCS", 1, true) and "be" or v:find("HE-MCS", 1, true) and "ax"
+           or v:find("VHT-MCS", 1, true) and "ac" or v:find("%sMCS%s") and "n" or nil
+  local nss = tonumber(v:match("NSS%s+(%d+)"))
+  if not nss and std == "n" then
+    local mcs = tonumber(v:match("MCS%s+(%d+)"))
+    -- IEEE 802.11n: MCS 0-31 use equal modulation (floor(mcs/8)+1 streams); MCS 32 is 1-stream duplicate
+    if mcs and mcs >= 0 and mcs <= 31 then nss = math.floor(mcs / 8) + 1
+    elseif mcs == 32 then nss = 1 end
+  end
+  return r and math.floor(r * 1e6 + 0.5) or nil, std, nss
 end
 
 -- HT20 VHT80 HE160 EHT320 HE80 -> 20 80 160 320; NOHT -> 20

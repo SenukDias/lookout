@@ -44,8 +44,8 @@ code,.mono{font-family:var(--mono); font-size:12px}
 #redact .eye-off,.redact #redact .eye-on{display:none}
 .redact #redact .eye-off{display:block}
 .redact #redact{color:var(--blue); background:var(--hover)}
-nd-r{transition:filter .15s}
-.redact nd-r{filter:blur(5px); user-select:none}
+lk-r{transition:filter .15s}
+.redact lk-r{filter:blur(5px); user-select:none}
 .sw{position:relative; display:inline-flex; width:40px; height:22px; flex:none; cursor:pointer}
 .sw input{position:absolute; inset:0; margin:0; opacity:0; cursor:pointer}
 .sw i{width:100%; height:100%; border-radius:11px; background:var(--line-2); transition:background .15s}

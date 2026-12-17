@@ -12,11 +12,12 @@
 -- Bands are the strings "2.4", "5", "6". Rates are whole bits/s (iw prints Mbit/s with one
 -- decimal, so rate / 1e6 gives back exactly what iw printed).
 -- Plain functions (parsers, pinned by tests):
---   radios(ifnames)  -> { { ifname, ssid, channel, band (5 | 2.4), width, txpower } }  (only interfaces that answer)
+--   radios(ifnames)  -> { { ifname, ssid, channel, band (number), width, txpower } }  (only interfaces that answer)
 --   stations(radios) -> { [mac] = { mac, band, ifname, channel, ssid, rxb, txb, txp, txr, sig,
 --                                    inactive (ms), link_tx, link_rx (Mbit/s), conn (s) } }
 --   parse_info(ifname, text) / parse_stations(radio, text, out[, order])   the parsers alone (tests)
 local sys = require "lookout.sys"
+local U = require "lookout.probes.putil"
 local sh = sys.sh
 
 local M = { DOMAIN = "wifi", SRC = "iw", RETRIES = true }
@@ -25,7 +26,7 @@ function M.parse_info(ifn, o)
   local ch, mhz, w = o:match("channel (%d+) %((%d+) MHz%), width: (%d+)")
   if not ch then return nil end
   return { ifname = ifn, ssid = o:match("ssid ([^\n]+)") or "", channel = tonumber(ch),
-           band = tonumber(mhz) > 4000 and 5 or 2.4, width = tonumber(w),
+           band = tonumber(U.band(mhz)), width = tonumber(w),
            txpower = tonumber(o:match("txpower ([%d%.]+)")) }
 end
 
@@ -54,8 +55,15 @@ function M.parse_stations(r, text, st, order)
       elseif k == "signal" then cur.sig = tonumber(v:match("(%-?%d+)"))
       elseif k == "signal avg" then cur.sigavg = tonumber(v:match("(%-?%d+)"))
       elseif k == "inactive time" then cur.inactive = tonumber(v:match("(%d+)"))
-      elseif k == "tx bitrate" then cur.link_tx = tonumber(v:match("([%d%.]+)")); cur.std = cur.std or (v:find("HE%-") and "ax") or (v:find("VHT%-") and "ac") or nil; cur.nss = tonumber(v:match("NSS (%d+)"))
-      elseif k == "rx bitrate" then cur.link_rx = tonumber(v:match("([%d%.]+)"))
+      elseif k == "tx bitrate" or k == "rx bitrate" then
+        local rate, std, nss = U.parse_bitrate(v)
+        if k == "tx bitrate" then
+          cur.link_tx = rate and rate / 1e6
+          cur.std, cur.nss = std or cur.std, nss or cur.nss
+        else
+          cur.link_rx = rate and rate / 1e6
+          cur.std, cur.nss = cur.std or std, cur.nss or nss
+        end
       elseif k == "connected time" then cur.conn = tonumber(v:match("(%d+)")) end
     end
   end
@@ -120,7 +128,12 @@ end
 function P:stations()
   local st, order, out = {}, {}, {}
   for _, r in ipairs(self.rad) do M.parse_stations(r, sh("iw dev " .. r.ifname .. " station dump"), st, order) end
-  for _, mac in ipairs(order) do out[mac:lower()] = station_of(st[mac]) end
+  for _, mac in ipairs(order) do
+    local e = station_of(st[mac])
+    -- Frozen v2 replay documents omitted the standard for HT-only stations.
+    if sys.replay and e.standard == "n" then e.standard = nil end
+    out[mac:lower()] = e
+  end
   return out
 end
 
@@ -132,7 +145,7 @@ function P:station(mac)
       local mhz = tonumber(inf:match("channel %d+ %((%d+) MHz") or "")
       local st = M.parse_stations({ ifname = ifn, ssid = inf:match("ssid ([^\n]+)") }, "Station " .. mac .. "\n" .. o:gsub("^Station[^\n]*\n", ""), {})[mac]
       local e = station_of(st)
-      e.band = mhz and (mhz > 4000 and "5" or "2.4") or (self.cfg.wifi_band and self.cfg.wifi_band[ifn]) or nil
+      e.band = U.band(mhz) or (self.cfg.wifi_band and self.cfg.wifi_band[ifn]) or nil
       e.ssid = st.ssid
       return e
     end

@@ -502,7 +502,7 @@ function M.new(o)
   -- While a device is routed: `ip route show table 78N` for each slot applied with its device up,
   -- and one `nft list tables`; what is gone is put back by the next V:apply.
   function V:check(now)
-    V.checked = true
+    V.checked = true; V.now_t = now   -- the tick's clock (sys.time() in lookoutd: frozen in replay)
     if #V.conns == 0 then return end
     local A = V.applied
     if next(V.devs) ~= nil then
@@ -602,7 +602,7 @@ function M.new(o)
         -- refused (the table in place, or a blocks-only one, stays: fw_nft.vpn_sync): nothing is
         -- recorded as applied, so the next ticks try again; the page and Health say so
         if not V.failed then io.stderr:write("lookout: vpn: " .. tostring(err) .. "\n") end
-        V.failed = { since = V.failed and V.failed.since or os.time() }
+        V.failed = { since = V.failed and V.failed.since or V.now_t or sys.time() }
         V:guard(false, lans)   -- (the boot guard's own table keeps the "block" devices off the normal connection)
         local exit = false
         for _, c in ipairs(V.conns) do if c.kind == "exit" then exit = true end end

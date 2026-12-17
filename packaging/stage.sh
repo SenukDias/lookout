@@ -39,7 +39,7 @@ if [ "$T" != package ]; then
   EXEC=$(lines | awk '$2 == "755" && $3 != "install.sh" { printf "%s$B/%s", (n++ ? " " : ""), $3 }')
   export EXEC
 fi
-[ $ONLY_EXEC = 1 ] && { echo "$EXEC"; exit 0; }
+[ "$ONLY_EXEC" = 1 ] && { echo "$EXEC"; exit 0; }
 
 hash8() { { md5sum 2>/dev/null || md5; } < "$1" | cut -c1-8; }
 # every *.html: each local script and stylesheet it names gets ?v=<content hash>
@@ -69,7 +69,7 @@ lines | while read -r src m p; do
   case $src in *\?) opt=1; src=${src%?} ;; esac
   f=$REPO/$src; d=$OUT/$p
   if [ ! -e "$f" ]; then
-    [ $opt = 1 ] && continue
+    [ "$opt" = 1 ] && continue
     die "$src is missing"
   fi
   mkdir -p "$(dirname "$d")"
@@ -77,13 +77,13 @@ lines | while read -r src m p; do
     tree|www)
       mkdir -p "$d"; cp -R "$f/." "$d/"
       find "$d" -name '._*' -exec rm -f {} +
-      if [ $m = www ]; then stamp "$d"; fi ;;
+      if [ "$m" = www ]; then stamp "$d"; fi ;;
     644|755)
       case $src in
         *.in) awk -f "$HERE/tarball/render.awk" "$f" > "$d" ;;
         *) cp "$f" "$d" ;;
       esac
-      chmod $m "$d" ;;
+      chmod "$m" "$d" ;;
     *) die "$src: unknown mode $m" ;;
   esac
 done

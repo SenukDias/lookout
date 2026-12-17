@@ -34,10 +34,19 @@ function check(what, got, want) {
 // a fresh module per layout: the Worker caches the layout for five minutes
 let gen = 0;
 async function worker() { return (await import(`../worker/src/index.ts?g=${++gen}`)).default; }
-async function get(w, path, env = {}, auth = true) {
-  const r = await w.fetch(new Request(`https://dash.example.com${path}`, { headers: auth ? { "cf-access-jwt-assertion": TOKEN } : {} }),
+async function raw(w, path, env = {}, auth = true) {
+  return w.fetch(new Request(`https://dash.example.com${path}`, { headers: auth ? { "cf-access-jwt-assertion": TOKEN } : {} }),
     { TURSO_URL: BASE, TURSO_TOKEN: "test-token", ACCESS_TEAM: TEAM, ACCESS_AUD: AUD, ...env });
+}
+async function get(w, path, env = {}, auth = true) {
+  const r = await raw(w, path, env, auth);
   return [r.status, await r.json()];
+}
+// status, cache-control and x-content-type-options of one answer
+async function heads(w, path, env = {}, auth = true) {
+  const r = await raw(w, path, env, auth);
+  await r.arrayBuffer();
+  return [r.status, r.headers.get("cache-control"), r.headers.get("x-content-type-options")];
 }
 
 const schema1 = readFileSync(new URL("../router/schema.sql", import.meta.url), "utf8");
@@ -82,6 +91,30 @@ INSERT INTO days VALUES ('jio1','2026-12-03',1,'{"rx":3}',3);`);
 w = await worker();
 check("one router: used by default", (await get(w, "/lt/hello"))[1].router, "jio1");
 check("placeholder Access settings: 500", (await get(w, "/lt/hello", { ACCESS_TEAM: "your-team.cloudflareaccess.com" }))[0], 500);
+
+// headers: authenticated history and errors are never stored (RFC 9111), and no answer is
+// sniffed as anything but JSON; 405 includes Allow: GET (RFC 9110)
+check("200: no-store, nosniff", await heads(w, "/lt/hello"), [200, "no-store", "nosniff"]);
+check("403: no-store, nosniff", await heads(w, "/lt/hello", {}, false), [403, "no-store", "nosniff"]);
+check("404: no-store", await heads(w, "/lt/nope"), [404, "no-store", "nosniff"]);
+check("400: no-store", await heads(w, "/lt/days?from=yesterday"), [400, "no-store", "nosniff"]);
+const r405 = await w.fetch(new Request("https://dash.example.com/lt/hello", { method: "POST" }),
+  { TURSO_URL: BASE, TURSO_TOKEN: "test-token", ACCESS_TEAM: TEAM, ACCESS_AUD: AUD });
+check("405: no-store, Allow: GET", [r405.status, r405.headers.get("cache-control"), r405.headers.get("allow")], [405, "no-store", "GET"]);
+check("500: no-store", (await heads(w, "/lt/hello", { ACCESS_TEAM: "your-team.cloudflareaccess.com" }))[1], "no-store");
+
+// the database refuses (a wrong token): 502 with a generic message; the details go to the log only
+w = await worker();
+const logged = [], realError = console.error;
+console.error = (...a) => logged.push(a.map(String).join(" "));
+let r502;
+try { r502 = await raw(w, "/lt/hello", { TURSO_TOKEN: "wrong-token" }); } finally { console.error = realError; }
+const t502 = await r502.text();
+check("502 status", r502.status, 502);
+check("502 body is generic", JSON.parse(t502), { error: "upstream error" });
+check("502 leaks nothing of the cause", /turso|401|127\.0\.0\.1|wrong-token/i.test(t502), false);
+check("502: no-store, nosniff", [r502.headers.get("cache-control"), r502.headers.get("x-content-type-options")], ["no-store", "nosniff"]);
+check("502: the cause is logged on the Worker", logged.some(l => /turso 401/.test(l)), true);
 
 console.log(`worker tests: ${n - failed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -118,7 +118,7 @@ const ispGlyph = (s, inSvg) => { const k = ispKey(), a = k && APPS[k];
   return `<svg width="${s}" height="${s}" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${initBg(ispShort())}"/><text x="12" y="16" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${esc(initials(ispShort()))}</text></svg>`; };
 
 /* ---------- device identity ---------- */
-const OUI = { '38:9b:73': 'tcl', 'd8:d6:68': 'tuya', '60:32:b1': 'tplink', '3c:f7:5d': 'airtel' };
+const OUI = { '38:9b:73': 'tcl', 'd8:d6:68': 'tuya', '60:32:b1': 'tplink' };
 const MAKER = { tcl: 'TCL', tuya: 'Tuya', tplink: 'TP-Link' };   // a device with no name is called by its maker
 // hostnames read better with spaces: MacBookPro -> MacBook Pro, Family-room-TV -> Family room TV
 const prettyHost = h => h ? h.replace(/^(MacBook)(Pro|Air)/i, '$1 $2').replace(/^(iPhone|iPad|iMac)(?=[A-Z0-9])/, '$1 ').replace(/[-_]+/g, ' ').trim() : h;
@@ -268,7 +268,9 @@ if (luciCode) {
 
 const SEL_HOLD = 15000; let selAt = 0;   // when the text selection last changed
 let lastStateSig = null, lastStateRendered = false;
-const stateSig = r => r && r.ts ? `${r.ts}|${r.router && r.router.uptime_s || 0}|${r.devices && r.devices.length || 0}|${r.events && r.events.length || 0}|${r.you && r.you.mac || ''}` : '';
+// The API adds the viewer to each response, even when the collector file is unchanged.
+const stateSig = r => r?.ts ? [r.ts, r.router?.uptime_s, r.devices?.length, r.events?.length,
+  r.you?.mac, typeof r.you === 'string' ? r.you : r.you?.ip].join('|') : '';
 const setLive = (bad, txt) => { const l = $('live'); if (l.dataset.s === txt) return; l.dataset.s = txt; l.className = 'pill' + (bad ? ' bad' : ''); l.innerHTML = '<span class="d"></span>' + txt; };
 async function poll(force) {
   if (busy) return; busy = true;
@@ -276,15 +278,18 @@ async function poll(force) {
     const raw = await call('x', 'state');
     const sig = stateSig(raw);
     failCount = 0;
-    // skip model rebuild + DOM repaint when the collector snapshot has not changed since last render
-    if (force || !D || !lastStateRendered || !sig || sig !== lastStateSig) {
+    // Prepare each snapshot once, even if a selection delays its first paint.
+    if (force || !D || !sig || sig !== lastStateSig) {
       D = window.LOOKOUT_MODEL.load(raw); apNote(D.ap); prep();
+      lastStateSig = sig; lastStateRendered = false;
+    }
+    if (!lastStateRendered) {
       // don't wipe text the user is selecting to copy; a selection left behind (15 s untouched, or the tab
       // just came back) no longer holds the page still, or it would never update again
       const s = getSelection();
       const held = !!(s && !s.isCollapsed && $('main').contains(s.anchorNode) && Date.now() - selAt < SEL_HOLD);
       if (!held) render();
-      lastStateSig = sig; lastStateRendered = !held;
+      lastStateRendered = !held;
     }
     setLive(false, 'Live');
   } catch (f) {
@@ -637,7 +642,19 @@ const hclamp = i => Math.max(G.lo, Math.min(G.N - 1, i));
 cv.addEventListener('pointermove', e => { if (!G.N) return; const r = cv.getBoundingClientRect(), f = (e.clientX - r.left - 4) / (G.x1 - 8); hover(f < -.01 || f > 1.02 ? null : hclamp(Math.round(f * (G.N - 1)))); });
 cv.addEventListener('pointerleave', () => hover(null));
 cv.addEventListener('blur', () => hover(null));
-cv.addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowRight: 1, Home: -1e9, End: 1e9 }[e.key]; if (e.key === 'Escape') return hover(null); if (!d || !G.N) return; e.preventDefault(); hover(hclamp((S.hi ?? G.N - 1) + (S.hi == null && d === -1 ? 0 : d))); });
+cv.addEventListener('keydown', e => { const d = { ArrowLeft: -1, ArrowRight: 1, Home: -1e9, End: 1e9 }[e.key]; if (!d || !G.N) return; e.preventDefault(); hover(hclamp((S.hi ?? G.N - 1) + (S.hi == null && d === -1 ? 0 : d))); });
+// Escape dismisses the visible tooltip first, even when focus is elsewhere.
+function dismissTooltip(e) {
+  if (e.key !== 'Escape') return;
+  const plot = S.view === 'perf' && document.querySelector('.pfplot .pftip:not([hidden])');
+  if (!xtip.classList.contains('on') && !plot) return;
+  e.preventDefault(); e.stopPropagation();
+  xtip.classList.remove('on');
+  if (S.hi != null) hover(null);
+  // Performance owns its crosshairs and redraws them from its hover state.
+  if (plot) plot.parentElement.dispatchEvent(new Event('pointerleave'));
+}
+document.addEventListener('keydown', dismissTooltip, true);
 
 /* 3. radios, top devices, top apps */
 const tilesN = (el, max = 10) => Math.max(3, Math.min(max, Math.floor((el.clientWidth + 4) / 74)));
@@ -1272,7 +1289,7 @@ const rid = b => b === '5' ? 5 : b === '6' ? 6 : 2;
 const CH5 = [[36, 40, 44, 48, 52, 56, 60, 64], [100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144], [149, 153, 157, 161, 165]];
 const CH24 = Array.from({ length: 13 }, (_, i) => i + 1);
 const CH6 = [[1, 93], [97, 113], [117, 185], [189, 233]].map(([a, b]) => Array.from({ length: (b - a) / 4 + 1 }, (_, i) => a + 4 * i));
-const chMhz = (b, c) => b === '5' ? 5000 + 5 * c : b === '6' ? 5950 + 5 * c : 2407 + 5 * c;
+const chMhz = (b, c) => b === '5' ? 5000 + 5 * c : b === '6' ? (c === 2 ? 5935 : 5950 + 5 * c) : 2407 + 5 * c;
 function chOn(r) {
   const ch = +r.channel, w = +r.width_mhz || 20;
   if (r.band === '6') { const g = CH6.find(x => x.includes(ch)); if (!g) return [ch]; const n = Math.min(g.length, w / 20), i = Math.floor(g.indexOf(ch) / n) * n; return g.slice(i, i + n); }
@@ -1281,7 +1298,7 @@ function chOn(r) {
   const n = w / 20, i = Math.floor(g.indexOf(ch) / n) * n; return g.slice(i, i + n);
 }
 function chMap(r) {
-  const five = r.band === '5', ch = +r.channel, on = chOn(r), groups = five ? CH5 : r.band === '6' ? CH6 : [CH24], mhz = c => chMhz(r.band, c);
+  const five = r.band === '5', ch = +r.channel, on = chOn(r), groups = five ? CH5 : r.band === '6' ? (ch === 2 ? [[2], ...CH6] : CH6) : [CH24], mhz = c => chMhz(r.band, c);
   const cells = groups.map(g => `<div class="g" style="--n:${g.length}">${g.map(c => { const o = on.includes(c);
     return `<i class="c${o ? ' on' : ''}${o && c === on[0] ? ' f' : ''}${o && c === on[on.length - 1] ? ' l' : ''}${c === ch ? ' pri' : ''}" tabindex="0" data-tip="${esc(`<b>Channel ${c}</b> · ${mhz(c)} MHz<br>${c === ch ? 'Primary channel of this radio' : o ? `In use: part of the ${esc(r.width_mhz)} MHz channel` : 'Not used by this radio'}${five && c >= 52 && c <= 144 ? '<br>Shared with weather radar (DFS)' : ''}`)}"></i>`; }).join('')}</div>`).join('');
   const labs = groups.map(g => `<div class="g" style="--n:${g.length}">${g.map(c => `<span class="${c === ch ? 'pri' : ''}">${c === ch || (five ? [36, 52, 100, 116, 132, 149, 165].includes(c) && Math.abs(c - ch) > 4 : r.band === '6' ? c === g[0] && Math.abs(c - ch) > 8 : true) ? c : ''}</span>`).join('')}</div>`).join('');
@@ -1341,20 +1358,32 @@ function drawRadioCov() {
   const el = $('rCov'), WF = window.LK_WIFI, wd = WF && WF.data(), ins = window.LOOKOUT_KIT;
   if (WF && Date.now() - covAt > 30000) { covAt = Date.now(); WF.load().then(() => { if (D && S.view === 'radios') keep(drawRadioCov); }); }
   const rd = (r, k) => r.r && r.r[k] && r.r[k].sig ? r.r[k] : null;
-  const R = (wd && Array.isArray(wd.rooms) ? wd.rooms : []).filter(r => r && r.n).map(r => ({ n: r.n, a: rd(r, '5'), b: rd(r, '2.4') }));
-  const done = R.filter(r => r.a || r.b), n5 = R.filter(r => r.a).length, good5 = R.filter(r => r.a && r.a.sig >= SIG_GOOD).length, todo = R.length - done.length;
-  const best = r => Math.max(r.a ? r.a.sig : -99, r.b ? r.b.sig : -99), worst = done.filter(r => !(r.a && r.a.sig >= SIG_GOOD)).sort((x, y) => best(x) - best(y))[0];
-  const key = JSON.stringify([!!wd, R, el.clientWidth, el.clientHeight]);
+  const R = (wd && Array.isArray(wd.rooms) ? wd.rooms : []).filter(r => r && r.n).map(r => ({ n: r.n, c: rd(r, '6'), a: rd(r, '5'), b: rd(r, '2.4') }));
+  const has6 = D.radios.some(r => String(r.band) === '6') || R.some(r => r.c);
+  const done = R.filter(r => r.c || r.a || r.b), nFast = R.filter(r => r.c || r.a).length;
+  const goodFast = R.filter(r => (r.c && r.c.sig >= SIG_GOOD) || (r.a && r.a.sig >= SIG_GOOD)).length, todo = R.length - done.length;
+  const best = r => Math.max(r.c ? r.c.sig : -99, r.a ? r.a.sig : -99, r.b ? r.b.sig : -99);
+  const bestFast = r => r.c && (!r.a || r.c.sig >= r.a.sig) ? { r: r.c, nm: '6 GHz' } : r.a ? { r: r.a, nm: '5 GHz' } : null;
+  const worst = done.filter(r => !((r.c && r.c.sig >= SIG_GOOD) || (r.a && r.a.sig >= SIG_GOOD))).sort((x, y) => best(x) - best(y))[0];
+  const wf = worst && bestFast(worst);
+  const key = JSON.stringify([!!wd, has6, R, el.clientWidth, el.clientHeight]);
   if (el.__k === key) return; el.__k = key;
-  el.innerHTML = `<div class="th"><h2>Coverage by room</h2>${done.length ? `<span class="note" tabindex="0" data-tip="Blue is 5 GHz (faster), orange is 2.4 GHz (reaches further). The dashed line is ${dbm(SIG_GOOD)} dBm: above it is good for video calls.">${plural(done.length, 'room')} measured${todo ? `, ${todo} to go` : ''}</span>` : ''}</div>
-    ${done.length && ins ? `<div class="xstat"><div class="xbig">${good5} of ${n5}</div><div class="sub">${n5 === 1 ? 'room gets' : 'rooms get'} a good 5 GHz signal</div></div>
+  el.innerHTML = `<div class="th"><h2>Coverage by room</h2>${done.length ? `<span class="note" tabindex="0" data-tip="${has6 ? 'Green is 6 GHz, blue is 5 GHz (faster), orange is 2.4 GHz (reaches further).' : 'Blue is 5 GHz (faster), orange is 2.4 GHz (reaches further).'} The dashed line is ${dbm(SIG_GOOD)} dBm: above it is good for video calls.">${plural(done.length, 'room')} measured${todo ? `, ${todo} to go` : ''}</span>` : ''}</div>
+    ${done.length && ins ? `<div class="xstat"><div class="xbig">${nFast ? `${goodFast} of ${nFast}` : done.length}</div><div class="sub">${nFast ? `${nFast === 1 ? 'room gets' : 'rooms get'} a good ${has6 ? '5 or 6 GHz' : '5 GHz'} signal` : `${done.length === 1 ? 'room measured' : 'rooms measured'} on 2.4 GHz only`}</div></div>
       <div class="pcols rooms fill" id="rRooms"></div>
-      ${worst ? `<div class="inset xr">${ins.si(worst.a && worst.a.sig < -75 && !(worst.b && worst.b.sig >= SIG_GOOD) ? 'drop' : 'slow', 18)}<div><b>${esc(worst.n)}</b><small>${worst.a ? `5 GHz is weak here, ${dbm(worst.a.sig)} dBm` : `Only measured on 2.4 GHz, ${dbm(worst.b.sig)} dBm`}${worst.b && worst.b.sig >= SIG_GOOD ? `. 2.4 GHz is steadier at ${dbm(worst.b.sig)} dBm.` : '.'}</small></div></div>` : ''}`
+      ${worst ? `<div class="inset xr">${ins.si((wf && wf.r.sig < -75) && !(worst.b && worst.b.sig >= SIG_GOOD) ? 'drop' : 'slow', 18)}<div><b>${esc(worst.n)}</b><small>${wf ? `${wf.nm} is weak here, ${dbm(wf.r.sig)} dBm` : `Only measured on 2.4 GHz, ${dbm(worst.b.sig)} dBm`}${worst.b && worst.b.sig >= SIG_GOOD ? `. 2.4 GHz is steadier at ${dbm(worst.b.sig)} dBm.` : '.'}</small></div></div>` : ''}`
     : `<div class="wait" style="flex:1; align-content:center">${wd ? `<div class="xbig">${R.length ? 'Nothing measured yet' : 'No rooms yet'}</div>` : ''}<div class="sub">Walk to each room with your phone and the ${BOX()} records how strongly it hears it. You get a bar per room and advice for the weak ones.</div></div>`}
     <button class="btn2 end" data-go="wifi">Measure coverage by room</button>`;
-  if (done.length) ins.pcols($('rRooms'), R.map(r => { const k2 = r.a && r.a.sig >= SIG_GOOD ? 'ok' : best(r) >= SIG_GOOD ? 'slow' : (r.a || r.b) ? sigSt(best(r))[0] : 'off';
-    return { pair: [{ v: r.a ? sigPos(r.a.sig) : null, c: 'var(--cat-1)' }, { v: r.b ? sigPos(r.b.sig) : null, c: 'var(--cat-2)' }], ico: ins.si(k2, 14), lb: esc(r.n),
-      tip: `<b>${esc(r.n)}</b><br>5 GHz ${r.a ? `${dbm(r.a.sig)} dBm, ${sigSt(r.a.sig)[1]}${r.a.link ? `, ${esc(r.a.link)} Mbps` : ''}${r.a.rt != null ? `, ${esc(r.a.rt)}% resent` : ''}` : 'not measured'}<br>2.4 GHz ${r.b ? `${dbm(r.b.sig)} dBm, ${sigSt(r.b.sig)[1]}` : 'not measured'}` }; }), { thr: sigPos(SIG_GOOD), thrLb: dbm(SIG_GOOD) });
+  if (done.length) ins.pcols($('rRooms'), R.map(r => {
+    const fastOk = (r.c && r.c.sig >= SIG_GOOD) || (r.a && r.a.sig >= SIG_GOOD);
+    const k2 = fastOk ? 'ok' : best(r) >= SIG_GOOD ? 'slow' : (r.c || r.a || r.b) ? sigSt(best(r))[0] : 'off';
+    const pair = has6
+      ? [{ v: r.c ? sigPos(r.c.sig) : null, c: 'var(--cat-3)' }, { v: r.a ? sigPos(r.a.sig) : null, c: 'var(--cat-1)' }, { v: r.b ? sigPos(r.b.sig) : null, c: 'var(--cat-2)' }]
+      : [{ v: r.a ? sigPos(r.a.sig) : null, c: 'var(--cat-1)' }, { v: r.b ? sigPos(r.b.sig) : null, c: 'var(--cat-2)' }];
+    const line = (lbl, x) => `${lbl} ${x ? `${dbm(x.sig)} dBm, ${sigSt(x.sig)[1]}${x.link ? `, ${esc(x.link)} Mbps` : ''}${x.rt != null ? `, ${esc(x.rt)}% resent` : ''}` : 'not measured'}`;
+    return { pair, ico: ins.si(k2, 14), lb: esc(r.n),
+      tip: `<b>${esc(r.n)}</b>${has6 ? `<br>${line('6 GHz', r.c)}` : ''}<br>${line('5 GHz', r.a)}<br>${line('2.4 GHz', r.b)}` };
+  }), { thr: sigPos(SIG_GOOD), thrLb: dbm(SIG_GOOD) });
 }
 /* the access points that share their devices: each one's radios (channel, width, how busy the channel is, how many
    devices); one whose list failed says why in one line. The devices themselves are in the table below, by access point. */

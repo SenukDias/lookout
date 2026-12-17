@@ -7,6 +7,9 @@
 --   setup{ own = {NAME = dir}, replay = dir|nil, trace = path|nil, clock = s|nil }   at startup
 --   add_own(name, dir)                     another real dir (a data dir outside the base)
 --   now() time() date(fmt, t) sleep(s)     clock (frozen and advanced by sleep() in replay)
+--   mono()                                 seconds since boot (/proc/uptime): never jumps when NTP sets
+--                                          the wall clock, so timeouts and deadlines use it
+--   shquote(s)                             s as one POSIX shell word, in single quotes
 --   readf(p) writef(p, d) appendf(p, d) open(p, mode) touch(p) exists(p) remove(p) rename(a, b)
 --   stat(p) lstat(p) age(p) ls(dir) dirkb(dir) mkdir(dir, ...) statvfs(p)
 --   sh(cmd) run(cmd) exec(cmd)            sh appends 2>/dev/null; run does not
@@ -91,6 +94,22 @@ function M.now()
   local s, us = nixio.gettimeofday(); return s + us / 1e6
 end
 function M.time() if R then return R.time() end; return os.time() end
+-- monotonic seconds (since boot) for deadlines: a router without a clock battery boots in 1970
+-- and NTP moves the wall clock by decades, which would end a now()-based wait at once or never.
+-- Once /proc/uptime has succeeded, a transient read error holds the last reading instead of
+-- switching clock domains to epoch time.
+local last_mono = nil
+function M.mono()
+  if R then return R.now() end
+  local f = io_open("/proc/uptime", "r")
+  if f then
+    local up = tonumber((f:read("*l") or ""):match("^%s*([%d%.]+)") or "")
+    f:close()
+    if up then last_mono = up; return up end
+  end
+  if last_mono then return last_mono end
+  return M.now()
+end
 -- os.date with the (possibly frozen) clock; os.time(table) is plain arithmetic and stays os.time
 function M.date(fmt, t) return os.date(fmt, t or M.time()) end
 function M.mktime(tbl) return os.time(tbl) end
@@ -98,6 +117,9 @@ function M.sleep(s)
   if R then return R.sleep(s) end
   nixio.nanosleep(math.floor(s), math.floor((s % 1) * 1e9))
 end
+
+-- one POSIX shell word: the whole string in single quotes, each ' written as '\''
+function M.shquote(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
 
 ------------------------------------------------------------------ files
 local function account(p, n)
@@ -127,15 +149,20 @@ function M.writef(p, d)
   local t = p .. ".tmp"; local f = io_open(t, "w"); if not f then return false end
   f:write(d); f:close(); os.rename(t, p); account(p, #d); return true
 end
--- a file only its owner may read (keys, the setup code): created empty with umask 077 first, so
--- the content is never readable by others, not even briefly; then written and renamed in place
+-- a file only its owner may read (keys, tokens, the setup code): created exclusively with mode
+-- 0600 via nixio (no shell fork, never readable under umask 022), written, closed, and renamed.
 function M.writef_private(p, d)
   p = rd(p)
   if not own(p) then R.note("write-refused", p); return false end
-  local t = p .. ".tmp"
-  os_execute("umask 077 && rm -f '" .. t:gsub("'", "'\\''") .. "' && : > '" .. t:gsub("'", "'\\''") .. "'")
-  local f = io_open(t, "w"); if not f then return false end
-  f:write(d); f:close(); os.rename(t, p); account(p, #d); return true
+  local t = p .. ".tmp." .. tostring(nixio.getpid())
+  fs.unlink(t)
+  local fd = nixio.open(t, nixio.open_flags("wronly", "creat", "excl"), "0600")
+  if not fd then return false end
+  local ok = fd:writeall(d)
+  local cok = fd:close()
+  if not ok or not cok then fs.unlink(t); return false end
+  if not os.rename(t, p) then fs.unlink(t); return false end
+  account(p, #d); return true
 end
 function M.appendf(p, d)
   p = rd(p)
@@ -179,7 +206,15 @@ function M.dirkb(p)
   end
   walk(p); return math.floor(tot / 1024)
 end
-function M.mkdir(...) local l = {}; for i, d in ipairs({ ... }) do l[i] = rd(d) end; return M.exec("mkdir -p " .. table.concat(l, " ")) end
+-- mkdir -p for each dir (redirected like every path). Live: nixio's mkdirr, no shell (a name with a
+-- space or a quote stays one name) and no fork; replay keeps the `mkdir -p <dirs>` exec the traces hold.
+function M.mkdir(...)
+  local l = {}; for i, d in ipairs({ ... }) do l[i] = rd(d) end
+  if R then return M.exec("mkdir -p " .. table.concat(l, " ")) end
+  local ok = true
+  for _, d in ipairs(l) do if d ~= "" and not fs.mkdirr(d) then ok = false end end
+  return ok
+end
 -- file system size of the mount holding p: { total, used, free } in bytes (free = available to
 -- non-root, as df shows it), nil if p cannot be examined. Replay answers from `df -k <p>`.
 function M.statvfs(p)
@@ -212,7 +247,7 @@ end
 -- command output like run(c), but the command (and whatever it started) is killed after
 -- `secs` seconds; returns the output so far and "timeout". No `timeout` binary: vendor busybox
 -- builds lack it. Used for network commands that could otherwise hang the caller.
-function M.run_for(c, secs)
+function M.run_for(c, secs, max_bytes)
   if R then return R.sh(c) end
   local r, w = nixio.pipe()
   if not r then return M.run(c) end
@@ -225,15 +260,17 @@ function M.run_for(c, secs)
   end
   w:close()
   if not pid then r:close(); return "", "fork" end
-  local parts, why, deadline = {}, nil, M.now() + secs
+  local parts, got, why, deadline = {}, 0, nil, M.mono() + secs
   local ev = nixio.poll_flags("in", "hup", "err")
   while true do
-    local left = deadline - M.now()
+    local left = deadline - M.mono()
     if left <= 0 then why = "timeout"; nixio.kill(-pid, 9); nixio.kill(pid, 9); break end
     local n = nixio.poll({ { fd = r, events = ev } }, math.max(1, math.floor(left * 1000)))
     if n and n > 0 then
       local d = r:read(8192)
       if not d or d == "" then break end
+      got = got + #d
+      if max_bytes and got > max_bytes then why = "too_large"; nixio.kill(-pid, 9); nixio.kill(pid, 9); parts = {}; break end
       parts[#parts + 1] = d
     end
   end
@@ -335,64 +372,165 @@ function M.ubus(obj, method, args)
   local ok, v = pcall(jsonc.parse, out)
   return ok and v or nil
 end
-function M.uci_show(config) return M.sh("uci -q show " .. config) end
+-- a plain config name stays as it is (the replay fixtures are named by the command line)
+function M.uci_show(config)
+  config = tostring(config)
+  return M.sh("uci -q show " .. (config:match("^[%w_%-]+$") and config or M.shquote(config)))
+end
 
 ------------------------------------------------------------------ http (plain, local services)
--- http(url, { method, headers = { [name] = value }, body, timeout }) -> status, body, headers
+-- http(url, { method, headers = { [name] = value }, body, timeout, max_bytes }) -> status, body, headers
 --   or nil, reason. http:// only; the body is read to the end (Connection: close), chunked
 --   transfer encoding is decoded. Replay answers from <fixture>/http/<mangled "METHOD url">
 --   (the response body; status 200) and refuses everything else.
+--   A CR, LF or NUL in the url, the method or a header is refused before anything is sent
+--   ("bad_url" | "bad_header": one request can never be split into two), and an answer longer
+--   than max_bytes (default 512 KB) is dropped ("too_large") rather than held in the router's RAM.
+M.HTTP_MAX = 524288
+local HTTP_HDR_MAX = 16384
+local TCHAR = "^[!#$%%&'*+%-.^_`|~%w]+$"
+-- strict chunked transfer decoding (RFC 9112 section 7.1): valid hex size (<= 7 hex digits for
+-- OpenWrt lnum safety), optional chunk extensions, exact payload + CRLF, and a terminating 0 chunk
+-- with validated trailers and no trailing bytes. Malformed or truncated input returns nil, "bad_chunk".
 local function dechunk(b)
-  local out, i = {}, 1
-  while true do
-    local hex, e = b:match("^(%x+)[^\r\n]*\r\n()", i)
-    if not hex then break end
+  local out, i, len = {}, 1, #b
+  while i <= len do
+    local hex, ext, e = b:match("^(%x+)([^\r\n]*)\r\n()", i)
+    if not hex or #hex > 7 then return nil, "bad_chunk" end
+    if ext ~= "" and not ext:match("^[ \t]*;") then return nil, "bad_chunk" end
     local n = tonumber(hex, 16)
-    if n == 0 then break end
-    out[#out + 1] = b:sub(e, e + n - 1); i = e + n + 2
+    if not n then return nil, "bad_chunk" end
+    if n == 0 then
+      while true do
+        if b:sub(e, e + 1) == "\r\n" then
+          if e + 2 <= len then return nil, "bad_chunk" end
+          return table.concat(out)
+        end
+        local line, ne = b:match("^([^\r\n]+)\r\n()", e)
+        if not line then return nil, "bad_chunk" end
+        local tk = line:match("^([^:]+):")
+        if not tk or not tk:match(TCHAR) then return nil, "bad_chunk" end
+        e = ne
+      end
+    end
+    if e + n + 1 > len then return nil, "bad_chunk" end
+    if b:sub(e + n, e + n + 1) ~= "\r\n" then return nil, "bad_chunk" end
+    out[#out + 1] = b:sub(e, e + n - 1)
+    i = e + n + 2
   end
-  return table.concat(out)
+  return nil, "bad_chunk"
 end
+M._dechunk = dechunk   -- tests
+
+-- shared RFC 9112 HTTP/1.x response parser (used by sys.http and sync/libsql.lua)
+local function parse_http(raw, max_bytes)
+  raw = raw or ""
+  local sep = raw:find("\r\n\r\n", 1, true)
+  if not sep then return nil, raw == "" and "no_answer" or "bad_answer" end
+  local head, body = raw:sub(1, sep - 1), raw:sub(sep + 4)
+  local eol = head:find("\r\n", 1, true)
+  local first = eol and head:sub(1, eol - 1) or head
+  local code = first:match("^HTTP/1%.[01] (%d%d%d)$") or first:match("^HTTP/1%.[01] (%d%d%d)[ \t][^\r\n]*$")
+  local status = tonumber(code or "")
+  if not status then return nil, "bad_answer" end
+  local hdr, te_list = {}, {}
+  if eol then
+    local pos, hlen = eol + 2, #head
+    while pos <= hlen do
+      local nxt = head:find("\r\n", pos, true)
+      local line = nxt and head:sub(pos, nxt - 1) or head:sub(pos)
+      local k, v = line:match("^([^:]+):[ \t]*(.-)[ \t]*$")
+      if not k or not k:match(TCHAR) then return nil, "bad_answer" end
+      k = k:lower()
+      if k == "content-length" then
+        if hdr[k] ~= nil then return nil, "bad_answer" end
+        hdr[k] = v
+      elseif k == "transfer-encoding" then
+        for tok in v:gmatch("[^,]+") do
+          local t = tok:match("^[ \t]*(.-)[ \t]*$"):lower()
+          if t ~= "" then te_list[#te_list + 1] = t end
+        end
+        hdr[k] = hdr[k] and (hdr[k] .. ", " .. v) or v
+      else
+        hdr[k] = hdr[k] and (hdr[k] .. ", " .. v) or v
+      end
+      if not nxt then break end
+      pos = nxt + 2
+    end
+  end
+  if #te_list > 0 and hdr["content-length"] ~= nil then return nil, "bad_answer" end
+  if #te_list > 0 then
+    if #te_list ~= 1 or te_list[1] ~= "chunked" then return nil, "bad_answer" end
+    local dec, why = dechunk(body)
+    if not dec then return nil, why end
+    body = dec
+  elseif hdr["content-length"] ~= nil then
+    local cl_s = hdr["content-length"]:match("^(%d+)$")
+    local cl = tonumber(cl_s or "")
+    if not cl then return nil, "bad_answer" end
+    if #body < cl then return nil, "truncated" end
+    if #body > cl then return nil, "bad_answer" end
+  end
+  if max_bytes and #body > max_bytes then return nil, "too_large" end
+  return status, body, hdr
+end
+M._parse_http = parse_http
+
+local BAD = "[\r\n%z]"
 function M.http(url, o)
   o = o or {}
   local method = o.method or (o.body and "POST" or "GET")
-  local host, port, path = tostring(url):match("^http://([%w%.%-]+):?(%d*)(/?.*)$")
-  if not host and tostring(url):match("^http://%[") then host, port, path = url:match("^http://%[([%x:]+)%]:?(%d*)(/?.*)$") end
+  url = tostring(url)
+  if url:find(BAD) or tostring(method):find(BAD) then return nil, "bad_url" end
+  local host, port, path = url:match("^http://([%w%.%-]+):?(%d*)(/?.*)$")
+  if not host and url:match("^http://%[") then host, port, path = url:match("^http://%[([%x:%.]+)%]:?(%d*)(/?.*)$") end
   if not host then return nil, "bad_url" end
+  local portn = port ~= "" and tonumber(port) or 80
+  if not portn or portn < 1 or portn > 65535 then return nil, "bad_url" end
   if path == "" then path = "/" end
+  for k, v in pairs(o.headers or {}) do
+    if tostring(k):find(BAD) or tostring(k):find(":", 1, true) or tostring(v):find(BAD) then return nil, "bad_header" end
+  end
+  local max = o.max_bytes or M.HTTP_MAX
   if R then
     local p = R.http(method, url, o.body)
     if not p then return nil, "refused" end
-    local f = io_open(p, "rb"); local d = f and f:read("*a") or ""; if f then f:close() end
+    local f = io_open(p, "rb"); local d = f and f:read(max + 1) or ""; if f then f:close() end
+    if #d > max then return nil, "too_large" end
     return 200, d, {}
   end
-  local s = nixio.socket(host:find(":") and "inet6" or "inet", "stream")
+  local v6 = host:find(":", 1, true) ~= nil
+  local s = nixio.socket(v6 and "inet6" or "inet", "stream")
   if not s then return nil, "socket" end
   local to = o.timeout or 5
+  local deadline = M.mono() + to
   s:setopt("socket", "rcvtimeo", to); s:setopt("socket", "sndtimeo", to)
-  local ok = s:connect(host, tonumber(port) or 80)
+  local ok = s:connect(host, portn)
   if not ok then s:close(); return nil, "refused" end
-  local h = { method .. " " .. path .. " HTTP/1.1", "Host: " .. host .. (port ~= "" and (":" .. port) or ""), "Connection: close",
+  local hhost = v6 and ("[" .. host .. "]") or host
+  local h = { method .. " " .. path .. " HTTP/1.1", "Host: " .. hhost .. (port ~= "" and (":" .. port) or ""), "Connection: close",
               "User-Agent: lookout" }
   for k, v in pairs(o.headers or {}) do h[#h + 1] = k .. ": " .. v end
   if o.body then h[#h + 1] = "Content-Length: " .. #o.body end
   local req = table.concat(h, "\r\n") .. "\r\n\r\n" .. (o.body or "")
   if not s:writeall(req) then s:close(); return nil, "send" end
-  local parts = {}
+  local parts, got, wire_max = {}, 0, max + HTTP_HDR_MAX
   while true do
-    local d = s:read(8192)
-    if not d or d == "" then break end
+    local rem = deadline - M.mono()
+    if rem <= 0 then s:close(); return nil, "timeout" end
+    s:setopt("socket", "rcvtimeo", math.max(1, math.ceil(rem)))
+    local d, err = s:read(8192)
+    if not d then
+      s:close()
+      return nil, (err == nixio.const.EAGAIN or err == nixio.const.EWOULDBLOCK) and "timeout" or "read"
+    end
+    if d == "" then break end
+    got = got + #d
+    if got > wire_max then s:close(); return nil, "too_large" end
     parts[#parts + 1] = d
   end
   s:close()
-  local raw = table.concat(parts)
-  local head, body = raw:match("^(.-)\r\n\r\n(.*)$")
-  if not head then return nil, raw == "" and "no_answer" or "bad_answer" end
-  local status = tonumber(head:match("^HTTP/%d%.%d (%d+)") or "")
-  local hdr = {}
-  for k, v in head:gmatch("\n([^:\r\n]+):%s*([^\r\n]*)") do hdr[k:lower()] = v end
-  if (hdr["transfer-encoding"] or ""):lower():find("chunked", 1, true) then body = dechunk(body) end
-  return status, body, hdr
+  return parse_http(table.concat(parts), max)
 end
 
 -- ask(host, port, text, { wait = s, max = bytes }) -> what came back (at most max bytes) | nil, why
@@ -416,15 +554,15 @@ function M.ask(host, port, text, o)
     if err and err ~= 0 then s:close(); return nil, "refused" end
   end
   if not text then s:close(); return "" end
-  local sent, at = 0, M.now()
+  local sent, at = 0, M.mono()
   while sent < #text do
     local n = s:send(text:sub(sent + 1))
     if n and n > 0 then sent = sent + n
-    elseif M.now() - at > wait then s:close(); return nil, "timeout"
+    elseif M.mono() - at > wait then s:close(); return nil, "timeout"
     else nixio.poll({ { fd = s, events = nixio.poll_flags("out") } }, 100) end
   end
-  local parts, got, deadline = {}, 0, M.now() + wait
-  while got < max and M.now() < deadline do
+  local parts, got, deadline = {}, 0, M.mono() + wait
+  while got < max and M.mono() < deadline do
     local r = nixio.poll({ { fd = s, events = nixio.poll_flags("in", "hup", "err") } }, 100)
     if r and r > 0 then
       local d = s:recv(math.min(4096, max - got))
@@ -433,7 +571,7 @@ function M.ask(host, port, text, o)
     end
   end
   s:close()
-  if got == 0 and M.now() >= deadline then return nil, "timeout" end
+  if got == 0 and M.mono() >= deadline then return nil, "timeout" end
   return table.concat(parts)
 end
 

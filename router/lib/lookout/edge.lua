@@ -20,6 +20,13 @@
 --   same(a, b) -> bool                 compare a secret without stopping at the first difference
 --   cookie(name, value, age, secure) -> a Set-Cookie value (HttpOnly, SameSite=Strict, Path=/; the
 --                                      value percent-encoded, as req.cookie decodes it)
+--   cookies(header, name) -> value     one cookie from a Cookie header (RFC 6265 section 5.4: pairs
+--                                      split on ";", the name matched exactly), percent-decoded
+--   add_header(hdr, key, value)        a request header into hdr (lower-case key); a repeated one
+--                                      is joined (RFC 9110 section 5.3: ", "; Cookie: "; ")
+--   ip4_hex(hex, le) -> "a.b.c.d"      an address as /proc/net/tcp prints it (host byte order;
+--                                      le: the CPU is little-endian, default LE below)
+--   LE                                 this CPU is little-endian (from Lua's bytecode header)
 local M = {}
 
 M.MAX_BODY = 16384
@@ -40,6 +47,50 @@ local function pct(s) return (tostring(s):gsub("[^%w%-%._~]", function(c) return
 function M.cookie(name, value, age, secure)
   return name .. "=" .. pct(value) .. "; Path=/" .. (age and ("; Max-Age=" .. age) or "") .. "; HttpOnly; SameSite=Strict" .. (secure and "; Secure" or "")
 end
+
+-- the value of cookie `name` in a Cookie header, or nil. Linear O(n) scan per RFC 6265 section 5.4:
+-- pairs split on ";", first "=" splits name and value, SP/HTAB trimmed, whole name matched exactly.
+local function trim_ows(s)
+  local i, j = 1, #s
+  while i <= j do local b = s:byte(i); if b ~= 32 and b ~= 9 then break end; i = i + 1 end
+  while j >= i do local b = s:byte(j); if b ~= 32 and b ~= 9 then break end; j = j - 1 end
+  return s:sub(i, j)
+end
+
+function M.cookies(header, name)
+  if type(header) ~= "string" or type(name) ~= "string" or name == "" then return nil end
+  local pos, len = 1, #header
+  while pos <= len do
+    local semi = header:find(";", pos, true) or (len + 1)
+    local pair = header:sub(pos, semi - 1)
+    local eq = pair:find("=", 1, true)
+    if eq then
+      local k = trim_ows(pair:sub(1, eq - 1))
+      if k == name then
+        local v = trim_ows(pair:sub(eq + 1))
+        if #v >= 2 and v:byte(1) == 34 and v:byte(#v) == 34 then v = v:sub(2, -2) end
+        if v ~= "" then return unpct(v) end   -- an empty value is no cookie (a cleared one)
+      end
+    end
+    pos = semi + 1
+  end
+  return nil
+end
+
+local SINGLETON = { ["content-length"] = true, host = true, authorization = true, ["content-type"] = true }
+function M.add_header(hdr, k, v)
+  k = k:lower()
+  local old = hdr[k]
+  if old == nil then hdr[k] = v
+  elseif SINGLETON[k] then return nil, "duplicate"
+  elseif k == "cookie" then hdr[k] = old .. "; " .. v
+  else hdr[k] = old .. ", " .. v end
+  return hdr
+end
+
+local U = require "lookout.util"
+M.LE = U.LE
+M.ip4_hex = U.ip4_hex
 
 -- uhttpd runs www/api/x, www/api/setup and www/api/remote; the last two get PATH_INFO=/<name>
 local ROUTES = { ["/api/x"] = "x", ["/api/setup"] = "setup", ["/api/remote"] = "remote" }
@@ -64,10 +115,7 @@ function M.request(getenv, read)
     local v = ("&" .. query):match("&" .. k .. "=([^&]*)")
     return v and unpct(v:gsub("+", " "))
   end
-  function req.cookie(k)
-    local v = cookies:match("%f[%w_]" .. k .. "=([^;%s]+)")
-    return v and unpct(v)
-  end
+  function req.cookie(k) return M.cookies(cookies, k) end
   if req.method == "POST" and req.length > 0 and req.length <= M.MAX_BODY then
     req.raw_body = read(req.length) or ""
     local ok, v = pcall(require("lookout.sys").json.parse, req.raw_body)

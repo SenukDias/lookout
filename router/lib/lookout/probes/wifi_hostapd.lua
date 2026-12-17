@@ -25,15 +25,6 @@ local U = require "lookout.probes.putil"
 local M = { DOMAIN = "wifi", SRC = "hostapd+iw", RETRIES = true, TTL = 30 }
 
 ------------------------------------------------------------------ parsers
--- "866.7 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 2" -> bits/s, standard, nss
-local function bitrate(v)
-  local r = tonumber((v or ""):match("^([%d%.]+)"))
-  local std = v:find("EHT%-MCS") and "be" or v:find("HE%-MCS") and "ax" or v:find("VHT%-MCS") and "ac" or v:find("^[%d%.]+ MBit/s MCS") and "n" or nil
-  local nss = tonumber(v:match("NSS (%d+)"))
-  if not nss and std == "n" then local mcs = tonumber(v:match("MCS (%d+)")); nss = mcs and (math.floor(mcs / 8) + 1) end
-  return r and math.floor(r * 1e6 + 0.5) or nil, std, nss
-end
-
 -- `iw dev <if> station dump` -> { [mac] = {...} } with the section 4 field names
 function M.parse_iw_stations(text)
   local st, cur = {}, nil
@@ -52,8 +43,8 @@ function M.parse_iw_stations(text)
       elseif k == "signal avg" then cur.signal_avg = tonumber(v:match("^(%-?%d+)"))
       elseif k == "inactive time" then cur.inactive_ms = tonumber(v:match("(%d+)"))
       elseif k == "connected time" then cur.connected_s = tonumber(v:match("(%d+)"))
-      elseif k == "tx bitrate" then local r, s, n = bitrate(v); cur.tx_rate = r; cur.standard = s or cur.standard; cur.nss = n or cur.nss
-      elseif k == "rx bitrate" then local r, s, n = bitrate(v); cur.rx_rate = r; cur.standard = cur.standard or s; cur.nss = cur.nss or n end
+      elseif k == "tx bitrate" then local r, s, n = U.parse_bitrate(v); cur.tx_rate = r; cur.standard = s or cur.standard; cur.nss = n or cur.nss
+      elseif k == "rx bitrate" then local r, s, n = U.parse_bitrate(v); cur.rx_rate = r; cur.standard = cur.standard or s; cur.nss = cur.nss or n end
     end
   end
   return st

@@ -14,6 +14,8 @@
 #     Cloudflare account id, zone id, Access AUD tag or token (long hex strings, account_id)
 #  6. no dev script defaults to a real device's address, MAC or id (a radio's MAC can be looked up
 #     to a street address): they come from the environment or an untracked file (dev/real-ap.env)
+#  7. the shell scripts that ship or build (router/*.sh, build.sh, install.sh, packaging/stage.sh)
+#     parse: sh -n
 set -u
 cd "$(dirname "$0")/.."
 rc=0
@@ -61,6 +63,11 @@ hits="$hits$(files 'worker/*' | grep -vE '(package-lock\.json|README\.md)$' |
 hits=$(files 'dev/*.sh' | grep -v '^dev/check-names\.sh$' |
   while read -r f; do grep -nE '\$\{[A-Z_]*(MAC|ADDR|AP_ID)[A-Z_]*:-[^}]' "$f" | sed "s|^|$f:|"; done)
 [ -z "$hits" ] || report "a real device's address, MAC or id as a default in a dev script (read it from the environment or an untracked file)" "$hits"
+
+hits=$(for f in router/*.sh build.sh install.sh packaging/stage.sh; do
+  [ -f "$f" ] || continue
+  e=$(sh -n "$f" 2>&1) || printf '%s: %s\n' "$f" "${e:-syntax error}"; done)
+[ -z "$hits" ] || report "shell syntax errors (sh -n)" "$hits"
 
 [ $rc = 0 ] && echo "check-names: ok"
 exit $rc

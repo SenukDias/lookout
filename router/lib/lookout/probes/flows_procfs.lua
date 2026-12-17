@@ -103,8 +103,11 @@ function P:offload()
     o.software = u:match("%.flow_offloading='1'") ~= nil
     o.hardware = u:match("%.flow_offloading_hw='1'") ~= nil
   end
-  local w = readf("/sys/module/mt7915e/parameters/wed_enable")
-  if w then o.wed = w:match("^[Y1]") ~= nil end
+  for _, mod in ipairs({ "mt7915e", "mt7996e" }) do
+    local w = readf("/sys/module/" .. mod .. "/parameters/wed_enable")
+    if w and w:match("^%s*[Y1]") then o.wed = true; break end
+    if w and w:match("^%s*[N0]") then o.wed = false end
+  end
   if self.cfg.quirks and self.cfg.quirks.flow_bytes == false and o.hardware == nil then o.hardware = true end
   return o
 end

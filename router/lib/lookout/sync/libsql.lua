@@ -72,23 +72,27 @@ function M.conf(cfg)
 end
 
 M.TIMEOUT_S = 30   -- one request; the collector waits for sync_test and the upgrade
+M.MAX_BYTES = 4 * 1024 * 1024   -- history() can ask a self-hosted libSQL for up to 400 days of JSON
+
+local function ca_arg()
+  if sys.exists("/etc/ssl/certs/ca-certificates.crt") then return "-CAfile /etc/ssl/certs/ca-certificates.crt" end
+  if sys.exists("/etc/ssl/cert.pem") then return "-CAfile /etc/ssl/cert.pem" end
+  return "-CApath /etc/ssl/certs"
+end
 
 local function parse_http(raw)
-  local head, body = (raw or ""):match("^(.-)\r\n\r\n(.*)$")
-  if not head then return nil, "no_answer" end
-  local status = tonumber(head:match("^HTTP/%d%.?%d? (%d+)") or "")
-  if head:lower():find("transfer%-encoding:%s*chunked") then
-    local out, i = {}, 1
-    while true do
-      local hex, e = body:match("^(%x+)[^\r\n]*\r\n()", i)
-      if not hex or tonumber(hex, 16) == 0 then break end
-      local n = tonumber(hex, 16); out[#out + 1] = body:sub(e, e + n - 1); i = e + n + 2
-    end
-    body = table.concat(out)
-  end
+  local status, body = sys._parse_http(raw, M.MAX_BYTES)
+  if not status then return nil, body end
   return status, body
 end
 M.parse_http = parse_http
+
+local function is_ip4(h)
+  local a, b, c, d = h:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+  if not a then return false end
+  a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+  return a <= 255 and b <= 255 and c <= 255 and d <= 255
+end
 
 function M.post(c, req)
   local body = json.stringify(req)
@@ -96,23 +100,35 @@ function M.post(c, req)
   if c.url:match("^http://") then
     local h = { ["Content-Type"] = "application/json" }
     if c.token and c.token ~= "" then h.Authorization = "Bearer " .. c.token end
-    status, resp = sys.http(c.url .. "/v2/pipeline", { method = "POST", headers = h, body = body, timeout = 30 })
+    status, resp = sys.http(c.url .. "/v2/pipeline", { method = "POST", headers = h, body = body, timeout = 30, max_bytes = M.MAX_BYTES })
     if not status then return nil, resp end
   else
     local host, port, prefix = c.url:match("^https://([%w%.%-]+):?(%d*)(/?[^%s]*)$")
+    local v6 = false
+    if not host and c.url:match("^https://%[") then
+      host, port, prefix = c.url:match("^https://%[([%x:%.]+)%]:?(%d*)(/?[^%s]*)$")
+      v6 = host ~= nil
+    end
     if not host then return nil, "bad_url" end
-    port = tonumber(port) or 443
+    local portn = port ~= "" and tonumber(port) or 443
+    if not portn or portn < 1 or portn > 65535 then return nil, "bad_url" end
+    local hhost = v6 and ("[" .. host .. "]") or host
     local f = (c.run or "/tmp/lookout") .. "/libsql-req." .. tostring(sys.getpid())
-    sys.exec("umask 077; : > " .. f)
-    local ok = sys.writef(f, "POST " .. prefix .. "/v2/pipeline HTTP/1.1\r\nHost: " .. host .. (port ~= 443 and (":" .. port) or "") ..
+    local qf = sys.shquote(f)
+    local ok = sys.writef_private(f, "POST " .. prefix .. "/v2/pipeline HTTP/1.1\r\nHost: " .. hhost .. (portn ~= 443 and (":" .. portn) or "") ..
       "\r\nAuthorization: Bearer " .. (c.token or "") ..
       "\r\nContent-Type: application/json\r\nContent-Length: " .. #body .. "\r\nConnection: close\r\n\r\n" .. body)
-    if not ok then return nil, "cannot write the request" end
-    -- the certificate must be valid for this host name (-verify_hostname), not just any trusted one
-    local raw, why = sys.run_for("openssl s_client -quiet -connect " .. host .. ":" .. port .. " -servername " .. host ..
-      " -verify_hostname " .. host .. " -CAfile /etc/ssl/certs/ca-certificates.crt -verify_return_error < " .. f .. " 2>/dev/null", M.TIMEOUT_S)
+    if not ok then sys.remove(f); return nil, "cannot write the request" end
+    -- RFC 6066 §3: literal IPv4/IPv6 addresses omit SNI and use -verify_ip; hostnames use -servername + -verify_hostname
+    local conn = hhost .. ":" .. portn
+    local varg = (v6 or is_ip4(host))
+      and ("-verify_ip " .. sys.shquote(host))
+      or ("-servername " .. sys.shquote(host) .. " -verify_hostname " .. sys.shquote(host))
+    local raw, why = sys.run_for("openssl s_client -quiet -connect " .. sys.shquote(conn) .. " " .. varg ..
+      " " .. ca_arg() .. " -verify_return_error < " .. qf .. " 2>/dev/null", M.TIMEOUT_S, M.MAX_BYTES + 16384)
     sys.remove(f)
     if why == "timeout" then return nil, "timeout" end
+    if why == "too_large" then return nil, "too_large" end
     status, resp = parse_http(raw)
     if not status then return nil, resp end
   end

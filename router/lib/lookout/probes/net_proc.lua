@@ -12,10 +12,12 @@
 --   netdev()        -> { [ifname] = { rx, tx, rxp, txp } }   bytes / packets, from /proc/net/dev
 --   peer(ifname)    -> point-to-point peer (PPP: the ISP's gateway), or nil
 --   addr(ifname)    -> IPv4 address of the interface, or nil
+--   addr_of(ifname) -> IPv4 address and mask, with an iproute2 fallback
 --   parse_ifconfig(text) -> { ip4, peer, mask, up }
 --   cidr(ip, bits)  -> "a.b.c.0/bits"
 --   ping(host)      -> round trip in ms, or nil
 local sys = require "lookout.sys"
+local uci = require "lookout.uci"
 local readf, sh = sys.readf, sys.sh
 
 local M = { DOMAIN = "net", SRC = "proc" }
@@ -34,11 +36,20 @@ end
 
 function M.parse_ifconfig(o)
   if not o or o == "" then return {} end
-  return { ip4 = o:match("inet addr:(%S+)"), peer = o:match("P%-t%-P:(%S+)"), mask = o:match("Mask:(%S+)"),
+  return { ip4 = o:match("inet%s+addr:(%S+)") or o:match("inet%s+([%d.]+)"),
+           peer = o:match("P%-t%-P:(%S+)") or o:match("destination%s+([%d.]+)"),
+           mask = o:match("Mask:(%S+)") or o:match("netmask%s+(%S+)"),
            up = o:match("%f[%w]UP%f[%W]") ~= nil }
 end
-function M.peer(ifname) return (sh("ifconfig " .. ifname)):match("P%-t%-P:(%S+)") end
-function M.addr(ifname) return (sh("ifconfig " .. ifname)):match("inet addr:(%S+)") end
+local function valid_if(s) return type(s) == "string" and s:match("^[%w%._%-@]+$") ~= nil end
+function M.peer(ifname) if not valid_if(ifname) then return nil end; return M.parse_ifconfig(sh("ifconfig " .. ifname)).peer end
+function M.addr(ifname) if not valid_if(ifname) then return nil end; return M.parse_ifconfig(sh("ifconfig " .. ifname)).ip4 end
+function M.addr_of(ifname)
+  if not valid_if(ifname) then return nil end
+  local i = M.parse_ifconfig(sh("ifconfig " .. ifname))
+  if i.ip4 then return i.ip4, i.mask end
+  return sh("ip -4 addr show dev " .. ifname):match("inet (%d+%.%d+%.%d+%.%d+)/(%d+)")
+end
 
 function M.cidr(ip, bits)
   local o = {}
@@ -100,7 +111,7 @@ function P:topology()
   if cfg.topology == "ap" then
     -- the main router's address: the default route as it is now (an access point that started
     -- first learns it later), else what the settings found or were given
-    local r = require("lookout.config").parse_proc_route(readf("/proc/net/route"))
+    local r = uci.parse_proc_route(readf("/proc/net/route"))
     local gw = (r and r.ifname == cfg.lan and r.gateway) or cfg.gateway
     t.mode, t.why = "ap", gw and "via_lan" or "no_wan"
     -- its own address as it is now (asked every half minute): the one the settings loaded
@@ -109,7 +120,7 @@ function P:topology()
     local now = sys.time()
     if not self.own_t or now - self.own_t >= 30 then
       self.own_t = now
-      local ip = cfg.lan:match("^[%w%._%-]+$") and require("lookout.config").addr_of(cfg.lan) or nil
+      local ip = cfg.lan:match("^[%w%._%-]+$") and M.addr_of(cfg.lan) or nil
       self.own_ip = ip or self.own_ip
     end
     if cfg.uplink then t.uplink = { ifname = cfg.uplink, l3_ifname = cfg.uplink, up = true, ip4 = self.own_ip or cfg.lan_ip, gateway = gw, dns = {} } end
