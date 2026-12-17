@@ -99,13 +99,13 @@ domains() {
 }
 
 update() {
-  lua -e '
+  LK_LOCK="$LOCK.lk" LK_SELF="$0" lua -e '
     local n = require "nixio"
-    local f = n.open(arg[1], n.open_flags("rdwr", "creat"), "0600")
+    local f = n.open(os.getenv("LK_LOCK"), n.open_flags("rdwr", "creat"), "0600")
     if not f or not f:lock("tlock") then os.exit(0) end
-    n.exec("/bin/sh", arg[2], "_update")
+    n.exec("/bin/sh", os.getenv("LK_SELF"), "_update")
     os.exit(127)
-  ' "$LOCK.lk" "$0"
+  '
 }
 
 _update() {
