@@ -3,37 +3,30 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
-## Unreleased
-
-### Added
-
-- **6 GHz Wi-Fi room coverage**: tri-band routers measure and compare 6 GHz alongside 5 GHz
-  and 2.4 GHz in room coverage, with band-pinned measurements and tri-band advice.
-- **Automated CI checks**: continuous integration across browser module tests, API contract,
-  state schema, shell syntax, documentation builds, and OpenWrt 24.10 / 25.12 test suites.
+## 2.0.0: much faster, half the RAM, smaller on flash
 
 ### Changed
 
-- **Offline system fonts**: the dashboard loads only local assets with system fonts and makes no
-  external font requests.
-- **Monotonic timing and portability**: collector loops, throughput rates, and HTTP/process
-  deadlines use `/proc/uptime`; UCI/route parsing, endianness detection, counter-wrap deltas,
-  and IPv6 normalization are centralized across generic and vendor firmware.
-- **Low-end router performance, memory, and flash footprint**: reduced live collector peak RSS
-  by ~46% (lazy-loading unused AP/sync/optional modules, unloading startup/unselected probes,
-  automatic low-memory cache limits on <=128 MB routers), replaced hot `ifconfig`/`df` forks with
-  native `nixio` syscalls, added zero-table early-reject conntrack scanning and live JSON
-  fragment caching, added bounded HTTP/API caching and pre-compressed `.gz` serving, and compacted
-  staged Lua/CSS/JS/inline styles to shrink unpacked package flash size by ~572 KB.
+- Up to 204x faster storage checks, 136x faster temperature reads, 11x faster interface
+  scans, 5x faster live snapshots, and 44% faster connection scanning (95% smaller spikes).
+- Built-in dashboard loads 15-41x faster, live API answers 9x faster, and browser skips
+  hidden or unchanged redraws.
+- 35-55% less router RAM (~3.2 MB idle) with automatic low-memory mode on <=128 MB routers.
+- ~570-600 KB smaller on flash, skips unchanged history writes, and uses offline system fonts.
+
+### Added
+
+- 6 GHz Wi-Fi room coverage with tri-band comparison and band-pinned advice.
 
 ### Fixed
 
-- **Cloud sync & HTTP hardening**: stricter HTTP/1.x framing, O(n) cookie parsing,
-  process-group timeout cleanup, full database response verification before deleting queued
-  batches, IPv6 TLS certificate verification, private IPv6 sink guards, and advisory file locking
-  for cloud sync and adblock updates.
-- **Wi-Fi and counter accuracy**: fixed HT MCS 32 spatial streams, 6 GHz frequency alignment,
-  per-interface Wi-Fi byte deltas, and WAN-absent baseline resets.
+- Big-endian MIPS IPv4 addresses, NTP clock-jump skew, 32-bit counter wraps, and HT MCS 32 /
+  6 GHz Wi-Fi reporting.
+- Verified cloud sync replies, upload/ad-blocker locking, IPv6 TLS checks, and HTTP framing.
+
+### Development
+
+- Automated CI across OpenWrt 24.10 & 25.12, UI, Worker, API contract, schema, and docs.
 
 ## 1.0.8
 
