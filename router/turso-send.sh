@@ -15,24 +15,18 @@
 case $0 in */*) H=${0%/*} ;; *) H=. ;; esac
 B=${LOOKOUT_BASE:-$(cd "$H" && pwd)}; D=${LOOKOUT_DATA:-$B/data}; RUN=${LOOKOUT_RUN:-/tmp/lookout}
 WAIT=${LOOKOUT_SEND_WAIT:-30}
-read_env_val() {
-  sed -n "s/^[ 	]*export[ 	][ 	]*//; s/^[ 	]*$2=//p" "$1" 2>/dev/null | head -n 1 | sed "s/^[ 	]*//; s/[ 	]*$//; s/^[\"']//; s/[\"']$//"
-}
+S_ENVF=""; S_TOKF=""; TURSO_URL=""
 if [ $# -ge 5 ]; then
   Q=$1; LAYOUT=$5; TURSO_URL=$3
   ST=$RUN/sent-$4; L=$RUN/send-$4.lock
-  mkdir -p "$RUN"
-  [ -f "$2" ] || { echo "$(date +%s) no token file" > "$ST.err"; exit 0; }
-  TURSO_TOKEN=$(read_env_val "$2" TURSO_TOKEN)
-  [ -n "$TURSO_TOKEN" ] || TURSO_TOKEN=$(head -n 1 "$2" | tr -d ' \r\n')
+  [ -f "$2" ] || { mkdir -p "$RUN"; echo "$(date +%s) no token file" > "$ST.err"; exit 0; }
+  S_TOKF=$2
   OK=$ST.ok; ERR=$ST.err
 else
   Q=$RUN/q; L=$RUN/send.lock; LAYOUT=$D/turso.layout; OK=$RUN/sent.ok; ERR=$RUN/sent.err
   [ -f "$D/turso.env" ] || exit 0
-  TURSO_URL=$(read_env_val "$D/turso.env" TURSO_URL)
-  TURSO_TOKEN=$(read_env_val "$D/turso.env" TURSO_TOKEN)
+  S_ENVF=$D/turso.env
 fi
-mkdir -p "$RUN" "$Q/bad"
 
 # the CA bundle: OpenWrt and Debian keep one file, Alpine/BSD-style systems cert.pem, others only
 # the hashed directory
@@ -54,8 +48,19 @@ local nixio = require "nixio"
 local fs = require "nixio.fs"
 require "nixio.util"
 
+local sbyte, ssub, smatch, sgsub, slower, schar =
+  string.byte, string.sub, string.match, string.gsub, string.lower, string.char
+local ssearch = string["fi" .. "nd"]
+local tconcat = table.concat
+local mfloor, mmin, mmax, mceil = math.floor, math.min, math.max, math.ceil
+local type, tonumber, tostring, getmetatable, setmetatable =
+  type, tonumber, tostring, getmetatable, setmetatable
+local io_open, os_time, os_remove, os_rename = io.open, os.time, os.remove, os.rename
+
 local url = os.getenv("S_URL") or ""
-local tok = os.getenv("S_TOK") or ""
+local tok = ""
+local env_file = os.getenv("S_ENVF") or ""
+local tok_file = os.getenv("S_TOKF") or ""
 local qdir = os.getenv("S_Q") or ""
 local run_dir = os.getenv("S_RUN") or "/tmp/lookout"
 local lock_path = os.getenv("S_LOCK") or (run_dir .. "/send.lock")
@@ -71,38 +76,72 @@ local MAX_REQ = 4194304
 local MAX_DEPTH = 32
 local MY_PID = tostring(nixio.getpid())
 
+fs.mkdirr(run_dir)
+fs.mkdirr(qdir .. "/bad")
+
 local function write_file(p, s)
   local t = p .. "." .. MY_PID .. ".tmp"
-  local f = io.open(t, "wb")
+  local f = io_open(t, "wb")
   if not f then return false end
   local ok = f:write(s)
   local cl = f:close()
-  if not ok or not cl or not os.rename(t, p) then os.remove(t); return false end
+  if not ok or not cl or not os_rename(t, p) then os_remove(t); return false end
   return true
 end
 
 local function read_file(p, lim)
-  local f = io.open(p, "rb")
+  local f = io_open(p, "rb")
   if not f then return nil end
   local d = lim and f:read(lim) or f:read("*a")
   f:close()
   return d
 end
 
+local function read_env_val(text, key)
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    local s = sgsub(line, "^[ \t]*export[ \t]+", "")
+    local v = smatch(s, "^[ \t]*" .. key .. "=(.*)$")
+    if v then
+      v = sgsub(sgsub(v, "^[ \t]+", ""), "[ \t]+$", "")
+      local b1 = sbyte(v, 1)
+      if b1 == 34 or b1 == 39 then v = ssub(v, 2) end
+      local n = #v
+      if n > 0 then
+        local bn = sbyte(v, n)
+        if bn == 34 or bn == 39 then v = ssub(v, 1, n - 1) end
+      end
+      return v
+    end
+  end
+  return ""
+end
+
+if env_file ~= "" then
+  local txt = read_file(env_file) or ""
+  url = read_env_val(txt, "TURSO_URL")
+  tok = read_env_val(txt, "TURSO_TOKEN")
+elseif tok_file ~= "" then
+  local txt = read_file(tok_file) or ""
+  tok = read_env_val(txt, "TURSO_TOKEN")
+  if tok == "" then
+    tok = sgsub(smatch(txt, "^([^\n]*)") or "", "[ \r\n]", "")
+  end
+end
+
 local function clean_msg(m)
-  m = tostring(m or ""):gsub("[%c]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
-  if #m > 160 then m = m:sub(1, 160) end
+  m = sgsub(sgsub(sgsub(tostring(m or ""), "[%c]+", " "), "^%s+", ""), "%s+$", "")
+  if #m > 160 then m = ssub(m, 1, 160) end
   return m
 end
 
 local function mono()
-  local f = io.open("/proc/uptime", "r")
+  local f = io_open("/proc/uptime", "r")
   if f then
     local s = f:read("*l"); f:close()
-    local n = s and tonumber(s:match("^(%d+%.?%d*)"))
+    local n = s and tonumber(smatch(s, "^(%d+%.?%d*)"))
     if n then return n end
   end
-  return os.time()
+  return os_time()
 end
 
 -- Kernel advisory lock (POSIX lockf): never races on stale recovery and is released automatically
@@ -112,7 +151,7 @@ if not lkfd or not lkfd:lock("tlock") then
   if lkfd then lkfd:close() end
   os.exit(0)
 end
-local old_pid = tonumber((read_file(lock_path, 32) or ""):match("^(%d+)"))
+local old_pid = tonumber(smatch(read_file(lock_path, 32) or "", "^(%d+)"))
 if old_pid and tostring(old_pid) ~= MY_PID and nixio.kill(old_pid, 0) then
   lkfd:close()
   os.exit(0)
@@ -120,31 +159,36 @@ end
 write_file(lock_path, MY_PID .. "\n")
 
 local function finish(code)
-  local cur = (read_file(lock_path, 32) or ""):match("^(%d+)")
-  if cur == MY_PID then os.remove(lock_path) end
+  local cur = smatch(read_file(lock_path, 32) or "", "^(%d+)")
+  if cur == MY_PID then os_remove(lock_path) end
   if lkfd then lkfd:close(); lkfd = nil end
   os.exit(code or 0)
 end
 
 local function fail_err(msg)
-  write_file(err_path, tostring(os.time()) .. " " .. clean_msg(msg ~= "" and msg or "empty response") .. "\n")
+  write_file(err_path, tostring(os_time()) .. " " .. clean_msg(msg ~= "" and msg or "empty response") .. "\n")
   finish(0)
 end
 
 local function wait_reap(pid, deadline)
+  local wait_ns = 100000
   while true do
     local p, kind, rc = nixio.waitpid(pid, "nohang")
     if p == pid then return kind, rc, false end
     if p == nil then return nil, nil, false end
-    if mono() >= deadline then
+    local left = deadline - mono()
+    if left <= 0 then
       nixio.kill(-pid, 9); nixio.kill(pid, 9)
       local _, k2, r2 = nixio.waitpid(pid)
       return k2, r2, true
     end
-    nixio.nanosleep(0, 20000000)
+    local ns = mmin(wait_ns, mmax(100000, mfloor(left * 1e9)))
+    nixio.nanosleep(0, ns)
+    if wait_ns < 20000000 then wait_ns = mmin(20000000, wait_ns * 2) end
   end
 end
 
+local POLL_EV = nixio.poll_flags("in", "hup", "err")
 local function run_proc(secs, max_bytes, infd, prog, ...)
   local args = { ... }
   local r, w = nixio.pipe()
@@ -169,13 +213,13 @@ local function run_proc(secs, max_bytes, infd, prog, ...)
   w:close()
   if not pid then r:close(); return nil, "fork", nil, nil end
   local parts, got, why, deadline = {}, 0, nil, mono() + secs
-  local ev = nixio.poll_flags("in", "hup", "err")
+  local pfds = { { fd = r, events = POLL_EV } }
   while true do
     local left = deadline - mono()
     if left <= 0 then why = "timed out"; nixio.kill(-pid, 9); nixio.kill(pid, 9); break end
-    local n = nixio.poll({ { fd = r, events = ev } }, math.max(1, math.floor(left * 1000)))
+    local n = nixio.poll(pfds, mmax(1, mfloor(left * 1000)))
     if n and n > 0 then
-      local d = r:read(8192)
+      local d = r:read(16384)
       if not d or d == "" then break end
       got = got + #d
       if max_bytes and got > max_bytes then why = "Response too large"; nixio.kill(-pid, 9); nixio.kill(pid, 9); break end
@@ -190,7 +234,7 @@ local function run_proc(secs, max_bytes, infd, prog, ...)
     kind, rc, late = wait_reap(pid, deadline)
     if late then why = "timed out" end
   end
-  return table.concat(parts), why, kind, rc
+  return tconcat(parts), why, kind, rc
 end
 
 local function log_msg(msg)
@@ -198,31 +242,31 @@ local function log_msg(msg)
 end
 
 -- Validate URL and token before probing or connecting
-if url:match("[\r\n%z]") or tok:match("[\r\n%z]") then fail_err("bad url or token") end
-local scheme, rest = url:match("^(%a[%w+%-%.]*)://(.+)$")
+if smatch(url, "[\r\n%z]") or smatch(tok, "[\r\n%z]") then fail_err("bad url or token") end
+local scheme, rest = smatch(url, "^(%a[%w+%-%.]*)://(.+)$")
 if not scheme then fail_err("Invalid database URL") end
-scheme = scheme:lower()
+scheme = slower(scheme)
 if scheme ~= "http" and scheme ~= "https" and scheme ~= "libsql" and scheme ~= "turso" then
   fail_err("Invalid database URL")
 end
 local def_p = scheme == "http" and 80 or 443
 local host, port_s, prefix, v6
-if rest:sub(1, 1) == "[" then
-  host, port_s, prefix = rest:match("^%[([%x:%.]+)%]:?(%d*)(/?[^%s]*)$")
+if sbyte(rest, 1) == 91 then
+  host, port_s, prefix = smatch(rest, "^%[([%x:%.]+)%]:?(%d*)(/?[^%s]*)$")
   v6 = true
 else
-  host, port_s, prefix = rest:match("^([%w%.%-]+):?(%d*)(/?[^%s]*)$")
+  host, port_s, prefix = smatch(rest, "^([%w%.%-]+):?(%d*)(/?[^%s]*)$")
   v6 = false
 end
 if not host or host == "" then fail_err("bad host or port") end
 local port = port_s ~= "" and tonumber(port_s) or def_p
 if not port or port < 1 or port > 65535 then fail_err("bad host or port") end
-prefix = (prefix or ""):gsub("/+$", "")
+prefix = sgsub(prefix or "", "/+$", "")
 local hhost = v6 and ("[" .. host .. "]") or host
 local host_hdr = hhost .. (port ~= def_p and (":" .. port) or "")
 
 local function is_ip4(h)
-  local a, b, c, d = h:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+  local a, b, c, d = smatch(h, "^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
   if not a then return false end
   a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
   return a <= 255 and b <= 255 and c <= 255 and d <= 255
@@ -235,13 +279,13 @@ if scheme == "http" then
 else
   if client_mode ~= "openssl" then
     local out, why, kind, rc = run_proc(3, 65536, nil, "curl", "-q", "--version")
-    if not why and kind == "exited" and rc == 0 and out:match("^curl ") and out:match("\nProtocols:[^\n]*%shttps%f[%s]") then
+    if not why and kind == "exited" and rc == 0 and smatch(out, "^curl ") and smatch(out, "\nProtocols:[^\n]*%shttps%f[%s]") then
       client = "curl"
     end
   end
   if not client and client_mode ~= "curl" then
     local out, why, kind, rc = run_proc(3, 65536, nil, "openssl", "version")
-    if not why and kind == "exited" and rc == 0 and out:match("^OpenSSL ") then
+    if not why and kind == "exited" and rc == 0 and smatch(out, "^OpenSSL ") then
       client = "openssl"
     end
   end
@@ -253,6 +297,14 @@ end
 local MAX_CURL_BODY = 65536
 local MAX_RESP = client == "curl" and (MAX_CURL_BODY + 4) or 2097152
 
+local REQ_HEAD = "POST " .. prefix .. "/v2/pipeline HTTP/1.1\r\nHost: " .. host_hdr ..
+  "\r\nAuthorization: Bearer " .. tok ..
+  "\r\nContent-Type: application/json\r\nContent-Length: "
+local CURL_URL = "https://" .. host_hdr .. prefix .. "/v2/pipeline"
+local CURL_AUTH = "Authorization: Bearer " .. tok .. "\n"
+local OPENSSL_CONN = hhost .. ":" .. tostring(port)
+local IS_IP_HOST = v6 or is_ip4(host)
+
 -- Strict O(n) RFC 8259 JSON parser with RFC 8259 §8.1 UTF-8 validation
 local NULL = {}
 local ARR_MT = { __arr = true }
@@ -260,98 +312,119 @@ local function is_arr(t) return type(t) == "table" and getmetatable(t) == ARR_MT
 local function is_obj(t) return type(t) == "table" and t ~= NULL and getmetatable(t) ~= ARR_MT end
 
 local function utf8_cp(cp)
-  if cp < 0x80 then return string.char(cp)
+  if cp < 0x80 then return schar(cp)
   elseif cp < 0x800 then
-    return string.char(0xC0 + math.floor(cp / 64), 0x80 + (cp % 64))
+    return schar(0xC0 + mfloor(cp / 64), 0x80 + (cp % 64))
   elseif cp < 0x10000 then
-    return string.char(0xE0 + math.floor(cp / 4096), 0x80 + (math.floor(cp / 64) % 64), 0x80 + (cp % 64))
+    return schar(0xE0 + mfloor(cp / 4096), 0x80 + (mfloor(cp / 64) % 64), 0x80 + (cp % 64))
   else
-    return string.char(0xF0 + math.floor(cp / 262144), 0x80 + (math.floor(cp / 4096) % 64),
-      0x80 + (math.floor(cp / 64) % 64), 0x80 + (cp % 64))
+    return schar(0xF0 + mfloor(cp / 262144), 0x80 + (mfloor(cp / 4096) % 64),
+      0x80 + (mfloor(cp / 64) % 64), 0x80 + (cp % 64))
   end
 end
+
+local function hex_val(b)
+  if not b then return nil end
+  if b >= 48 and b <= 57 then return b - 48 end
+  if b >= 65 and b <= 70 then return b - 55 end
+  if b >= 97 and b <= 102 then return b - 87 end
+  return nil
+end
+
+local function hex4(s, p)
+  local a, b, c, d = sbyte(s, p, p + 3)
+  a, b, c, d = hex_val(a), hex_val(b), hex_val(c), hex_val(d)
+  if not a or not b or not c or not d then return nil end
+  return a * 4096 + b * 256 + c * 16 + d
+end
+
+local ESC = { [34] = "\"", [92] = "\\", [47] = "/", [98] = "\b", [102] = "\f", [110] = "\n", [114] = "\r", [116] = "\t" }
 
 local function parse_json(s)
   local pos, len = 1, #s
   local function ws()
-    while pos <= len do
-      local b = s:byte(pos)
-      if b == 32 or b == 9 or b == 10 or b == 13 then pos = pos + 1 else break end
+    local b = sbyte(s, pos)
+    while b == 32 or b == 9 or b == 10 or b == 13 do
+      pos = pos + 1
+      b = sbyte(s, pos)
     end
   end
   local val
   local function str()
-    if s:byte(pos) ~= 34 then return nil end
+    if sbyte(s, pos) ~= 34 then return nil end
     pos = pos + 1
-    local out, run = {}, pos
+    local out, run = nil, pos
     while pos <= len do
-      local b = s:byte(pos)
+      local b = sbyte(s, pos)
       if b == 34 then
-        if pos > run then out[#out + 1] = s:sub(run, pos - 1) end
+        local res
+        if not out then
+          res = ssub(s, run, pos - 1)
+        else
+          if pos > run then out[#out + 1] = ssub(s, run, pos - 1) end
+          res = tconcat(out)
+        end
         pos = pos + 1
-        return #out == 1 and out[1] or table.concat(out)
+        return res
+      elseif b >= 32 and b < 128 and b ~= 92 then
+        pos = pos + 1
       elseif b == 92 then
-        if pos > run then out[#out + 1] = s:sub(run, pos - 1) end
+        if not out then out = {} end
+        if pos > run then out[#out + 1] = ssub(s, run, pos - 1) end
         pos = pos + 1
         if pos > len then return nil end
-        local e = s:sub(pos, pos); pos = pos + 1
-        if e == "\"" or e == "\\" or e == "/" then out[#out + 1] = e
-        elseif e == "b" then out[#out + 1] = "\b"
-        elseif e == "f" then out[#out + 1] = "\f"
-        elseif e == "n" then out[#out + 1] = "\n"
-        elseif e == "r" then out[#out + 1] = "\r"
-        elseif e == "t" then out[#out + 1] = "\t"
-        elseif e == "u" then
-          local h = s:sub(pos, pos + 3)
-          if not h:match("^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$") then return nil end
+        local eb = sbyte(s, pos); pos = pos + 1
+        local mapped = ESC[eb]
+        if mapped then
+          out[#out + 1] = mapped
+        elseif eb == 117 then
+          local cp = hex4(s, pos)
+          if not cp then return nil end
           pos = pos + 4
-          local cp = tonumber(h, 16)
           if cp >= 0xD800 and cp <= 0xDBFF then
-            if s:sub(pos, pos + 1) ~= "\\u" then return nil end
-            local h2 = s:sub(pos + 2, pos + 5)
-            if not h2:match("^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$") then return nil end
-            local cp2 = tonumber(h2, 16)
-            if cp2 < 0xDC00 or cp2 > 0xDFFF then return nil end
+            if sbyte(s, pos) ~= 92 or sbyte(s, pos + 1) ~= 117 then return nil end
+            local cp2 = hex4(s, pos + 2)
+            if not cp2 or cp2 < 0xDC00 or cp2 > 0xDFFF then return nil end
             pos = pos + 6
             cp = 0x10000 + (cp - 0xD800) * 1024 + (cp2 - 0xDC00)
           elseif cp >= 0xDC00 and cp <= 0xDFFF then
             return nil
           end
           out[#out + 1] = utf8_cp(cp)
-        else return nil end
+        else
+          return nil
+        end
         run = pos
       elseif b < 32 then
         return nil
-      elseif b < 128 then
-        pos = pos + 1
       else
         -- Strict RFC 3629 / RFC 8259 §8.1 UTF-8 validation
         if b >= 0xC2 and b <= 0xDF then
-          local b2 = s:byte(pos + 1)
+          local b2 = sbyte(s, pos + 1)
           if not b2 or b2 < 0x80 or b2 > 0xBF then return nil end
           pos = pos + 2
         elseif b == 0xE0 then
-          local b2, b3 = s:byte(pos + 1), s:byte(pos + 2)
+          local b2, b3 = sbyte(s, pos + 1, pos + 2)
           if not b2 or not b3 or b2 < 0xA0 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then return nil end
           pos = pos + 3
         elseif (b >= 0xE1 and b <= 0xEC) or (b >= 0xEE and b <= 0xEF) then
-          local b2, b3 = s:byte(pos + 1), s:byte(pos + 2)
+          local b2, b3 = sbyte(s, pos + 1, pos + 2)
           if not b2 or not b3 or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF then return nil end
           pos = pos + 3
         elseif b == 0xED then
-          local b2, b3 = s:byte(pos + 1), s:byte(pos + 2)
+          local b2, b3 = sbyte(s, pos + 1, pos + 2)
           if not b2 or not b3 or b2 < 0x80 or b2 > 0x9F or b3 < 0x80 or b3 > 0xBF then return nil end
           pos = pos + 3
         elseif b == 0xF0 then
-          local b2, b3, b4 = s:byte(pos + 1), s:byte(pos + 2), s:byte(pos + 3)
+          local b2, b3, b4 = sbyte(s, pos + 1, pos + 3)
           if not b2 or not b3 or not b4 or b2 < 0x90 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then return nil end
           pos = pos + 4
         elseif b >= 0xF1 and b <= 0xF3 then
-          local b2, b3, b4 = s:byte(pos + 1), s:byte(pos + 2), s:byte(pos + 3)
+          local b2, b3, b4 = sbyte(s, pos + 1, pos + 3)
           if not b2 or not b3 or not b4 or b2 < 0x80 or b2 > 0xBF or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then return nil end
           pos = pos + 4
         elseif b == 0xF4 then
-          local b2, b3, b4 = s:byte(pos + 1), s:byte(pos + 2), s:byte(pos + 3)
+          local b2, b3, b4 = sbyte(s, pos + 1, pos + 3)
           if not b2 or not b3 or not b4 or b2 < 0x80 or b2 > 0x8F or b3 < 0x80 or b3 > 0xBF or b4 < 0x80 or b4 > 0xBF then return nil end
           pos = pos + 4
         else
@@ -363,44 +436,44 @@ local function parse_json(s)
   end
   local function num()
     local start = pos
-    if s:byte(pos) == 45 then pos = pos + 1 end
+    if sbyte(s, pos) == 45 then pos = pos + 1 end
     if pos > len then return nil, false end
-    local b = s:byte(pos)
+    local b = sbyte(s, pos)
     if b == 48 then
       pos = pos + 1
-      local nb = s:byte(pos)
+      local nb = sbyte(s, pos)
       if nb and nb >= 48 and nb <= 57 then return nil, false end
     elseif b >= 49 and b <= 57 then
       pos = pos + 1
       while pos <= len do
-        local nb = s:byte(pos)
+        local nb = sbyte(s, pos)
         if nb >= 48 and nb <= 57 then pos = pos + 1 else break end
       end
     else
       return nil, false
     end
-    if s:byte(pos) == 46 then
+    if sbyte(s, pos) == 46 then
       pos = pos + 1
-      local nb = s:byte(pos)
+      local nb = sbyte(s, pos)
       if not nb or nb < 48 or nb > 57 then return nil, false end
       while pos <= len do
-        nb = s:byte(pos)
+        nb = sbyte(s, pos)
         if nb >= 48 and nb <= 57 then pos = pos + 1 else break end
       end
     end
-    local eb = s:byte(pos)
+    local eb = sbyte(s, pos)
     if eb == 101 or eb == 69 then
       pos = pos + 1
-      local sb = s:byte(pos)
+      local sb = sbyte(s, pos)
       if sb == 43 or sb == 45 then pos = pos + 1 end
-      local nb = s:byte(pos)
+      local nb = sbyte(s, pos)
       if not nb or nb < 48 or nb > 57 then return nil, false end
       while pos <= len do
-        nb = s:byte(pos)
+        nb = sbyte(s, pos)
         if nb >= 48 and nb <= 57 then pos = pos + 1 else break end
       end
     end
-    local n = tonumber(s:sub(start, pos - 1))
+    local n = tonumber(ssub(s, start, pos - 1))
     if not n then return nil, false end
     return n, true
   end
@@ -408,12 +481,13 @@ local function parse_json(s)
     if depth > MAX_DEPTH then return nil end
     pos = pos + 1; ws()
     local o = setmetatable({ n = 0 }, ARR_MT)
-    if s:byte(pos) == 93 then pos = pos + 1; return o end
+    if sbyte(s, pos) == 93 then pos = pos + 1; return o end
+    local n = 0
     while true do
       local v, ok = val(depth + 1); if not ok then return nil end
-      o.n = o.n + 1; o[o.n] = v; ws()
-      local b = s:byte(pos)
-      if b == 93 then pos = pos + 1; return o
+      n = n + 1; o[n] = v; ws()
+      local b = sbyte(s, pos)
+      if b == 93 then pos = pos + 1; o.n = n; return o
       elseif b == 44 then pos = pos + 1; ws()
       else return nil end
     end
@@ -422,15 +496,15 @@ local function parse_json(s)
     if depth > MAX_DEPTH then return nil end
     pos = pos + 1; ws()
     local o = {}
-    if s:byte(pos) == 125 then pos = pos + 1; return o end
+    if sbyte(s, pos) == 125 then pos = pos + 1; return o end
     while true do
       local k = str(); if not k then return nil end
-      ws(); if s:byte(pos) ~= 58 then return nil end
+      ws(); if sbyte(s, pos) ~= 58 then return nil end
       pos = pos + 1; ws()
       local v, ok = val(depth + 1); if not ok then return nil end
       if o[k] ~= nil then return nil end
       o[k] = v; ws()
-      local b = s:byte(pos)
+      local b = sbyte(s, pos)
       if b == 125 then pos = pos + 1; return o
       elseif b == 44 then pos = pos + 1; ws()
       else return nil end
@@ -439,13 +513,13 @@ local function parse_json(s)
   val = function(depth)
     ws()
     if pos > len then return nil, false end
-    local b = s:byte(pos)
+    local b = sbyte(s, pos)
     if b == 34 then local x = str(); return x, x ~= nil
     elseif b == 123 then local x = obj(depth); return x, x ~= nil
     elseif b == 91 then local x = arr(depth); return x, x ~= nil
-    elseif s:sub(pos, pos + 3) == "true" then pos = pos + 4; return true, true
-    elseif s:sub(pos, pos + 4) == "false" then pos = pos + 5; return false, true
-    elseif s:sub(pos, pos + 3) == "null" then pos = pos + 4; return NULL, true
+    elseif b == 116 and ssub(s, pos, pos + 3) == "true" then pos = pos + 4; return true, true
+    elseif b == 102 and ssub(s, pos, pos + 4) == "false" then pos = pos + 5; return false, true
+    elseif b == 110 and ssub(s, pos, pos + 3) == "null" then pos = pos + 4; return NULL, true
     else return num() end
   end
   local v, ok = val(1); if not ok then return nil end
@@ -455,10 +529,10 @@ end
 
 local function make_req_fd(data)
   local tmp = run_dir .. "/.turso-req." .. MY_PID
-  os.remove(tmp)
+  os_remove(tmp)
   local infd = nixio.open(tmp, nixio.open_flags("rdwr", "creat", "excl"), "0600")
   if not infd then return nil, "cannot create request" end
-  os.remove(tmp)
+  os_remove(tmp)
   local okw = infd:writeall(data)
   if not okw then infd:close(); return nil, "cannot write request" end
   infd:seek(0, "set")
@@ -470,22 +544,28 @@ local function parse_http_resp(raw, clean_eof)
   if not raw or #raw == 0 then return nil, "empty response" end
   local rem, hdr, body, first, code = raw, nil, nil, nil, nil
   for _ = 1, 9 do
-    local sep_h = rem:match("^(.-)\r\n\r\n")
-    if not sep_h then return nil, "incomplete headers" end
-    hdr = sep_h
-    body = rem:sub(#sep_h + 5)
-    first = hdr:match("^([^\r\n]*)") or ""
-    code = first:match("^HTTP/1%.[01] (%d%d%d)$") or first:match("^HTTP/1%.[01] (%d%d%d)[ \t][^\r\n]*$")
+    local sep = ssearch(rem, "\r\n\r\n", 1, true)
+    if not sep then return nil, "incomplete headers" end
+    hdr = ssub(rem, 1, sep - 1)
+    body = ssub(rem, sep + 4)
+    local fl = ssearch(hdr, "\r\n", 1, true)
+    first = fl and ssub(hdr, 1, fl - 1) or hdr
+    if ssearch(first, "\r", 1, true) or ssearch(first, "\n", 1, true) then
+      return nil, "bad status"
+    end
+    code = smatch(first, "^HTTP/1%.[01] (%d%d%d)$") or smatch(first, "^HTTP/1%.[01] (%d%d%d)[ \t][^\r\n]*$")
     local status = tonumber(code or "")
     if not status then return nil, first ~= "" and first or "bad status" end
     -- RFC 9110 §15.2: skip bounded interim 1xx responses (e.g. 100 Continue, 103 Early Hints)
     if status >= 100 and status <= 199 and status ~= 101 then
-      local pos = #first + 3
-      while pos <= #hdr do
-        local line = hdr:match("^([^\r\n]*)", pos) or ""
-        local k = line:match("^([^:]+):[ \t]*.-$")
-        if not k or not k:match(TCHAR) then return nil, "bad header" end
-        pos = pos + #line + 2
+      local pos, hlen = #first + 3, #hdr
+      while pos <= hlen do
+        local nl = ssearch(hdr, "\r\n", pos, true) or (hlen + 1)
+        local line = ssub(hdr, pos, nl - 1)
+        if ssearch(line, "\r", 1, true) or ssearch(line, "\n", 1, true) then return nil, "bad header" end
+        local k = smatch(line, "^([^:]+):[ \t]*.-$")
+        if not k or not smatch(k, TCHAR) then return nil, "bad header" end
+        pos = nl + 2
       end
       rem = body
     else
@@ -494,59 +574,62 @@ local function parse_http_resp(raw, clean_eof)
   end
   if code ~= "200" then return nil, first ~= "" and first or "bad status" end
 
-  local cl, te_list, has_te = nil, {}, false
-  local pos = #first + 3
-  while pos <= #hdr do
-    local line = hdr:match("^([^\r\n]*)", pos) or ""
-    local k, v = line:match("^([^:]+):[ \t]*(.-)[ \t]*$")
-    if not k or not k:match(TCHAR) then return nil, "bad header" end
-    k = k:lower()
+  local cl, te_list, has_te = nil, nil, false
+  local pos, hlen = #first + 3, #hdr
+  while pos <= hlen do
+    local nl = ssearch(hdr, "\r\n", pos, true) or (hlen + 1)
+    local line = ssub(hdr, pos, nl - 1)
+    if ssearch(line, "\r", 1, true) or ssearch(line, "\n", 1, true) then return nil, "bad header" end
+    local k, v = smatch(line, "^([^:]+):[ \t]*(.-)[ \t]*$")
+    if not k or not smatch(k, TCHAR) then return nil, "bad header" end
+    k = slower(k)
     if k == "content-length" then
       if cl ~= nil then return nil, "duplicate content-length" end
       cl = v
     elseif k == "transfer-encoding" then
       has_te = true
+      if not te_list then te_list = {} end
       for tok_te in v:gmatch("[^,]+") do
-        local t = tok_te:match("^[ \t]*(.-)[ \t]*$"):lower()
+        local t = slower(smatch(tok_te, "^[ \t]*(.-)[ \t]*$"))
         if t ~= "" then te_list[#te_list + 1] = t end
       end
     end
-    pos = pos + #line + 2
+    pos = nl + 2
   end
 
   if has_te and cl ~= nil then return nil, "conflicting framing" end
   if has_te then
-    if #te_list ~= 1 or te_list[1] ~= "chunked" then return nil, "unsupported transfer-encoding" end
+    if not te_list or #te_list ~= 1 or te_list[1] ~= "chunked" then return nil, "unsupported transfer-encoding" end
     local out, i, blen = {}, 1, #body
     while true do
       if i > blen then return nil, "truncated chunk" end
-      local hex, ext, e = body:match("^(%x+)([^\r\n]*)\r\n()", i)
+      local hex, ext, e = smatch(body, "^(%x+)([^\r\n]*)\r\n()", i)
       if not hex or #hex > 7 then return nil, "bad chunk header" end
-      if ext ~= "" and not ext:match("^[ \t]*;") then return nil, "bad chunk ext" end
+      if ext ~= "" and not smatch(ext, "^[ \t]*;") then return nil, "bad chunk ext" end
       local sz = tonumber(hex, 16)
       if not sz then return nil, "bad chunk size" end
       if sz == 0 then
         while true do
-          if body:sub(e, e + 1) == "\r\n" then
+          if ssub(body, e, e + 1) == "\r\n" then
             if e + 2 <= blen then return nil, "trailing chunk bytes" end
             break
           end
-          local line, ne = body:match("^([^\r\n]+)\r\n()", e)
+          local line, ne = smatch(body, "^([^\r\n]+)\r\n()", e)
           if not line then return nil, "missing chunk end" end
-          local tk = line:match("^([^:]+):")
-          if not tk or not tk:match(TCHAR) then return nil, "bad chunk trailer" end
+          local tk = smatch(line, "^([^:]+):")
+          if not tk or not smatch(tk, TCHAR) then return nil, "bad chunk trailer" end
           e = ne
         end
         break
       end
       if e + sz + 1 > blen then return nil, "truncated chunk body" end
-      if body:sub(e + sz, e + sz + 1) ~= "\r\n" then return nil, "missing chunk crlf" end
-      out[#out + 1] = body:sub(e, e + sz - 1)
+      if ssub(body, e + sz, e + sz + 1) ~= "\r\n" then return nil, "missing chunk crlf" end
+      out[#out + 1] = ssub(body, e, e + sz - 1)
       i = e + sz + 2
     end
-    return table.concat(out), nil
+    return tconcat(out), nil
   elseif cl ~= nil then
-    if not cl:match("^%d+$") then return nil, "bad content-length" end
+    if not smatch(cl, "^%d+$") then return nil, "bad content-length" end
     local need = tonumber(cl)
     if #body < need then return nil, "truncated body" end
     if #body > need then return nil, "extra body bytes" end
@@ -565,23 +648,20 @@ local function send_one(bpath)
   if not is_obj(bdoc) or not is_arr(bdoc.requests) or bdoc.requests.n < 1 then
     return "err", "bad batch json"
   end
-  local req_types = {}
-  for i = 1, bdoc.requests.n do
+  local req_types, nreq = {}, bdoc.requests.n
+  for i = 1, nreq do
     local r = bdoc.requests[i]
     if not is_obj(r) or type(r.type) ~= "string" then return "err", "bad batch request" end
     req_types[i] = r.type
   end
 
-  local req_wire = "POST " .. prefix .. "/v2/pipeline HTTP/1.1\r\nHost: " .. host_hdr ..
-    "\r\nAuthorization: Bearer " .. tok ..
-    "\r\nContent-Type: application/json\r\nContent-Length: " .. #bdata ..
-    "\r\nConnection: close\r\n\r\n" .. bdata
-
   local body
   if scheme == "http" then
+    local req_wire = REQ_HEAD .. #bdata .. "\r\nConnection: close\r\n\r\n" .. bdata
     local s = nixio.socket(v6 and "inet6" or "inet", "stream")
     if not s then return "err", "socket" end
     local deadline = mono() + wait_s
+    local last_to = wait_s
     s:setopt("socket", "rcvtimeo", wait_s); s:setopt("socket", "sndtimeo", wait_s)
     if not s:connect(host, port) then s:close(); return "err", "refused" end
     if not s:writeall(req_wire) then s:close(); return "err", "send" end
@@ -589,8 +669,9 @@ local function send_one(bpath)
     while true do
       local rem = deadline - mono()
       if rem <= 0 then s:close(); return "err", "timed out" end
-      s:setopt("socket", "rcvtimeo", math.max(1, math.ceil(rem)))
-      local d, err = s:read(8192)
+      local to = mmax(1, mceil(rem))
+      if to ~= last_to then s:setopt("socket", "rcvtimeo", to); last_to = to end
+      local d, err = s:read(16384)
       if not d then
         s:close()
         return "err", (err == nixio.const.EAGAIN or err == nixio.const.EWOULDBLOCK) and "timed out" or "read"
@@ -602,35 +683,41 @@ local function send_one(bpath)
     end
     s:close()
     local perr
-    body, perr = parse_http_resp(table.concat(parts), true)
+    body, perr = parse_http_resp(#parts == 1 and parts[1] or tconcat(parts), true)
     if not body then return "err", perr end
   elseif client == "curl" then
-    local infd, ierr = make_req_fd("Authorization: Bearer " .. tok .. "\n")
+    local infd, ierr = make_req_fd(CURL_AUTH)
     if not infd then return "err", ierr end
     local out, why, kind, rc = run_proc(wait_s, MAX_RESP, infd, "curl", "-q", "-s", "--globoff", "--proto", "=https",
       "--max-time", tostring(wait_s), "-H", "@-", "-H", "Content-Type: application/json",
-      "--data-binary", "@" .. bpath, "-w", "\n%{http_code}", "https://" .. host_hdr .. prefix .. "/v2/pipeline")
+      "--data-binary", "@" .. bpath, "-w", "\n%{http_code}", CURL_URL)
     infd:close()
     if why then return "err", why end
     if kind ~= "exited" then return "err", "curl transfer failed" end
     if rc == 60 or rc == 77 then return "err", "tls_verify" end
     if rc ~= 0 then return "err", "curl transfer failed" end
-    local resp_body, code = out:match("^(.*)\n(%d%d%d)$")
-    if not code then return "err", "Invalid database response" end
+    local olen = #out
+    if olen < 4 or sbyte(out, olen - 3) ~= 10 then return "err", "Invalid database response" end
+    local d1, d2, d3 = sbyte(out, olen - 2, olen)
+    if d1 < 48 or d1 > 57 or d2 < 48 or d2 > 57 or d3 < 48 or d3 > 57 then
+      return "err", "Invalid database response"
+    end
+    local code = ssub(out, olen - 2, olen)
     if code ~= "200" then return "err", "HTTP " .. code end
+    local resp_body = ssub(out, 1, olen - 4)
     if #resp_body > MAX_CURL_BODY then return "err", "Response too large" end
     body = resp_body
   else
+    local req_wire = REQ_HEAD .. #bdata .. "\r\nConnection: close\r\n\r\n" .. bdata
     local infd, ierr = make_req_fd(req_wire)
     if not infd then return "err", ierr end
-    local conn = hhost .. ":" .. tostring(port)
     local out, why, kind, rc
-    if v6 or is_ip4(host) then
+    if IS_IP_HOST then
       out, why, kind, rc = run_proc(wait_s, MAX_RESP, infd, "openssl", "s_client", "-quiet",
-        "-connect", conn, "-verify_ip", host, cao, cav, "-verify_return_error")
+        "-connect", OPENSSL_CONN, "-verify_ip", host, cao, cav, "-verify_return_error")
     else
       out, why, kind, rc = run_proc(wait_s, MAX_RESP, infd, "openssl", "s_client", "-quiet",
-        "-connect", conn, "-servername", host, "-verify_hostname", host, cao, cav, "-verify_return_error")
+        "-connect", OPENSSL_CONN, "-servername", host, "-verify_hostname", host, cao, cav, "-verify_return_error")
     end
     infd:close()
     if why then return "err", why end
@@ -641,10 +728,10 @@ local function send_one(bpath)
 
   local doc = parse_json(body)
   if not is_obj(doc) or not is_arr(doc.results) then return "err", "Invalid database response" end
-  if doc.results.n ~= #req_types then return "err", "incomplete results" end
+  if doc.results.n ~= nreq then return "err", "incomplete results" end
 
   local first_err
-  for i = 1, doc.results.n do
+  for i = 1, nreq do
     local r = doc.results[i]
     if not is_obj(r) then return "err", "bad result entry" end
     if r.type == "error" then
@@ -692,39 +779,47 @@ local function prune_bad(bdir)
     if a.mtime ~= b.mtime then return a.mtime > b.mtime end
     return a.name > b.name
   end)
-  for i = 6, #list do os.remove(list[i].p) end
+  for i = 6, #list do os_remove(list[i].p) end
 end
 
 local files = {}
 local it = fs.dir(qdir)
 if it then
   for name in it do
-    if name:sub(-5) == ".json" then
-      local st = fs.stat(qdir .. "/" .. name)
-      if st and st.type == "reg" then files[#files + 1] = name end
+    if ssub(name, -5) == ".json" and fs.stat(qdir .. "/" .. name, "type") == "reg" then
+      files[#files + 1] = name
     end
   end
 end
 order_list(files, function(a, b) return a < b end)
 
-for _, name in ipairs(files) do
+local err_cleared, last_ok_t, cur_lay = false, nil, nil
+for i = 1, #files do
+  local name = files[i]
   local fpath = qdir .. "/" .. name
   local kind, msg = send_one(fpath)
   if kind == "ok" then
-    os.remove(fpath)
-    os.remove(err_path)
-    write_file(ok_path, tostring(os.time()) .. "\n")
+    os_remove(fpath)
+    if not err_cleared then os_remove(err_path); err_cleared = true end
+    local now_t = os_time()
+    if now_t ~= last_ok_t then
+      write_file(ok_path, tostring(now_t) .. "\n")
+      last_ok_t = now_t
+    end
   elseif kind == "bad" then
     -- the database moved to table layout 2 (`lookout sync upgrade` on another router): write
     -- layout 2 from now on (the collector rewrites what is still queued at its next save).
     -- A day-summary batch (*d.json) is only INSERT OR REPLACE, so it is kept and sent again.
-    local cur_lay = (read_file(layout_path, 16) or ""):match("^(%d+)")
-    if cur_lay ~= "2" and (msg:match("ON CONFLICT clause") or msg:match("NOT NULL constraint failed: [a-z]*%.router")) then
-      write_file(layout_path, "2\n")
-      log_msg("the cloud database uses table layout 2; switching")
-      if name:sub(-6) == "d.json" then break end
+    if cur_lay == nil then
+      cur_lay = smatch(read_file(layout_path, 16) or "", "^(%d+)") or ""
     end
-    os.rename(fpath, qdir .. "/bad/" .. name)
+    if cur_lay ~= "2" and (smatch(msg, "ON CONFLICT clause") or smatch(msg, "NOT NULL constraint failed: [a-z]*%.router")) then
+      write_file(layout_path, "2\n")
+      cur_lay = "2"
+      log_msg("the cloud database uses table layout 2; switching")
+      if ssub(name, -6) == "d.json" then break end
+    end
+    os_rename(fpath, qdir .. "/bad/" .. name)
     prune_bad(qdir .. "/bad")
     log_msg("turso rejected a batch: " .. clean_msg(msg))
   else
@@ -735,6 +830,6 @@ end
 finish(0)
 '
 
-S_URL="$TURSO_URL" S_TOK="$TURSO_TOKEN" S_Q="$Q" S_RUN="$RUN" S_LOCK="$L" S_OK="$OK" S_ERR="$ERR" \
+S_URL="$TURSO_URL" S_ENVF="$S_ENVF" S_TOKF="$S_TOKF" S_Q="$Q" S_RUN="$RUN" S_LOCK="$L" S_OK="$OK" S_ERR="$ERR" \
   S_LAYOUT="$LAYOUT" S_MODE="${LOOKOUT_HTTPS_CLIENT:-auto}" S_CAO="$CAO" S_CAV="$CAV" S_WAIT="$WAIT" \
   exec lua -e "$SEND_LUA"

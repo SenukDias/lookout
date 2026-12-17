@@ -19,15 +19,20 @@
 local sys = require "lookout.sys"
 local U = require "lookout.probes.putil"
 local sh = sys.sh
+local parse_bitrate = U.parse_bitrate
+local sfind, smatch, ssub, sbyte, sgsub, slower = string.find, string.match, string.sub, string.byte, string.gsub, string.lower
+local floor = math.floor
+local tconcat = table.concat
+local tonumber, tostring, ipairs, setmetatable = tonumber, tostring, ipairs, setmetatable
 
 local M = { DOMAIN = "wifi", SRC = "iw", RETRIES = true }
 
 function M.parse_info(ifn, o)
-  local ch, mhz, w = o:match("channel (%d+) %((%d+) MHz%), width: (%d+)")
+  local ch, mhz, w = smatch(o, "channel (%d+) %((%d+) MHz%), width: (%d+)")
   if not ch then return nil end
-  return { ifname = ifn, ssid = o:match("ssid ([^\n]+)") or "", channel = tonumber(ch),
+  return { ifname = ifn, ssid = smatch(o, "ssid ([^\n]+)") or "", channel = tonumber(ch),
            band = tonumber(U.band(mhz)), width = tonumber(w),
-           txpower = tonumber(o:match("txpower ([%d%.]+)")) }
+           txpower = tonumber(smatch(o, "txpower ([%d%.]+)")) }
 end
 
 function M.radios(ifnames)
@@ -39,33 +44,103 @@ function M.radios(ifnames)
   return r
 end
 
+local function skip_ws(s, p, lend)
+  while p <= lend do
+    local c = sbyte(s, p)
+    if c ~= 32 and c ~= 9 then break end
+    p = p + 1
+  end
+  return p
+end
+
+local function parse_uint_exact(s, p, lend)
+  return tonumber(ssub(s, p, lend))
+end
+
+local function parse_signed_first(s, p, lend)
+  local n = smatch(s, "^[ \t]*(%-?%d+)", p)
+  if n then return tonumber(n) end
+  return tonumber(smatch(ssub(s, p, lend), "(%-?%d+)"))
+end
+
+local function parse_uint_first(s, p, lend)
+  local n = smatch(s, "^[ \t]*(%d+)", p)
+  if n then return tonumber(n) end
+  return tonumber(smatch(ssub(s, p, lend), "(%d+)"))
+end
+
 function M.parse_stations(r, text, st, order)
+  if not text or text == "" then return st end
   local cur
-  for line in text:gmatch("[^\n]+") do
-    local mac = line:match("^Station (%S+)")
-    if mac then cur = { mac = mac, band = r.band, ifname = r.ifname, channel = r.channel, ssid = r.ssid }; st[mac] = cur
-      if order then order[#order + 1] = mac end
+  local len, pos = #text, 1
+  while pos <= len do
+    local nl = sfind(text, "\n", pos, true)
+    local lend = nl and (nl - 1) or len
+    local b0 = sbyte(text, pos)
+    if b0 == 83 and lend >= pos + 8 and ssub(text, pos, pos + 7) == "Station " then
+      local mac = smatch(text, "^(%S+)", pos + 8)
+      if mac then
+        cur = { mac = mac, band = r.band, ifname = r.ifname, channel = r.channel, ssid = r.ssid }
+        st[mac] = cur
+        if order then order[#order + 1] = mac end
+      end
     elseif cur then
-      local k, v = line:match("^%s*([%a %-]+):%s*(.-)%s*$")
-      if k == "rx bytes" then cur.rxb = tonumber(v)
-      elseif k == "tx bytes" then cur.txb = tonumber(v)
-      elseif k == "tx packets" then cur.txp = tonumber(v)
-      elseif k == "tx retries" then cur.txr = tonumber(v)
-      elseif k == "tx failed" then cur.txf = tonumber(v)
-      elseif k == "signal" then cur.sig = tonumber(v:match("(%-?%d+)"))
-      elseif k == "signal avg" then cur.sigavg = tonumber(v:match("(%-?%d+)"))
-      elseif k == "inactive time" then cur.inactive = tonumber(v:match("(%d+)"))
-      elseif k == "tx bitrate" or k == "rx bitrate" then
-        local rate, std, nss = U.parse_bitrate(v)
-        if k == "tx bitrate" then
-          cur.link_tx = rate and rate / 1e6
-          cur.std, cur.nss = std or cur.std, nss or cur.nss
-        else
-          cur.link_rx = rate and rate / 1e6
-          cur.std, cur.nss = cur.std or std, cur.nss or nss
+      local col = sfind(text, ":", pos, true)
+      if col and col <= lend then
+        local a = pos
+        while a < col do
+          local c = sbyte(text, a)
+          if c ~= 32 and c ~= 9 then break end
+          a = a + 1
         end
-      elseif k == "connected time" then cur.conn = tonumber(v:match("(%d+)")) end
+        local klen = col - a
+        if klen >= 6 and klen <= 14 then
+          local k0 = sbyte(text, a)
+          if k0 == 114 then
+            if klen == 8 and ssub(text, a, col - 1) == "rx bytes" then
+              cur.rxb = parse_uint_exact(text, col + 1, lend)
+            elseif klen == 10 and sbyte(text, a + 3) == 98 and ssub(text, a, col - 1) == "rx bitrate" then
+              local rate, std, nss = parse_bitrate(ssub(text, skip_ws(text, col + 1, lend), lend))
+              cur.link_rx = rate and rate / 1e6
+              cur.std, cur.nss = cur.std or std, cur.nss or nss
+            end
+          elseif k0 == 116 then
+            if klen == 8 and ssub(text, a, col - 1) == "tx bytes" then
+              cur.txb = parse_uint_exact(text, col + 1, lend)
+            elseif klen == 10 then
+              local k3 = sbyte(text, a + 3)
+              if k3 == 112 and ssub(text, a, col - 1) == "tx packets" then
+                cur.txp = parse_uint_exact(text, col + 1, lend)
+              elseif k3 == 114 and ssub(text, a, col - 1) == "tx retries" then
+                cur.txr = parse_uint_exact(text, col + 1, lend)
+              elseif k3 == 98 and ssub(text, a, col - 1) == "tx bitrate" then
+                local rate, std, nss = parse_bitrate(ssub(text, skip_ws(text, col + 1, lend), lend))
+                cur.link_tx = rate and rate / 1e6
+                cur.std, cur.nss = std or cur.std, nss or cur.nss
+              end
+            elseif klen == 9 and ssub(text, a, col - 1) == "tx failed" then
+              cur.txf = parse_uint_exact(text, col + 1, lend)
+            end
+          elseif k0 == 115 then
+            if klen == 6 and ssub(text, a, col - 1) == "signal" then
+              cur.sig = parse_signed_first(text, col + 1, lend)
+            elseif klen == 10 and ssub(text, a, col - 1) == "signal avg" then
+              cur.sigavg = parse_signed_first(text, col + 1, lend)
+            end
+          elseif k0 == 105 then
+            if klen == 13 and ssub(text, a, col - 1) == "inactive time" then
+              cur.inactive = parse_uint_first(text, col + 1, lend)
+            end
+          elseif k0 == 99 then
+            if klen == 14 and ssub(text, a, col - 1) == "connected time" then
+              cur.conn = parse_uint_first(text, col + 1, lend)
+            end
+          end
+        end
+      end
     end
+    if not nl then break end
+    pos = nl + 1
   end
   return st
 end
@@ -77,7 +152,7 @@ function M.stations(rad)
 end
 
 ------------------------------------------------------------------ probe interface
-local function bps(mbit) return mbit and math.floor(mbit * 1e6 + 0.5) or nil end
+local function bps(mbit) return mbit and floor(mbit * 1e6 + 0.5) or nil end
 local function bandstr(b) return b == 5 and "5" or b == 2.4 and "2.4" or b and tostring(b) or nil end
 M.bps, M.bandstr = bps, bandstr
 
@@ -135,12 +210,15 @@ end
 -- in the state document, follows it)
 function P:stations()
   local st, order, out = {}, {}, {}
-  for _, r in ipairs(self.rad) do M.parse_stations(r, sh("iw dev " .. r.ifname .. " station dump"), st, order) end
-  for _, mac in ipairs(order) do
+  local parse_st = M.parse_stations
+  for _, r in ipairs(self.rad) do parse_st(r, sh("iw dev " .. r.ifname .. " station dump"), st, order) end
+  local replay = sys.replay
+  for i = 1, #order do
+    local mac = order[i]
     local e = station_of(st[mac])
     -- Frozen v2 replay documents omitted the standard for HT-only stations.
-    if sys.replay and e.standard == "n" then e.standard = nil end
-    out[mac:lower()] = e
+    if replay and e.standard == "n" then e.standard = nil end
+    out[slower(mac)] = e
   end
   return out
 end
@@ -148,10 +226,10 @@ end
 function P:station(mac)
   for _, ifn in ipairs(self.cfg.wifi or {}) do
     local o = sh("iw dev " .. ifn .. " station get " .. mac)
-    if o:match("\n%s*signal:%s*(%-?%d+)") then
+    if smatch(o, "\n%s*signal:%s*(%-?%d+)") then
       local inf = sh("iw dev " .. ifn .. " info")
-      local mhz = tonumber(inf:match("channel %d+ %((%d+) MHz") or "")
-      local st = M.parse_stations({ ifname = ifn, ssid = inf:match("ssid ([^\n]+)") }, "Station " .. mac .. "\n" .. o:gsub("^Station[^\n]*\n", ""), {})[mac]
+      local mhz = tonumber(smatch(inf, "channel %d+ %((%d+) MHz") or "")
+      local st = M.parse_stations({ ifname = ifn, ssid = smatch(inf, "ssid ([^\n]+)") }, "Station " .. mac .. "\n" .. sgsub(o, "^Station[^\n]*\n", ""), {})[mac]
       local e = station_of(st)
       e.band = U.band(mhz) or (self.cfg.wifi_band and self.cfg.wifi_band[ifn]) or nil
       e.ssid = st.ssid
@@ -164,7 +242,7 @@ end
 function P:kick(mac)
   local del = {}
   for _, ifn in ipairs(self.cfg.wifi or {}) do del[#del + 1] = "iw dev " .. ifn .. " station del " .. mac .. " 2>/dev/null" end
-  if #del > 0 then sys.exec(table.concat(del, "; ")) end
+  if #del > 0 then sys.exec(tconcat(del, "; ")) end
   return true
 end
 

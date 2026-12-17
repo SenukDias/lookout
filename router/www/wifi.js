@@ -7,7 +7,7 @@ const L = window.LK; if (!L) return;
 // where this box answers on the home network (its own address, not the main router's)
 const addr = () => { const d = L.D(), ip = d && d.router && d.router.lan_ip; return `${ip || location.hostname}:${ip ? 8080 : location.port || 80}`; };
 const { $, esc, arr, obj, si, pcols, toast } = window.LOOKOUT_KIT, { call, say } = window.LOOKOUT_CALL;
-const W = { data: null, at: 0, busy: false, saving: false, revision: 0, err: '', cur: null, meas: null, adding: false, sig: '' };
+const W = { data: null, at: 0, busy: false, saving: false, revision: 0, err: '', cur: null, meas: null, adding: false, sig: '', staticSig: '', liveSig: '', chipsHtml: '', liveHtml: '' };
 const N = 10;                         // readings per measurement, one a second
 const GOOD = -67;                     // a common "good for video calls" line for Wi-Fi signal
 const pos = d => Math.max(0, Math.min(1, (d + 90) / 60));
@@ -90,18 +90,23 @@ async function delRoom(n) {
 
 /* ---------- advice ---------- */
 const bestFast = r => r.c && (!r.a || r.c.sig >= r.a.sig) ? { r: r.c, nm: '6 GHz' } : r.a ? { r: r.a, nm: '5 GHz' } : null;
-function advice(R) {
-  const good = R.filter(r => { const f = bestFast(r); return f && f.r.sig >= GOOD && !(f.r.rt != null && f.r.rt >= 15); }), out = [];
-  const s24 = ssidOf('2.4');
-  if (good.length) out.push(['ok', good.map(r => r.n).join(', '), good.some(r => r.c && r.c.sig >= GOOD) ? 'Full speed on 5 or 6 GHz. Nothing to do.' : 'Full speed on 5 GHz. Nothing to do.']);
-  R.forEach(r => {
-    const b = r.b, bf = bestFast(r), hi = bf && bf.r, hiNm = bf && bf.nm;
-    if (hi && hi.sig >= GOOD && hi.rt != null && hi.rt >= 15) out.push(['slow', r.n, `Signal is good but ${Math.round(hi.rt)}% of packets had to be resent. That points to interference (a microwave, a neighbour on the same channel), not distance.`]);
-    else if (hi && hi.sig < GOOD && b && b.sig >= GOOD) out.push(['slow', r.n, `${hiNm} is weak here (${dbm(hi.sig)} dBm). The 2.4 GHz network${s24 ? ` "${s24}"` : ''} is steadier at ${dbm(b.sig)} dBm: use it for devices that stay in this room.`]);
-    else if (hi && hi.sig < GOOD && hi.sig >= -75 && !b) out.push(['slow', r.n, `${hiNm} is weak here (${dbm(hi.sig)} dBm). 2.4 GHz reaches further: join${s24 ? ` "${s24}"` : ' the 2.4 GHz network'} and measure again to compare.`]);
-    else if ((hi && hi.sig < -75 || !hi && b && b.sig < GOOD) && !(b && b.sig >= GOOD)) out.push(['drop', r.n, `${hi && b ? 'Measured bands are' : 'The signal is'} weak. Expect slow speeds and drops. Moving the ${L.box()} closer, or a mesh point between it and ${r.n.toLowerCase()}, would fix it.`]);
-    else if (!hi && b && b.sig >= GOOD) out.push(['ok', r.n, `Good on 2.4 GHz (${dbm(b.sig)} dBm). Measure on 5 GHz too to see if the faster band reaches.`]);
-  });
+function advice(R, s24 = ssidOf('2.4')) {
+  const good = [], items = [], out = [];
+  let hasGood6 = false;
+  for (let i = 0; i < R.length; i++) {
+    const r = R[i], bf = bestFast(r), hi = bf && bf.r, hiNm = bf && bf.nm, b = r.b;
+    if (hi && hi.sig >= GOOD && !(hi.rt != null && hi.rt >= 15)) {
+      good.push(r.n);
+      if (r.c && r.c.sig >= GOOD) hasGood6 = true;
+    }
+    if (hi && hi.sig >= GOOD && hi.rt != null && hi.rt >= 15) items.push(['slow', r.n, `Signal is good but ${Math.round(hi.rt)}% of packets had to be resent. That points to interference (a microwave, a neighbour on the same channel), not distance.`]);
+    else if (hi && hi.sig < GOOD && b && b.sig >= GOOD) items.push(['slow', r.n, `${hiNm} is weak here (${dbm(hi.sig)} dBm). The 2.4 GHz network${s24 ? ` "${s24}"` : ''} is steadier at ${dbm(b.sig)} dBm: use it for devices that stay in this room.`]);
+    else if (hi && hi.sig < GOOD && hi.sig >= -75 && !b) items.push(['slow', r.n, `${hiNm} is weak here (${dbm(hi.sig)} dBm). 2.4 GHz reaches further: join${s24 ? ` "${s24}"` : ' the 2.4 GHz network'} and measure again to compare.`]);
+    else if ((hi && hi.sig < -75 || !hi && b && b.sig < GOOD) && !(b && b.sig >= GOOD)) items.push(['drop', r.n, `${hi && b ? 'Measured bands are' : 'The signal is'} weak. Expect slow speeds and drops. Moving the ${L.box()} closer, or a mesh point between it and ${r.n.toLowerCase()}, would fix it.`]);
+    else if (!hi && b && b.sig >= GOOD) items.push(['ok', r.n, `Good on 2.4 GHz (${dbm(b.sig)} dBm). Measure on 5 GHz too to see if the faster band reaches.`]);
+  }
+  if (good.length) out.push(['ok', good.join(', '), hasGood6 ? 'Full speed on 5 or 6 GHz. Nothing to do.' : 'Full speed on 5 GHz. Nothing to do.']);
+  for (let i = 0; i < items.length; i++) out.push(items[i]);
   return out;
 }
 
@@ -110,51 +115,35 @@ function paint(force) {
   if (W.saving || (W.adding && $('wRoomIn'))) return;
   const body = $('wifiBody'); if (!body || !$('v-wifi').classList.contains('on')) return;
   const LD = L.D();
-  if (LD && LD.has && !LD.has('wifi')) { W.sig = 'off';
+  if (LD && LD.has && !LD.has('wifi')) {
+    const hasAp = (LD.apRadios || []).length > 0, offSig = 'off:' + (hasAp ? 1 : 0);
+    if (!force && W.sig === offSig) return;
+    W.sig = offSig; W.staticSig = W.liveSig = W.chipsHtml = W.liveHtml = '';
     // (no Wi-Fi of its own, but access points that share theirs: room coverage is measured on this box's Wi-Fi only)
-    body.innerHTML = (LD.apRadios || []).length ? `<div class="wait"><div class="xbig">This ${L.box()} has no Wi-Fi of its own</div><div class="sub">Room coverage is measured on its own Wi-Fi. Your access points’ devices and their signal are on the <a href="#" data-apgo="">Access points</a> page.</div></div>`
+    body.innerHTML = hasAp ? `<div class="wait"><div class="xbig">This ${L.box()} has no Wi-Fi of its own</div><div class="sub">Room coverage is measured on its own Wi-Fi. Your access points’ devices and their signal are on the <a href="#" data-apgo="">Access points</a> page.</div></div>`
       : `<div class="wait"><div class="xbig">No Wi-Fi on this ${L.box()}</div><div class="sub">${esc(LD.why('wifi'))}</div></div>`; return; }
   const sta = obj(W.data).sta, R0 = rooms();
-  const has6 = (LD && arr(LD.radios).some(r => String(r.band) === '6')) || (sta && String(sta.band) === '6') || R0.some(r => obj(r.r)['6'] && obj(r.r)['6'].sig);
-  const sig = JSON.stringify([!!W.data, W.cur, W.meas && W.meas.n, W.adding, W.err, R0, has6, sta && sta.sig, sta && sta.band, sta && sta.link, sta && sta.node]);
-  if (!force && sig === W.sig) return; W.sig = sig;
   if (W.cur && !R0.some(r => r.n === W.cur)) W.cur = null;
   if (!W.cur && R0.length && !W.meas) W.cur = R0[0].n;
-  if (!W.data) { $('wChips').innerHTML = ''; body.innerHTML = W.err ? `<div class="wait"><div class="xbig">Coverage didn't load</div><div class="sub">${esc(W.err)}</div></div>` : `<div class="wait"><div class="sub">Loading…</div></div>`; return; }
-  // room chips
-  const chips = R0.map(r => `<button class="chip ${r.n === W.cur ? 'on' : ''}" data-room="${esc(r.n)}" aria-pressed="${r.n === W.cur}">${esc(r.n)}</button>`).join('')
-    + (W.adding ? `<input class="chipin" id="wRoomIn" maxlength="32" placeholder="Room name" aria-label="New room name" enterkeyhint="done">` : `<button class="chip add" id="wAdd">+ Add room</button>`);
-  $('wChips').innerHTML = chips;
-  if (W.adding) { const i = $('wRoomIn'); i.focus(); i.onkeydown = e => { if (!W.adding || e.isComposing) return; if (e.key === 'Enter') addRoom(i.value); if (e.key === 'Escape') { W.adding = false; paint(true); } }; i.onblur = () => setTimeout(() => W.adding && $('wRoomIn') === i && addRoom(i.value), 0); }
+  const has6 = (LD && arr(LD.radios).some(r => String(r.band) === '6')) || (sta && String(sta.band) === '6') || R0.some(r => obj(r.r)['6'] && obj(r.r)['6'].sig);
+  const s24 = ssidOf('2.4'), box = L.box(), who = W.data && W.data.mac ? devName(W.data.mac) : '';
+  const staticSig = JSON.stringify([!!W.data, W.cur, W.adding, W.err, R0, has6, s24, box, !!(W.data && W.data.mac)]);
+  const liveSig = JSON.stringify([W.cur, W.meas && W.meas.n, W.meas && W.meas.room, sta && sta.sig, sta && sta.band, sta && sta.link, sta && sta.node, who, box, !!(W.data && W.data.mac)]);
+  if (!force && staticSig === W.staticSig && liveSig === W.liveSig) return;
+  W.sig = staticSig + '|' + liveSig;
+  if (!W.data) {
+    W.staticSig = staticSig; W.liveSig = liveSig; W.liveHtml = '';
+    if (W.chipsHtml !== '') { $('wChips').innerHTML = ''; W.chipsHtml = ''; }
+    body.innerHTML = W.err ? `<div class="wait"><div class="xbig">Coverage didn't load</div><div class="sub">${esc(W.err)}</div></div>` : `<div class="wait"><div class="sub">Loading…</div></div>`; return;
+  }
+  const howTip = `How strongly the ${box} hears this device. A saved reading is the median of ${N} one-second readings. It moves by about ±5 dB with how you hold the phone, so compare rooms measured with the same phone.`;
   // live reading
   const live = sta && sta.sig, [k, lb] = live ? st(sta.sig) : ['off', ''];
-  const cap = live ? `${W.cur ? `<b>${esc(W.cur)}</b><span class="dt">·</span>` : ''}${si(k, 14).replace('<svg', '<svg style="display:inline-block;vertical-align:-2px;margin-right:4px"')}<b>${lb}</b><span class="dt">·</span>${esc(devName(W.data.mac))} on ${esc(sta.band)} GHz${sta.link ? `, ${Math.round(sta.link)} Mbps link` : ''}${sta.node ? `<span class="dt">·</span>measured by ${esc(apNm(sta.node))}, which updates every 10 seconds` : ''}`
-    : W.data.mac ? `This device isn't on the ${L.box()}'s Wi-Fi (wired, or joined to ${L.D() && L.D().ap ? 'the main router or another access point' : 'another access point'}). Measure from a phone on home Wi-Fi.`
-    : `The ${L.box()} can't tell which device this is. Open lookout on your phone over home Wi-Fi at <b>${esc(addr())}</b>, not through the remote link.`;
+  const cap = live ? `${W.cur ? `<b>${esc(W.cur)}</b><span class="dt">·</span>` : ''}${si(k, 14).replace('<svg', '<svg style="display:inline-block;vertical-align:-2px;margin-right:4px"')}<b>${lb}</b><span class="dt">·</span>${esc(who)} on ${esc(sta.band)} GHz${sta.link ? `, ${Math.round(sta.link)} Mbps link` : ''}${sta.node ? `<span class="dt">·</span>measured by ${esc(apNm(sta.node))}, which updates every 10 seconds` : ''}`
+    : W.data.mac ? `This device isn't on the ${box}'s Wi-Fi (wired, or joined to ${LD && LD.ap ? 'the main router or another access point' : 'another access point'}). Measure from a phone on home Wi-Fi.`
+    : `The ${box} can't tell which device this is. Open lookout on your phone over home Wi-Fi at <b>${esc(addr())}</b>, not through the remote link.`;
   const m = W.meas, prog = m ? m.n / N : 0;
-  const R = R0.map(r => ({
-    n: r.n,
-    c: obj(r.r)['6'] && obj(r.r)['6'].sig ? r.r['6'] : null,
-    a: obj(r.r)['5'] && obj(r.r)['5'].sig ? r.r['5'] : null,
-    b: obj(r.r)['2.4'] && obj(r.r)['2.4'].sig ? r.r['2.4'] : null,
-  }));
-  const done = R.filter(r => r.c || r.a || r.b);
-  const goodFast = R.filter(r => (r.c && r.c.sig >= GOOD) || (r.a && r.a.sig >= GOOD)).length;
-  const nFast = R.filter(r => r.c || r.a).length;
-  const devs = new Set(done.flatMap(r => [r.c && r.c.dev, r.a && r.a.dev, r.b && r.b.dev]).filter(Boolean));
-  const TD = advice(R);
-  const s24 = ssidOf('2.4'), joinTip = `Each band is measured on whichever one the phone is joined to. To measure 2.4 GHz, join ${s24 ? `"${esc(s24)}"` : 'the 2.4 GHz network'} and measure again.`;
-  const howTip = `How strongly the ${L.box()} hears this device. A saved reading is the median of ${N} one-second readings. It moves by about ±5 dB with how you hold the phone, so compare rooms measured with the same phone.`;
-  const bar = (x, c) => `<div class="bar"><b style="width:${x ? pos(x.sig) * 100 : 0}%;background:${c}"></b><i style="left:${pos(GOOD) * 100}%"></i></div>`;
-  const cell = (x, band) => {
-    const col = band === '6' ? 'var(--cat-3)' : band === '5' ? 'var(--cat-1)' : 'var(--cat-2)';
-    const tip = band === '2.4' ? joinTip : `Join the ${band} GHz network and measure this room to fill it in.`;
-    return x ? `<div class="bd"><div class="l1">${si(st(x.sig)[0], 12)}<b>${dbm(x.sig)} dBm</b><span>${st(x.sig)[1]}</span></div>${bar(x, col)}<small>${[x.link ? `${esc(x.link)} Mbps` : '', x.rt != null ? `${esc(x.rt)}% resent` : ''].filter(Boolean).join(' · ') || '&nbsp;'}</small></div>`
-      : `<div class="bd na" tabindex="0" data-tip="${esc(tip)}"><div class="l1"><span>Not measured</span></div>${bar(null, '')}<small>&nbsp;</small></div>`;
-  };
-  body.innerHTML = `
-  <div class="card2 a-live">
-    <div class="th"><h2>Signal now</h2><span class="note" tabindex="0" data-tip="${esc(howTip)}">as the ${L.box()} hears this device</span></div>
+  const liveInner = `<div class="th"><h2>Signal now</h2><span class="note" tabindex="0" data-tip="${esc(howTip)}">as the ${box} hears this device</span></div>
     <div class="hero"><div class="num ${live ? '' : 'na'}">${live ? `${dbm(sta.sig)}<small>dBm</small>` : '—'}</div><div class="cap">${cap}</div></div>
     <div class="gauge"><div class="gbar">${ZN.slice(1).map(([a]) => `<i style="left:${pos(a) * 100}%"></i>`).join('')}</div><div class="mk" ${live ? '' : 'hidden'} style="left:${live ? pos(sta.sig) * 100 : 0}%"></div>
       <div class="ticks">${[-90, -75, -67, -55, -30].map((d, i) => `<i class="${i === 0 ? 't0' : i === 4 ? 't9' : ''}" style="left:${pos(d) * 100}%">${dbm(d)}</i>`).join('')}${ZN.map(([a, b, l]) => `<span class="${live && sta.sig >= a && sta.sig < b ? 'on' : ''}" style="left:${pos(a) * 100}%;width:${(pos(b) - pos(a)) * 100}%">${l}</span>`).join('')}</div></div>
@@ -162,13 +151,54 @@ function paint(force) {
       <button class="btn2" id="wMeas" ${!W.cur || !live || m ? 'disabled' : ''} data-tip="Stand where you usually use the phone and hold still for ${N} seconds.">${m ? `Measuring ${esc(m.room)}…` : W.cur ? `Measure ${esc(W.cur)}` : 'Add a room to measure'}</button>
       <div class="prog" role="progressbar" aria-label="Measurement progress" aria-valuenow="${m ? m.n : 0}" aria-valuemax="${N}"><b style="width:${prog * 100}%"></b></div>
       <span class="note">${m ? `${m.n} of ${N} s · hold still` : `Takes ${N} s`}</span>
-    </div>
+    </div>`;
+  const liveCard = body.querySelector && body.querySelector('.a-live');
+  if (!force && liveCard && staticSig === W.staticSig) {
+    W.liveSig = liveSig;
+    if (liveInner !== W.liveHtml) { liveCard.innerHTML = liveInner; W.liveHtml = liveInner; }
+    return;
+  }
+  W.staticSig = staticSig; W.liveSig = liveSig; W.liveHtml = liveInner;
+  // room chips
+  const chips = R0.map(r => `<button class="chip ${r.n === W.cur ? 'on' : ''}" data-room="${esc(r.n)}" aria-pressed="${r.n === W.cur}">${esc(r.n)}</button>`).join('')
+    + (W.adding ? `<input class="chipin" id="wRoomIn" maxlength="32" placeholder="Room name" aria-label="New room name" enterkeyhint="done">` : `<button class="chip add" id="wAdd">+ Add room</button>`);
+  if (chips !== W.chipsHtml) { $('wChips').innerHTML = chips; W.chipsHtml = chips; }
+  if (W.adding) { const i = $('wRoomIn'); i.focus(); i.onkeydown = e => { if (!W.adding || e.isComposing) return; if (e.key === 'Enter') addRoom(i.value); if (e.key === 'Escape') { W.adding = false; paint(true); } }; i.onblur = () => setTimeout(() => W.adding && $('wRoomIn') === i && addRoom(i.value), 0); }
+  const R = R0.map(r => { const rr = obj(r.r); return {
+    n: r.n,
+    c: rr['6'] && rr['6'].sig ? rr['6'] : null,
+    a: rr['5'] && rr['5'].sig ? rr['5'] : null,
+    b: rr['2.4'] && rr['2.4'].sig ? rr['2.4'] : null,
+  }; });
+  const done = R.filter(r => r.c || r.a || r.b);
+  let goodFast = 0, nFast = 0;
+  const devs = new Set();
+  for (let i = 0; i < R.length; i++) {
+    const r = R[i];
+    if (r.c || r.a) { nFast++; if ((r.c && r.c.sig >= GOOD) || (r.a && r.a.sig >= GOOD)) goodFast++; }
+    if (r.c && r.c.dev) devs.add(r.c.dev);
+    if (r.a && r.a.dev) devs.add(r.a.dev);
+    if (r.b && r.b.dev) devs.add(r.b.dev);
+  }
+  const TD = advice(R, s24);
+  const joinTip = `Each band is measured on whichever one the phone is joined to. To measure 2.4 GHz, join ${s24 ? `"${esc(s24)}"` : 'the 2.4 GHz network'} and measure again.`;
+  const bar = (x, c) => `<div class="bar"><b style="width:${x ? pos(x.sig) * 100 : 0}%;background:${c}"></b><i style="left:${pos(GOOD) * 100}%"></i></div>`;
+  const cell = (x, band) => {
+    const col = band === '6' ? 'var(--cat-3)' : band === '5' ? 'var(--cat-1)' : 'var(--cat-2)';
+    const tip = band === '2.4' ? joinTip : `Join the ${band} GHz network and measure this room to fill it in.`;
+    if (!x) return `<div class="bd na" tabindex="0" data-tip="${esc(tip)}"><div class="l1"><span>Not measured</span></div>${bar(null, '')}<small>&nbsp;</small></div>`;
+    const [sk, sl] = st(x.sig);
+    return `<div class="bd"><div class="l1">${si(sk, 12)}<b>${dbm(x.sig)} dBm</b><span>${sl}</span></div>${bar(x, col)}<small>${[x.link ? `${esc(x.link)} Mbps` : '', x.rt != null ? `${esc(x.rt)}% resent` : ''].filter(Boolean).join(' · ') || '&nbsp;'}</small></div>`;
+  };
+  body.innerHTML = `
+  <div class="card2 a-live">
+    ${liveInner}
   </div>
   <div class="card2 a-rooms${R0.length ? '' : ' wide'}">
     <div class="th"><h2>Rooms</h2>${done.length ? `<div class="r legend">${has6 ? `<span class="lg"><i style="background:var(--cat-3)"></i>6 GHz</span>` : ''}<span class="lg"><i style="background:var(--cat-1)"></i>5 GHz, faster</span><span class="lg"><i style="background:var(--cat-2)"></i>2.4 GHz, reaches further</span><span class="lg"><i class="dsh"></i>Good above ${dbm(GOOD)} dBm</span></div>` : ''}</div>
     ${done.length ? `<div class="xstat"><div class="xbig">${nFast ? `${goodFast} of ${nFast}` : done.length}</div><div class="sub">${nFast ? `${nFast === 1 ? 'room gets' : 'rooms get'} a good ${has6 ? '5 or 6 GHz' : '5 GHz'} signal` : `${done.length === 1 ? 'room measured' : 'rooms measured'} on 2.4 GHz only`}</div></div>
     <div class="pcols rooms end" id="wRooms"></div>`
-    : `<div class="wait"><div class="xbig">${R0.length ? 'Nothing measured yet' : 'No rooms yet'}</div><div class="sub">Add the rooms you use, then walk to each one with your phone and tap Measure. Start next to the ${L.box()} so you have a baseline. Advice shows up after the first room is measured.</div></div>`}
+    : `<div class="wait"><div class="xbig">${R0.length ? 'Nothing measured yet' : 'No rooms yet'}</div><div class="sub">Add the rooms you use, then walk to each one with your phone and tap Measure. Start next to the ${box} so you have a baseline. Advice shows up after the first room is measured.</div></div>`}
   </div>
   ${R0.length ? `<div class="card2 a-read">
     <div class="th"><h2>Saved readings</h2>${devs.size > 1 ? `<span class="note warn" tabindex="0" data-tip="These readings come from ${devs.size} different devices. Rooms compare fairly only when measured with the same phone.">${si('slow', 12)}measured with ${devs.size} devices</span>` : `<span class="note" tabindex="0" data-tip="${esc(howTip)}">median of ${N} readings each</span>`}</div>

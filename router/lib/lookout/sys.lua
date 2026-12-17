@@ -101,10 +101,11 @@ function M.time() if R then return R.time() end; return os.time() end
 local last_mono = nil
 function M.mono()
   if R then return R.now() end
-  local f = io_open("/proc/uptime", "r")
+  local f = nixio.open("/proc/uptime", "r")
   if f then
-    local up = tonumber((f:read("*l") or ""):match("^%s*([%d%.]+)") or "")
+    local s = f:read(32)
     f:close()
+    local up = s and tonumber(s:match("^%s*([%d%.]+)") or "")
     if up then last_mono = up; return up end
   end
   if last_mono then return last_mono end
@@ -124,8 +125,10 @@ function M.shquote(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
 ------------------------------------------------------------------ files
 local function account(p, n)
   local root = M.acct_root or M.own.DATA or (M.own.BASE and M.own.BASE .. "/data")
-  if not root or p:sub(1, #root + 1) ~= root .. "/" then return end
-  local class = p:sub(#root + 2):gsub("%d%d%d%d%-%d%d%-%d%d", "DAY"):gsub("%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d", "TS")
+  if not root then return end
+  local rlen = #root
+  if p:byte(rlen + 1) ~= 47 or p:sub(1, rlen) ~= root then return end
+  local class = p:sub(rlen + 2):gsub("%d%d%d%d%-%d%d%-%d%d", "DAY"):gsub("%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d", "TS")
   local day = M.date("%Y-%m-%d")
   if M.writes_day ~= day then M.writes, M.written, M.writes_day = {}, 0, day end
   local e = M.writes[class] or { n = 0, b = 0 }; M.writes[class] = e
@@ -133,8 +136,8 @@ local function account(p, n)
 end
 
 function M.open(p, mode)
-  p = rd(p)
-  if own(p) then return io_open(p, mode) end
+  if REDIR then p = rd(p) end
+  if not R or R.own(p) then return io_open(p, mode) end
   mode = mode or "r"
   if mode:find("[wa+]") then R.note("write-refused", p); return nil end
   local fp = R.fs(p); if not fp then return nil, "No such file or directory", 2 end
@@ -155,12 +158,21 @@ function M.exists_checked(p)
   if b == nil and err then return false, "unreadable" end
   return true
 end
-function M.readf(p) return (M.read_checked(p)) end
+function M.readf(p)
+  if REDIR then p = rd(p) end
+  local fp
+  if not R or R.own(p) then fp = p
+  else fp = R.fs(p); if not fp then return nil end end
+  local f = io_open(fp, "r")
+  if not f then return nil end
+  local d = f:read("*a"); f:close()
+  return d
+end
 -- count a write made by a helper (tar, a download) against the day's budget
 function M.count_write(p, n) account(p, n or 0) end
 function M.writef(p, d)
-  p = rd(p)
-  if not own(p) then R.note("write-refused", p); return false end
+  if REDIR then p = rd(p) end
+  if R and not R.own(p) then R.note("write-refused", p); return false end
   local t = p .. ".tmp"; local f = io_open(t, "w"); if not f then return false end
   local wrote = f:write(d)
   local closed = f:close()
@@ -207,20 +219,40 @@ function M.appendf(p, d)
   local f = io_open(p, "a"); if not f then return false end; f:write(d); f:close(); account(p, #d); return true
 end
 function M.touch(p) local f = M.open(p, "w"); if f then f:close(); return true end; return false end
-function M.exists(p) local f = M.open(p, "r"); if f then f:close(); return true end; return false end
+function M.exists(p)
+  if REDIR then p = rd(p) end
+  if not R or R.own(p) then return fs.access(p, "r") == true end
+  return R.fs(p) ~= nil
+end
 function M.remove(p) p = rd(p); if not own(p) then R.note("remove-refused", p); return nil end; return os.remove(p) end
 function M.rename(a, b) a, b = rd(a), rd(b); if not (own(a) and own(b)) then R.note("rename-refused", a); return nil end; return os.rename(a, b) end
 
-local function copy(st) if not st then return nil end; local c = {}; for k, v in pairs(st) do c[k] = v end; return c end
 local function stat_with(f, p)
-  if own(p) then
-    local st = copy(f(p)); if st and R then st.mtime = R.time() end   -- replay: own files are "just written"
+  if not R or R.own(p) then
+    local st = f(p); if st and R then st.mtime = R.time() end   -- replay: own files are "just written"
     return st
   end
   return R.stat(p, f)
 end
-function M.stat(p) return stat_with(fs.stat, rd(p)) end
-function M.lstat(p) return stat_with(fs.lstat, rd(p)) end
+function M.stat(p) return stat_with(fs.stat, REDIR and rd(p) or p) end
+function M.lstat(p) return stat_with(fs.lstat, REDIR and rd(p) or p) end
+-- mtime / size without allocating a stat table on the hot path
+function M.mtime(p)
+  if REDIR then p = rd(p) end
+  if not R or R.own(p) then
+    local mt = fs.stat(p, "mtime")
+    if not mt then return nil end
+    return R and R.time() or mt
+  end
+  local st = R.stat(p, fs.stat)
+  return st and st.mtime or nil
+end
+function M.fsize(p)
+  if REDIR then p = rd(p) end
+  if not R or R.own(p) then return fs.stat(p, "size") end
+  local st = R.stat(p, fs.stat)
+  return st and st.size or nil
+end
 -- seconds since p was modified, nil if it does not exist
 function M.age(p) local st = M.stat(p); return st and (M.time() - st.mtime) or nil end
 -- sorted names in a directory (like ls: no dot files), {} if missing
@@ -271,7 +303,11 @@ function M.statvfs(p)
 end
 
 function M.loadjson(p, def)
-  local d = M.readf(p); local ok, v = pcall(jsonc.parse, d or ""); if ok and type(v) == "table" then return v end; return def
+  local d = M.readf(p)
+  if not d or d == "" then return def end
+  local ok, v = pcall(jsonc.parse, d)
+  if ok and type(v) == "table" then return v end
+  return def
 end
 function M.loadjson_checked(p)
   local raw, why = M.read_checked(p)
@@ -360,15 +396,19 @@ function M.run_for(c, secs, arg3, max_bytes)
   if why then
     nixio.waitpid(pid)
   else
+    local wait_ns = 100000
     while true do
       local wp = nixio.waitpid(pid, "nohang")
       if wp == pid or wp == nil then break end
-      if M.mono() >= deadline then
+      local left = deadline - M.mono()
+      if left <= 0 then
         why = "timeout"; nixio.kill(-pid, 9); nixio.kill(pid, 9)
         nixio.waitpid(pid)
         break
       end
-      nixio.nanosleep(0, 20000000)
+      local ns = math.min(wait_ns, math.max(100000, math.floor(left * 1e9)))
+      nixio.nanosleep(0, ns)
+      if wait_ns < 20000000 then wait_ns = math.min(20000000, wait_ns * 2) end
     end
   end
   return table.concat(parts), why

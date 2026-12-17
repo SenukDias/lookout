@@ -19,55 +19,101 @@
 local sys = require "lookout.sys"
 local uci = require "lookout.uci"
 local readf, sh = sys.readf, sys.sh
+local sfind, smatch, ssub, sgmatch = string.find, string.match, string.sub, string.gmatch
+local max, min, floor = math.max, math.min, math.floor
+local tconcat, tsort = table.concat, table.sort
+local tonumber, type, setmetatable = tonumber, type, setmetatable
 
 local M = { DOMAIN = "net", SRC = "proc" }
 
-function M.netdev()
+local NETDEV_PAT = "^[ \t]*([%w%._%-]+):[ \t]*(%d+)[ \t]+(%d+)[ \t]+%d+[ \t]+%d+[ \t]+%d+[ \t]+%d+[ \t]+%d+[ \t]+%d+[ \t]+(%d+)[ \t]+(%d+)"
+
+local function parse_netdev(text, raw)
   local t = {}
-  for line in (readf("/proc/net/dev") or ""):gmatch("[^\n]+") do
-    local ifn, rest = line:match("^%s*([%w%._%-]+):%s*(.*)$")
-    if ifn then
-      local f = {}; for n in rest:gmatch("%d+") do f[#f + 1] = tonumber(n) end
-      t[ifn] = { rx = f[1] or 0, tx = f[9] or 0, rxp = f[2], txp = f[10] }
+  if not text or text == "" then return t end
+  local col = sfind(text, ":", 1, true)
+  if not col then return t end
+  local len, pos = #text, 1
+  while pos <= len do
+    local nl = sfind(text, "\n", pos, true)
+    local lend = nl and (nl - 1) or len
+    if col < pos then
+      col = sfind(text, ":", pos, true)
+      if not col then break end
     end
+    if col <= lend then
+      local ifn, rx, rxp, tx, txp = smatch(text, NETDEV_PAT, pos)
+      if ifn then
+        rx, rxp, tx, txp = tonumber(rx) or 0, tonumber(rxp), tonumber(tx) or 0, tonumber(txp)
+        if raw then
+          t[ifn] = { rx = rx, tx = tx, rxp = rxp, txp = txp }
+        else
+          t[ifn] = { rx_bytes = rx, tx_bytes = tx, rx_packets = rxp, tx_packets = txp }
+        end
+      else
+        ifn = smatch(text, "^[ \t]*([%w%._%-]+):", pos)
+        if ifn then
+          local rx0, rxp0, tx0, txp0
+          local i = 0
+          for n in sgmatch(ssub(text, col + 1, lend), "%d+") do
+            i = i + 1
+            if i == 1 then rx0 = tonumber(n)
+            elseif i == 2 then rxp0 = tonumber(n)
+            elseif i == 9 then tx0 = tonumber(n)
+            elseif i == 10 then txp0 = tonumber(n); break end
+          end
+          if raw then
+            t[ifn] = { rx = rx0 or 0, tx = tx0 or 0, rxp = rxp0, txp = txp0 }
+          else
+            t[ifn] = { rx_bytes = rx0 or 0, tx_bytes = tx0 or 0, rx_packets = rxp0, tx_packets = txp0 }
+          end
+        end
+      end
+    end
+    if not nl then break end
+    pos = nl + 1
   end
   return t
 end
 
+function M.netdev()
+  return parse_netdev(readf("/proc/net/dev"), true)
+end
+
 function M.parse_ifconfig(o)
   if not o or o == "" then return {} end
-  return { ip4 = o:match("inet%s+addr:(%S+)") or o:match("inet%s+([%d.]+)"),
-           peer = o:match("P%-t%-P:(%S+)") or o:match("destination%s+([%d.]+)"),
-           mask = o:match("Mask:(%S+)") or o:match("netmask%s+(%S+)"),
-           up = o:match("%f[%w]UP%f[%W]") ~= nil }
+  return { ip4 = smatch(o, "inet%s+addr:(%S+)") or smatch(o, "inet%s+([%d.]+)"),
+           peer = smatch(o, "P%-t%-P:(%S+)") or smatch(o, "destination%s+([%d.]+)"),
+           mask = smatch(o, "Mask:(%S+)") or smatch(o, "netmask%s+(%S+)"),
+           up = smatch(o, "%f[%w]UP%f[%W]") ~= nil }
 end
-local function valid_if(s) return type(s) == "string" and s:match("^[%w%._%-@]+$") ~= nil end
+local function valid_if(s) return type(s) == "string" and smatch(s, "^[%w%._%-@]+$") ~= nil end
 function M.peer(ifname) if not valid_if(ifname) then return nil end; return M.parse_ifconfig(sh("ifconfig " .. ifname)).peer end
 function M.addr(ifname) if not valid_if(ifname) then return nil end; return M.parse_ifconfig(sh("ifconfig " .. ifname)).ip4 end
 function M.addr_of(ifname)
   if not valid_if(ifname) then return nil end
   local i = M.parse_ifconfig(sh("ifconfig " .. ifname))
   if i.ip4 then return i.ip4, i.mask end
-  return sh("ip -4 addr show dev " .. ifname):match("inet (%d+%.%d+%.%d+%.%d+)/(%d+)")
+  return smatch(sh("ip -4 addr show dev " .. ifname), "inet (%d+%.%d+%.%d+%.%d+)/(%d+)")
 end
 
 function M.cidr(ip, bits)
   local o = {}
-  for n in (ip or ""):gmatch("%d+") do o[#o + 1] = tonumber(n) end
+  for n in sgmatch(ip or "", "%d+") do o[#o + 1] = tonumber(n) end
   bits = tonumber(bits)
   if #o ~= 4 or not bits or bits < 0 or bits > 32 then return nil end
   local out = {}
   for i = 1, 4 do
-    local keep = math.max(0, math.min(8, bits - (i - 1) * 8))
+    local keep = max(0, min(8, bits - (i - 1) * 8))
     local block = 2 ^ (8 - keep)
-    out[i] = math.floor(o[i] / block) * block
+    out[i] = floor(o[i] / block) * block
   end
-  return table.concat(out, ".") .. "/" .. bits
+  return tconcat(out, ".") .. "/" .. bits
 end
 
 function M.ping(host)
   local o = sh("ping -c 1 -W 1 " .. host)
-  return tonumber(o:match("time=([%d%.]+)"))
+  return tonumber(smatch(o, "time=([%d%.]+)"))
 end
 
 ------------------------------------------------------------------ probe interface
@@ -82,9 +128,7 @@ end
 function M.new(ctx) return setmetatable({ cfg = ctx.cfg }, P) end
 
 function P:counters()
-  local out = {}
-  for ifn, c in pairs(M.netdev()) do out[ifn] = { rx_bytes = c.rx, tx_bytes = c.tx, rx_packets = c.rxp, tx_packets = c.txp } end
-  return out
+  return parse_netdev(readf("/proc/net/dev"), false)
 end
 
 function P:topology()
@@ -103,7 +147,7 @@ function P:topology()
     if cfg.topology == "ap" and cfg.lan:match("^[%w%._%-]+$") then
       local m = {}
       for n in sh("ls /sys/class/net/" .. cfg.lan .. "/brif"):gmatch("%S+") do m[#m + 1] = n end
-      if #m > 0 then table.sort(m); segs[1].bridge, segs[1].members = true, m end
+      if #m > 0 then tsort(m); segs[1].bridge, segs[1].members = true, m end
     end
   end
   local t = { wan = wan, segments = segs, mode = "router" }

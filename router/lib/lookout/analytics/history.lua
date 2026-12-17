@@ -13,11 +13,13 @@ local Q = require "lookout.sync.queue"
 local I = require "lookout.analytics.insights"
 local ring, r1 = U.ring, U.r1
 local loadjson = sys.loadjson
+local floor, abs = math.floor, math.abs
 
 local M = {}
 local P
 local SPECS = { { k = "h1", sec = 60, n = 60 }, { k = "d1", sec = 600, n = 144 }, { k = "w1", sec = 3600, n = 168 }, { k = "m1", sec = 21600, n = 120 } }
 local acc = {}
+local tot_cache = {}
 M.SPECS, M.acc = SPECS, acc
 
 local function push_bar(spec, a)
@@ -26,9 +28,10 @@ local function push_bar(spec, a)
   ring(h.d, r1(a.rx * 8 / secs / 1e6), spec.n)
   ring(h.u, r1(a.tx * 8 / secs / 1e6), spec.n)
   ring(h.w, r1(a.w * 8 / secs / 1e6), spec.n)
-  ring(h.c, a.cn > 0 and math.floor(a.c / a.cn) or 0, spec.n)
+  ring(h.c, a.cn > 0 and floor(a.c / a.cn) or 0, spec.n)
   local hb = P.hb[spec.k]
-  ring(hb.r, math.floor(a.rx), spec.n); ring(hb.t, math.floor(a.tx), spec.n); ring(hb.w, math.floor(a.w), spec.n)
+  ring(hb.r, floor(a.rx), spec.n); ring(hb.t, floor(a.tx), spec.n); ring(hb.w, floor(a.w), spec.n)
+  tot_cache[spec.k] = nil
 end
 
 -- exact bytes (or Mbps-estimated bytes when hb predates byte counts) for one w1 bar
@@ -96,6 +99,7 @@ local function backfill_m1(tnow, replace_all)
   if replace_all then
     P.m1 = { d = {}, u = {}, w = {}, c = {} }
     P.hb.m1 = { r = {}, t = {}, w = {} }
+    tot_cache.m1 = nil
   else
     -- keep older m1 bars beyond w1's window, replace only the tail covered by w1. Bars drop
     -- newest-first and only while the rebuilt bar holds at least the saved bytes: downtime
@@ -115,6 +119,7 @@ local function backfill_m1(tnow, replace_all)
       table.remove(h.d); table.remove(h.u); table.remove(h.w); table.remove(h.c)
       if #h.d >= off and #hb.r > 0 then table.remove(hb.r); table.remove(hb.t); table.remove(hb.w) end
     end
+    tot_cache.m1 = nil
     -- push only the newest `drop` rebuilt bars, so positions stay aligned with what was removed;
     -- only when every saved bar was dropped may the rest of w1's window be appended
     local push = drop == saved and #bars or drop
@@ -143,6 +148,7 @@ local function write_bounds(DATA, tnow, hstart)
 end
 
 function M.load(DATA)
+  tot_cache = {}
   P = loadjson(DATA .. "/hist.json", {})
   P.h1 = P.h1 or { d = {}, u = {}, w = {}, c = {} }       -- 60 x 1 min
   P.d1 = P.d1 or { d = {}, u = {}, w = {}, c = {} }       -- 144 x 10 min
@@ -235,13 +241,20 @@ end
 -- byte counts existed are estimated from their average speed
 local function hist_totals(t)
   local o = {}
-  for _, sp in ipairs(SPECS) do
-    local h, hb, a = P[sp.k], P.hb[sp.k], acc[sp.k]
+  for idx = 1, 4 do
+    local sp = SPECS[idx]
+    local sk = sp.k
+    local h, hb, a = P[sk], P.hb[sk], acc[sk]
     local n, nb = #h.d, #hb.r
-    local rx, tx, w, k = a.rx, a.tx, a.w, sp.sec * 1e6 / 8
-    for i = 1, n - nb do rx = rx + (h.d[i] or 0) * k; tx = tx + (h.u[i] or 0) * k; w = w + (h.w[i] or 0) * k end
-    for i = 1, nb do rx = rx + hb.r[i]; tx = tx + (hb.t[i] or 0); w = w + (hb.w[i] or 0) end
-    o[sp.k] = { rx = math.floor(rx), tx = math.floor(tx), w = math.floor(w), span = math.floor(n * sp.sec + t - a.start) }
+    local c = tot_cache[sk]
+    if not c or c.h ~= h or c.hb ~= hb or c.n ~= n or c.nb ~= nb then
+      local rx, tx, w, k = 0, 0, 0, sp.sec * 1e6 / 8
+      for i = 1, n - nb do rx = rx + (h.d[i] or 0) * k; tx = tx + (h.u[i] or 0) * k; w = w + (h.w[i] or 0) * k end
+      for i = 1, nb do rx = rx + hb.r[i]; tx = tx + (hb.t[i] or 0); w = w + (hb.w[i] or 0) end
+      c = { h = h, hb = hb, n = n, nb = nb, rx = rx, tx = tx, w = w }
+      tot_cache[sk] = c
+    end
+    o[sk] = { rx = floor(c.rx + a.rx), tx = floor(c.tx + a.tx), w = floor(c.w + a.w), span = floor(n * sp.sec + t - a.start) }
   end
   return o
 end
@@ -249,25 +262,31 @@ M.bucket_push, M.totals = bucket_push, hist_totals
 
 -- one cycle: add the WAN / Wi-Fi bytes to every bar being filled; a finished bar is pushed
 function M.tick(t, drx, dtx, dwl, conns)
-  for _, s in ipairs(SPECS) do
-    local a = acc[s.k]
-    local b = math.floor(t / s.sec) * s.sec
+  local accf = P.accf
+  for idx = 1, 4 do
+    local s = SPECS[idx]
+    local sk = s.k
+    local a = acc[sk]
+    local b = floor(t / s.sec) * s.sec
     if b ~= a.start then
-      if a.cn > 0 or a.rx > 0 or a.tx > 0 or a.w > 0 or math.abs(b - a.start) <= s.sec then bucket_push(s, a) end
-      acc[s.k] = { start = b, rx = 0, tx = 0, w = 0, c = 0, cn = 0 }; a = acc[s.k]
+      if a.cn > 0 or a.rx > 0 or a.tx > 0 or a.w > 0 or abs(b - a.start) <= s.sec then bucket_push(s, a) end
+      a = { start = b, rx = 0, tx = 0, w = 0, c = 0, cn = 0 }
+      acc[sk] = a
     end
     -- a saved bar held back because it looked future-dated (boot before clock sync): merge it
     -- once the clock reaches its window, or flush it once the window has closed
-    local pf = P.accf and valid_acc(P.accf[s.k])
-    if pf and pf.start < b then
-      if pf.cn > 0 or pf.rx > 0 or pf.tx > 0 or pf.w > 0 then push_bar(s, pf) end
-      P.accf[s.k] = nil
-    elseif pf and pf.start == b then
-      a.rx, a.tx, a.w = a.rx + pf.rx, a.tx + pf.tx, a.w + pf.w
-      a.c, a.cn = a.c + pf.c, a.cn + pf.cn
-      P.accf[s.k] = nil
-    elseif not pf and P.accf then
-      P.accf[s.k] = nil
+    if accf then
+      local pf = valid_acc(accf[sk])
+      if pf and pf.start < b then
+        if pf.cn > 0 or pf.rx > 0 or pf.tx > 0 or pf.w > 0 then push_bar(s, pf) end
+        accf[sk] = nil
+      elseif pf and pf.start == b then
+        a.rx, a.tx, a.w = a.rx + pf.rx, a.tx + pf.tx, a.w + pf.w
+        a.c, a.cn = a.c + pf.c, a.cn + pf.cn
+        accf[sk] = nil
+      elseif not pf then
+        accf[sk] = nil
+      end
     end
     a.rx = a.rx + drx; a.tx = a.tx + dtx; a.w = a.w + dwl; a.c = a.c + conns; a.cn = a.cn + 1
   end
@@ -275,8 +294,8 @@ end
 
 function M.add_wifi(b)
   if not b or b <= 0 or not acc then return end
-  for _, s in ipairs(SPECS) do
-    local a = acc[s.k]
+  for idx = 1, 4 do
+    local a = acc[SPECS[idx].k]
     if a then a.w = a.w + b end
   end
 end
