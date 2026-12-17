@@ -898,6 +898,9 @@ async function allowDomain(d, allow) {
 /* download / upload arrows drawn like the icon set, not font glyphs */
 const ADN = '<svg class="arr" viewBox="0 0 24 24" aria-label="down"><path d="M12 4v15M5.5 13l6.5 6.5 6.5-6.5"/></svg>', AUP = '<svg class="arr" viewBox="0 0 24 24" aria-label="up"><path d="M12 20V5M5.5 11 12 4.5l6.5 6.5"/></svg>';
 const put = (el, h) => { el = typeof el === 'string' ? $(el) : el; if (el.__h !== h) { el.innerHTML = h; el.__h = h; return true; } return false; };
+const setTxt = (el, t) => { el = typeof el === 'string' ? $(el) : el; if (el.textContent !== t) el.textContent = t; };
+const setTip = (el, t) => { el = typeof el === 'string' ? $(el) : el; if (el.dataset.tip !== t) el.dataset.tip = t; };
+const setHid = (el, h) => { el = typeof el === 'string' ? $(el) : el; h = !!h; if (el.hidden !== h) el.hidden = h; };
 const nowS = () => Date.now() / 1000;
 const SI = k => window.LOOKOUT_KIT.SI[k];   // status glyphs (kit.js)
 // a request that failed: say why, unless it was a sign-in (the sign-in box is already showing)
@@ -953,16 +956,16 @@ function drawHero() {
     // a quiet moment is not a fault: idle only when nothing passed in the whole recent window, and then grey
     const flow = (w.down_bps || 0) + (w.up_bps || 0) > 0 || (w.spark_down_mbps || []).some(v => v > 0), fb = flow ? 'ok' : 'off';
     put('hNum', `${mbps(w.down_bps || 0)}<small>Mbps down</small>`);
-    $('hNum').dataset.tip = 'Download speed of the whole home, measured where the internet line enters this modem.';
+    setTip('hNum', 'Download speed of the whole home, measured where the internet line enters this modem.');
     put('hCap', `<span>${gl(fb)}<b>${flow ? 'Internet traffic is passing through' : 'No internet traffic right now'}</b></span>`);
   } else {
   put('hNum', med == null ? '—<small>no ping reply</small>' : `${Math.round(med)}<small>ms ping</small>`);
-  $('hNum').dataset.tip = ap ? 'The slower of the two internet ping times below, measured from this access point every few seconds.' : 'The middle of the three ping times below, measured from the router every few seconds.';
+  setTip('hNum', ap ? 'The slower of the two internet ping times below, measured from this access point every few seconds.' : 'The middle of the three ping times below, measured from the router every few seconds.');
   put('hCap', `<span>${gl(st)}<b>${st === 'drop' ? (ap && !num(L.isp) ? 'Main router is not answering' : 'Internet looks down') : st === 'slow' ? 'Internet is up, but slow to answer' : 'Internet is working'}</b></span>`
     );   // crashes are told once, in Router health just below
   }
   const lt = v => num(v) ? Math.round(v) + ' ms' : '—';
-  $('hPings').hidden = !!D.bridge;
+  setHid('hPings', !!D.bridge);
   const pings = [
     ['cloudflare', 'Cloudflare', '1.1.1.1', L.cloudflare, appTile('Cloudflare', 11, 'mini')],
     ['google', 'Google', '8.8.8.8', L.google, appTile('Google', 11, 'mini')],
@@ -975,8 +978,11 @@ function drawHero() {
   put('hPings', D.bridge ? '' : pings.map(([id, n, to, v, tile]) =>
     `<span tabindex="0" data-tip="${n}, ${to}: ${num(v) ? v.toFixed(1) + ' ms' : 'no reply'}${id === actDns ? ' (active DNS)' : ''}" aria-label="${n} ${lt(v)}">${tile}${lt(v)}</span>`).join(''));
   put('hDn', mbps(w.down_bps || 0)); put('hUp', mbps(w.up_bps || 0));
-  sparkInto($('hSpark'), sp);
-  $('hSpark').dataset.tip = sp.length > 1 ? `Download over the last ${sp.length} samples, peak ${Math.max(...sp).toFixed(1)} Mbps` : '';
+  const hSpark = $('hSpark');
+  sparkInto(hSpark, sp);
+  let spMax = 0;
+  for (let i = 0; i < sp.length; i++) if (sp[i] > spMax) spMax = sp[i];
+  setTip(hSpark, sp.length > 1 ? `Download over the last ${sp.length} samples, peak ${spMax.toFixed(1)} Mbps` : '');
   const c = r.conntrack.count, today = `<span class="v tnum">${bytes((w.today_rx_bytes || 0) + (w.today_tx_bytes || 0))}</span>`, since = `Since midnight: ↓ ${bytes(w.today_rx_bytes || 0)} ↑ ${bytes(w.today_tx_bytes || 0)}`;
   // an access point: what passed through it (its uplink port, or its Wi-Fi when the port is not known), and where the main router is
   put('hKv', D.bridge ? `<div tabindex="0" data-tip="${since}. Counted where the internet line enters this modem${u.ifname ? ' (' + esc(u.ifname) + ')' : ''}: every device's internet traffic."><span class="k">Internet today</span>${today}</div>
@@ -1007,16 +1013,28 @@ function hser() {
   if (s === 'wifi') return [{ k: 'd', a: cut(h.w), col: '--cat-3', name: 'Wi-Fi to devices', unit: 'Mbps', fill: true }];
   return [{ k: 'd', a: cut(h.d), col: '--cat-1', name: 'Download', unit: 'Mbps', fill: true }, { k: 'u', a: cut(h.u), col: '--cat-2', name: 'Upload', unit: 'Mbps' }];
 }
+const cTabChips = [...document.querySelectorAll('#cTab .chip')];
 function drawChartHead() {
   if ((S.series === 'flows' && !D.has('flows')) || (S.series === 'wifi' && !wifiAny())) S.series = 'wan';
   const wifiOnly = D.ap && D.uplink && D.uplink.counted === 'wifi';   // then the first series already is the Wi-Fi
   if (S.series === 'wifi' && wifiOnly) S.series = 'wan';
-  document.querySelectorAll('#cTab .chip').forEach(b => { b.hidden = (b.dataset.s === 'flows' && !D.has('flows')) || (b.dataset.s === 'wifi' && (!wifiAny() || wifiOnly)); if (b.dataset.s === 'wan') b.textContent = wanName(); });
-  $('cTab').hidden = [...$('cTab').children].filter(b => !b.hidden).length < 2;   // one choice is no choice
-  $('cH2').textContent = wifiOnly ? 'Wi-Fi traffic' : 'Traffic';
+  const hasFlows = D.has('flows'), hasWifi = wifiAny(), wn = wanName();
+  let visTabs = 0;
+  for (let i = 0; i < cTabChips.length; i++) {
+    const b = cTabChips[i], s = b.dataset.s;
+    const hid = (s === 'flows' && !hasFlows) || (s === 'wifi' && (!hasWifi || wifiOnly));
+    if (b.hidden !== hid) b.hidden = hid;
+    if (!hid) visTabs++;
+    if (s === 'wan' && b.textContent !== wn) b.textContent = wn;
+    const on = s === S.series;
+    b.classList.toggle('on', on);
+    const ap = String(on);
+    if (b.getAttribute('aria-pressed') !== ap) b.setAttribute('aria-pressed', ap);
+  }
+  setHid('cTab', visTabs < 2);   // one choice is no choice
+  setTxt('cH2', wifiOnly ? 'Wi-Fi traffic' : 'Traffic');
   const [N, step, name] = HR[S.range], tt = D.history.totals[S.range], ser = hser(), a = ser[0].a, r = D.router, w = D.wan, ct = r.conntrack;
-  $('cRange').children[1].textContent = name;
-  setOn('#cTab .chip', b => b.dataset.s === S.series);
+  setTxt($('cRange').children[1], name);
   // a young install has less than the full range: say how much the total really covers
   const low = !tt || tt.span_s >= N * step * .95 ? name.toLowerCase() : tt.span_s < 7200 ? `last ${Math.max(1, Math.round(tt.span_s / 60))} min` : tt.span_s < 172800 ? `last ${Math.round(tt.span_s / 3600)} h` : `last ${(tt.span_s / 86400).toFixed(1)} days`;
   const dt = '<span class="dt"> · </span>', when = t => S.range === 'h1' || S.range === 'd1' ? clk(t) : dayLb(t);
@@ -1105,8 +1123,8 @@ function chartTip() {
   const { N, step, x, y, ser, cc } = G, t = nowS() - (N - 1 - S.hi) * step, r = cv.getBoundingClientRect(), at = a => a[S.hi - (N - a.length)];
   const when = S.range === 'm1' || S.range === 'w1' ? dayLb(t) + ', ' + hourLb(t) : clk(t);
   xtip.innerHTML = `<b>${when}</b>` + ser.filter(s => at(s.a) != null).map(s => `<br>${s.name} ${at(s.a).toLocaleString()}${s.unit ? ' ' + s.unit : ''}`).join('') + (G.strip && at(cc) != null ? `<br>${at(cc).toLocaleString()} connections` : '');
-  xtip.classList.add('on'); const w = xtip.offsetWidth, vw = root.clientWidth, top = Math.min(...ser.map(s => y(at(s.a) ?? 0)), G.y0);
-  xtip.style.left = Math.max(8, Math.min(vw - w - 8, r.left + x(S.hi) - w / 2)) + 'px'; xtip.style.top = Math.max(8, r.top + top - xtip.offsetHeight - 12) + 'px';
+  xtip.classList.add('on'); const w = xtip.offsetWidth, h = xtip.offsetHeight, vw = root.clientWidth, top = Math.min(...ser.map(s => y(at(s.a) ?? 0)), G.y0);
+  xtip.style.left = Math.max(8, Math.min(vw - w - 8, r.left + x(S.hi) - w / 2)) + 'px'; xtip.style.top = Math.max(8, r.top + top - h - 12) + 'px';
 }
 const hover = i => { if (i === S.hi || !G.N) return; S.hi = i; drawChart(); chartTip(); };
 const hclamp = i => Math.max(G.lo, Math.min(G.N - 1, i));
@@ -1133,6 +1151,9 @@ const tilesN = (el, max = 10) => Math.max(3, Math.min(max, Math.floor((el.client
    the radios go there (#cardRd) and the devices take the whole row. Also called before the first
    answer when this was an access point last time, so nothing jumps when the answer arrives. */
 function placeRadios(alone) {
+  alone = !!alone;
+  if (placeRadios.__a === alone) return;
+  placeRadios.__a = alone;
   const tops = $('cardTop').querySelector('.tops'), rg = $('tRad').closest('.tg');
   if (alone !== (rg.parentNode === $('cardRd'))) alone ? $('cardRd').append(rg) : tops.prepend(rg);
   $('cardRd').hidden = !alone; $('tApp').closest('.tg').hidden = alone; tops.classList.toggle('one', alone);
@@ -1146,6 +1167,10 @@ function drawWho() {
   // there and the devices take the whole row. Done before the tiles are counted (their width changes).
   const alone = apOff('adblock') && apOff('dns');
   placeRadios(alone);
+  // batch layout width reads before any DOM writes in this card
+  const tDevEl = $('tDev'), tAppEl = $('tApp');
+  const nd = tilesN(tDevEl, alone ? 24 : 10);
+  const na = alone ? 0 : tilesN(tAppEl);
   let wired = 0;
   const bandCnt = Object.create(null);
   for (let i = 0; i < devs.length; i++) {
@@ -1162,27 +1187,27 @@ function drawWho() {
     + (wired ? `<button data-go="clients" aria-label="Wired, ${plural(wired, 'device')}"><span class="sq">${svgI('eth', 18)}</span><span class="l1"><b>Wired</b><span>${plural(wired, 'device')}</span></span><span class="l2"><span>connected by cable</span></span></button>` : '')
     || `<span class="note">${D.has('wifi') ? 'No radios reported.' : esc(D.why('wifi'))}</span>`);
   // alone in the row: one line of as many as fit when that is 8 or more, else two lines (a phone)
-  const nd = tilesN($('tDev'), alone ? 24 : 10), top = [...devs].sort((a, b) => (b.down_bps || 0) - (a.down_bps || 0) || b._t - a._t || a.mac.localeCompare(b.mac)).slice(0, alone && nd >= 8 ? nd : nd * 2);
+  const top = [...devs].sort((a, b) => (b.down_bps || 0) - (a.down_bps || 0) || b._t - a._t || a.mac.localeCompare(b.mac)).slice(0, alone && nd >= 8 ? nd : nd * 2);
   // not all of them fit: say so, and lead to the rest
   const dall = $('tDall'), dallTxt = `All ${devs.length}`;
-  dall.hidden = top.length >= devs.length;
+  setHid(dall, top.length >= devs.length);
   if (dall.textContent !== dallTxt) { dall.textContent = dallTxt; dall.setAttribute('aria-label', `All ${devs.length} devices`); }
-  const tDevEl = $('tDev');
   if (tDevEl.__n !== nd) { tDevEl.__n = nd; tDevEl.style.setProperty('--n', nd); }
   put('tDn', devs.length ? 'download speed now' : '');
-  put('tDev', top.map(d => { const nr = d.down_bps == null, idle = !nr && d.down_bps < IDLE_BPS, lk = likelyLead(d), lb = esc(d._c.label);
+  put(tDevEl, top.map(d => { const nr = d.down_bps == null, idle = !nr && d.down_bps < IDLE_BPS, lk = likelyLead(d), lb = esc(d._c.label);
     const lkTip = !lk ? ''
       : lk.kind === 'app' ? `<br>${lk.verb} ${esc(lk.name)}${lk.measured ? ` (${mbps(lk.bps)} Mbps)` : ', probably'}`
       : lk.kind === 'site' ? `<br>Pulling ${mbps(lk.bps)} Mbps from ${esc(lk.name)}${lk.measured ? '' : ', probably'}`
       : `<br>${lk.measured ? 'Peer-to-peer traffic' : 'Probably peer-to-peer traffic'}`;
     return `<button class="tile${idle || nr ? ' idle' : ''}" data-dev="${esc(d.mac)}" data-tip="${esc(`<b>${lb}</b>${d.me ? ' (this device)' : ''}<br>${nr ? 'No speed reading for this device' : `↓ ${mbps(d.down_bps)} ↑ ${mbpsOr(d.up_bps)} Mbps`}${lkTip}<br>${esc(linkTxt(d))}`)}"><span class="sq dv">${devIcon(d, 22)}${d.me ? '<i class="you">You</i>' : ''}${lk && lk.kind === 'app' ? appTile(lk.name, 12, 'badge') : ''}</span><span class="v">${nr ? '—' : idle ? 'idle' : mbps(d.down_bps) + ' Mbps'}</span><span class="nm">${lb}</span></button>`; }).join('') || '<span class="note" style="grid-column:1 / -1">No devices online.</span>');
+  if (alone) return;   // Top apps section is hidden on access points: skip computing and painting it
   // apps: how many devices have a live connection to each; the decayed lookup count only breaks ties
   const q = D.dns, look = Object.fromEntries(q.apps), agg = {};
   devs.forEach(d => ((d.using && d.using.apps) || []).forEach(([n, c]) => { if (c > 0) (agg[n] = agg[n] || []).push(d._c.label); }));
-  const na = tilesN($('tApp')), apps = Object.entries(agg).sort((a, b) => b[1].length - a[1].length || (look[b[0]] || 0) - (look[a[0]] || 0) || a[0].localeCompare(b[0])).slice(0, na * 2);
-  $('tApp').style.setProperty('--n', na);
+  const apps = Object.entries(agg).sort((a, b) => b[1].length - a[1].length || (look[b[0]] || 0) - (look[a[0]] || 0) || a[0].localeCompare(b[0])).slice(0, na * 2);
+  if (tAppEl.__n !== na) { tAppEl.__n = na; tAppEl.style.setProperty('--n', na); }
   put('tAn', apps.length ? 'devices connected to each' : '');
-  put('tApp', apps.map(([n, ds]) => `<button class="tile" data-app="${esc(n)}" data-tip="${esc(`<b>${esc(n)}:</b> ${ds.map(esc).join(', ')}`)}">${appTile(n, 24, 'sq')}<span class="v">${plural(ds.length, 'device')}</span><span class="nm">${esc(n)}</span></button>`).join('')
+  put(tAppEl, apps.map(([n, ds]) => `<button class="tile" data-app="${esc(n)}" data-tip="${esc(`<b>${esc(n)}:</b> ${ds.map(esc).join(', ')}`)}">${appTile(n, 24, 'sq')}<span class="v">${plural(ds.length, 'device')}</span><span class="nm">${esc(n)}</span></button>`).join('')
     || `<span class="note" style="grid-column:1 / -1">${!D.has('dns') ? esc(D.why('dns')) : !D.has('flows') ? esc(D.why('flows')) : q.logging ? 'No device has a named app open right now.' : 'App names come from DNS logging, which is switched off.'}</span>`);
 }
 
@@ -1199,15 +1224,19 @@ function drawWifi() {
   const all = scored.length ? Math.round(scored.reduce((s, c) => s + c[1], 0) / scored.length) : 100, g = v => v >= 90 ? 'ok' : v >= 50 ? 'slow' : 'drop';   // amber for partial, red only when under half
   const none = n === 0 || !scored.length;   // nothing on Wi-Fi: no score, no ticks (0 of 0 is not "every device is fine")
   const sum = PM.wifiSummary(devs, BOX());
+  // read swarm width before mutating DOM above it to avoid forced synchronous layout
+  const tr = $('wSwarm'), TW = tr.clientWidth;
   put('wBig', none ? '—<span class="sr"> No Wi-Fi health score</span>' : `${all}%<span class="sr"> Wi-Fi health</span>`);
   put('wSub', sum.kind === 'none' || sum.kind === 'off' ? `<span>${esc(sum.text)}</span>` : `<span class="itx">${gl(sum.kind)}<span>${esc(sum.text)}</span></span>`);   // .itx: wrapped lines start under the text, not under the icon
-  $('wBig').dataset.tip = 'Wi-Fi health: the average of the available checks below.'; $('wBig').tabIndex = 0;
-  $('wChk').classList.toggle('two', chk.length === 2); $('wFar').textContent = far1;
+  const wBig = $('wBig');
+  setTip(wBig, 'Wi-Fi health: the average of the available checks below.');
+  if (wBig.tabIndex !== 0) wBig.tabIndex = 0;
+  $('wChk').classList.toggle('two', chk.length === 2); setTxt('wFar', far1);
   put('wChk', chk
     .map(([k, v, t, tip]) => v == null || (none && k !== 'DNS answered') ? `<div tabindex="0" data-tip="${k}: ${tip}."><div class="k"><span>${k}</span></div><div class="bar"></div><div class="v dim">—</div></div>`
       : `<div tabindex="0" data-tip="${k}: ${Math.round(v)}%. ${tip}."><div class="k"><span>${k}</span></div><div class="bar"><b style="width:${v}%;background:var(--${g(v)})"></b></div><div class="v">${SI(g(v))}<span class="sr">${SW[g(v)]}: </span>${t}</div></div>`).join(''));
   // signal: one marker per device on a dBm axis; markers that would collide stack upwards
-  const tr = $('wSwarm'), TW = tr.clientWidth; if (!TW) return;
+  if (!TW) return;
   const dia = innerWidth <= 760 ? 24 : 28, PAD = dia / 2 + 2, GAP = dia + 4, f = s => Math.min(1, Math.max(0, (s + 90) / 60)), px = s => PAD + f(s) * (TW - 2 * PAD), end = [];
   const pts = devs.filter(d => d.sig).sort((a, b) => a.sig - b.sig || a.mac.localeCompare(b.mac)).map(d => { const x = px(d.sig); let l = 0; while (end[l] != null && x - end[l] < GAP) l++; end[l] = x; return { d, x, l }; });
   const lanes = Math.max(1, end.length), hgt = lanes * GAP + 40;
@@ -1253,26 +1282,48 @@ function drawHealth() {
   const r = D.router, rows = healthRows(r), crashes = crashList(), why = crashWhy(crashes[0]), used = num(r.mem_total_bytes) && num(r.mem_avail_bytes) ? r.mem_total_bytes - r.mem_avail_bytes : null, mp = rows.mem.p, g = ssh();
   put('rWarn', (crashes.length ? `<div class="inset xr act">${SI('drop')}<div><b><span class="sr">Problem: </span>${crashes.length} ${crashes.length === 1 ? 'crash' : 'crashes'} in the last 24 h</b><small>Last at ${clk(crashes[0].ts)}. ${why ? `Cause: ${esc(why)}.` : 'The cause was not recorded.'}</small></div><button class="btn2 ghost" data-go="logs" data-lf="crash">Logs</button></div>` : '')
     + (g && g.ok === false ? `<div class="inset xr">${SI('drop')}<div><b><span class="sr">Problem: </span>SSH is down</b><small>${esc(sshTxt(g))}</small></div></div>` : ''));
-  $('rWarn').hidden = !$('rWarn').__h;
-  put('rDuo', `<div class="xstat"><div class="k"><span>Processor</span></div><div class="bn2"><span class="xbig">${num(r.cpu_pct) ? Math.round(r.cpu_pct) + '%' : '—'}</span>${num(r.load1) ? `<span class="note" tabindex="0" data-tip="Load average. Above the number of cores means work is queueing.">load ${r.load1.toFixed(2)}</span>` : ''}</div><div class="spk sm q t" id="rCpu" tabindex="0" data-tip="Processor, last ${r.cpu_hist.length} samples">${SPK(28)}</div></div>
-    <div class="xstat"><div class="k"><span>Memory</span></div><div class="bn2"><span class="xbig">${mp == null ? '—' : Math.round(mp) + '%'}</span>${used == null ? '' : `<span class="note">${mb(used).replace(/ MB$/, / MB$/.test(mb(r.mem_total_bytes)) ? '' : ' MB')} of ${mb(r.mem_total_bytes)}</span>`}</div><div class="spk sm q t" id="rMem" tabindex="0" data-tip="Memory, last ${r.mem_hist.length} samples">${SPK(28)}</div></div>`);
-  $('rH2').textContent = `${Box()} health`;
-  sparkInto($('rCpu'), r.cpu_hist); sparkInto($('rMem'), r.mem_hist, 50);
+  setHid('rWarn', !$('rWarn').__h);
+  const duo = $('rDuo');
+  if (!duo.__el) {
+    duo.innerHTML = `<div class="xstat"><div class="k"><span>Processor</span></div><div class="bn2"><span class="xbig"></span><span class="note" tabindex="0" data-tip="Load average. Above the number of cores means work is queueing."></span></div><div class="spk sm q t" id="rCpu" tabindex="0">${SPK(28)}</div></div>
+      <div class="xstat"><div class="k"><span>Memory</span></div><div class="bn2"><span class="xbig"></span><span class="note"></span></div><div class="spk sm q t" id="rMem" tabindex="0">${SPK(28)}</div></div>`;
+    const xs = duo.children;
+    duo.__el = {
+      cpuBig: xs[0].querySelector('.xbig'), cpuNote: xs[0].querySelector('.note'), cpuSpk: $('rCpu'),
+      memBig: xs[1].querySelector('.xbig'), memNote: xs[1].querySelector('.note'), memSpk: $('rMem'),
+    };
+  }
+  const de = duo.__el;
+  setTxt(de.cpuBig, num(r.cpu_pct) ? Math.round(r.cpu_pct) + '%' : '—');
+  setHid(de.cpuNote, !num(r.load1));
+  if (num(r.load1)) setTxt(de.cpuNote, `load ${r.load1.toFixed(2)}`);
+  setTip(de.cpuSpk, `Processor, last ${r.cpu_hist.length} samples`);
+  setTxt(de.memBig, mp == null ? '—' : Math.round(mp) + '%');
+  setHid(de.memNote, used == null);
+  if (used != null) setTxt(de.memNote, `${mb(used).replace(/ MB$/, / MB$/.test(mb(r.mem_total_bytes)) ? '' : ' MB')} of ${mb(r.mem_total_bytes)}`);
+  setTip(de.memSpk, `Memory, last ${r.mem_hist.length} samples`);
+  setTxt('rH2', `${Box()} health`);
+  sparkInto(de.cpuSpk, r.cpu_hist); sparkInto(de.memSpk, r.mem_hist, 50);
   put('rBars', [...(apOff('flows') ? [] : [rows.conn]), ...rows.store].map(({ k, v, p }) => `<div><span>${k}</span><span class="v">${esc(v)}</span><span class="bar" role="img" aria-label="${k} ${p == null ? 'unknown' : Math.round(p) + '% used'}"><b style="width:${p == null ? 0 : Math.max(1, p)}%${p == null ? ';min-width:0' : ''}" class="${p >= 90 ? 'r' : p >= 75 ? 'y' : ''}"></b></span></div>`).join(''));
 }
 function drawAd() {
   const a = adState(), q = D.dns.today;
   if (offCard('cardA', 'Ad blocker', a ? '' : D.why('adblock'), apOff('adblock'))) return;
-  $('adOn').checked = a.on; $('adOn').disabled = !a.managed;
+  const adOn = $('adOn');
+  if (adOn.checked !== !!a.on) adOn.checked = !!a.on;
+  if (adOn.disabled !== !a.managed) adOn.disabled = !a.managed;
   let list = '', sub;
-  $('adBig').classList.toggle('xstate', !a.on || !!(a.busy && !a.count));
-  if (!a.on) { put('adBig', 'Off'); sub = 'Blocks ads, trackers and malware sites for every device on your network.'; }
-  else if (a.busy && !a.count) { put('adBig', 'On'); sub = 'Downloading the block list. This takes a few seconds.'; }
+  const adBig = $('adBig');
+  adBig.classList.toggle('xstate', !a.on || !!(a.busy && !a.count));
+  if (!a.on) { put(adBig, 'Off'); sub = 'Blocks ads, trackers and malware sites for every device on your network.'; }
+  else if (a.busy && !a.count) { put(adBig, 'On'); sub = 'Downloading the block list. This takes a few seconds.'; }
   else { const pct = q.queries ? a.blocked_today / q.queries * 100 : 0;
-    put('adBig', (a.blocked_today || 0).toLocaleString()); sub = `ads and trackers blocked today${a.blocked_today && q.queries ? `, ${pct < 10 ? pct.toFixed(1) : Math.round(pct)}% of all lookups` : ''}`;
+    put(adBig, (a.blocked_today || 0).toLocaleString()); sub = `ads and trackers blocked today${a.blocked_today && q.queries ? `, ${pct < 10 ? pct.toFixed(1) : Math.round(pct)}% of all lookups` : ''}`;
     list = a.top.slice(0, 3).map(([d, c]) => `<div><span class="dm" data-tip="${esc(esc(d))}">${esc(d)}</span><span class="v">${c.toLocaleString()}</span>${a.managed ? `<button class="btn2 ghost" data-allow="${esc(d)}" aria-label="Allow ${esc(d)}">Allow</button>` : ''}</div>`).join('') || '<div><span class="note">Nothing blocked yet today.</span></div>'; }
-  put('adSub', sub + (a.managed ? '' : `<br>${esc(AD_RO)}`) + (a.msg ? `<span class="itx">${gl('drop')}<span>${esc(a.msg)}</span></span>` : '')); put('adList', list); $('adList').hidden = !list;
-  const tip = a.on && a.count ? `Block list: ${adDomains(a)}${a.busy ? ', updating' : ''}.` : ''; $('adBig').dataset.tip = tip; if (tip) $('adBig').tabIndex = 0; else $('adBig').removeAttribute('tabindex');
+  put('adSub', sub + (a.managed ? '' : `<br>${esc(AD_RO)}`) + (a.msg ? `<span class="itx">${gl('drop')}<span>${esc(a.msg)}</span></span>` : '')); put('adList', list); setHid('adList', !list);
+  const tip = a.on && a.count ? `Block list: ${adDomains(a)}${a.busy ? ', updating' : ''}.` : '';
+  setTip(adBig, tip);
+  if (tip) { if (adBig.tabIndex !== 0) adBig.tabIndex = 0; } else if (adBig.hasAttribute('tabindex')) adBig.removeAttribute('tabindex');
   put('adDuo', `<div class="xstat"><div class="k">Lookups today</div><div class="xbig">${D.has('dns') ? q.queries.toLocaleString() : '—'}</div></div><div class="xstat"><div class="k">Answered from cache</div><div class="xbig">${D.has('dns') && q.cached + q.forwarded ? Math.round(q.cached / (q.cached + q.forwarded) * 100) + '%' : '—'}</div></div>`);
 }
 /* 6. access points (nodes[]): only once the owner named one, or confirmed another lookout working as one */
@@ -1283,8 +1334,9 @@ const apLat = n => n.latency_ms == null ? '' : `${n.latency_ms < 10 ? n.latency_
 const apWhen = n => n.state === 'down' ? (n.last_ok ? `Last answered ${ago(n.last_ok)}` : 'Has not answered yet') : n.state === 'ok' ? (PM.apShares(n) && n.stations != null ? plural(n.stations, 'device') : apLat(n)) : '';
 const apAddr = n => n.ip || (n.why === 'no_address' ? 'Address not found' : 'Looking for its address');
 function drawAps() {
-  const l = D.aps, down = l.filter(n => n.state === 'down').length;
-  $('cardAp').hidden = !l.length; if (!l.length) return;
+  const l = D.aps;
+  setHid('cardAp', !l.length); if (!l.length) return;
+  const down = l.filter(n => n.state === 'down').length;
   put('apNote', down ? `${down} of ${l.length} not answering` : plural(l.length, 'access point'));
   put('apList', l.map(n => { const st = PM.apState(n), w = apWhen(n);
     return `<li${n.state === 'down' ? ' class="down"' : ''} data-apgo="${esc(n.id)}" tabindex="0" role="link" aria-label="${esc(n.name)}: ${esc(st.t)}. Open its page."><span class="sq">${svgI('ap', 16)}</span><span class="apn"><b>${esc(n.name)}</b><small class="nw">${esc(apAddr(n))}</small></span>`
@@ -1414,15 +1466,15 @@ function drawList() {
   }
   put(clist, rows.join('') || net);
   const any = D.devices.length + D.offline.length, empty = $('cEmpty');
-  clist.hidden = !v.length && !net;
-  empty.hidden = !!v.length || !!net;
+  setHid(clist, !v.length && !net);
+  setHid(empty, !!v.length || !!net);
   const msg = any ? '<b role="status">No matching devices</b><span>Try a different search or clear the filters.</span><button class="btn" id="cClear">Clear filters</button>'
     : '<b role="status">No devices yet</b><span>Devices appear here when they connect to your network.</span>';
-  if (!empty.hidden && empty.innerHTML !== msg) empty.innerHTML = msg;
-  $('cMore').disabled = !v.length;
+  if (!empty.hidden) put(empty, msg);
+  const cMore = $('cMore');
+  if (cMore.disabled !== !v.length) cMore.disabled = !v.length;
   $('v-clients').classList.toggle('nodev', !any);
-  const cnt = $('clistCount'), cntTxt = `${v.length} shown`;
-  if (cnt.textContent !== cntTxt) cnt.textContent = cntTxt;
+  setTxt('clistCount', `${v.length} shown`);
 }
 /* ---------- using now (open connections + live speeds when flow_bytes is ok + lookups in the last 10 min) ---------- */
 function usingNow(d) {
@@ -2263,7 +2315,9 @@ function drawRadioSwarms() {
 // coverage entry: the saved room readings, the same numbers and rule as the coverage page (wifi.js keeps them)
 let covAt = 0;
 function drawRadioCov() {
-  const el = $('rCov'), WF = window.LK_WIFI, wd = WF && WF.data(), ins = window.LOOKOUT_KIT;
+  const el = $('rCov');
+  if (!el || el.hidden) return;
+  const WF = window.LK_WIFI, wd = WF && WF.data(), ins = window.LOOKOUT_KIT;
   if (WF && Date.now() - covAt > 30000) { covAt = Date.now(); WF.load().then(() => { if (D && S.view === 'radios') keep(drawRadioCov); }); }
   const rd = (r, k) => r.r && r.r[k] && r.r[k].sig ? r.r[k] : null;
   const R = (wd && Array.isArray(wd.rooms) ? wd.rooms : []).filter(r => r && r.n).map(r => ({ n: r.n, c: rd(r, '6'), a: rd(r, '5'), b: rd(r, '2.4') }));
@@ -2325,6 +2379,8 @@ const grpNote = (id, stats) => {
   return `<span class="gn">${p.join(' · ')}</span>`;
 };
 function drawRadioDevs() {
+  const rDevsEl = $('rDevs'), card = rDevsEl && rDevsEl.closest('.card2');
+  if (!rDevsEl || (card && card.hidden)) return;
   const UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5.5 11 12 4.5l6.5 6.5"/></svg>', DN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15M5.5 13l6.5 6.5 6.5-6.5"/></svg>';
   const s = snap(), all = s.wifi, bands = D.radios.map(x => x.band);
   if (S.rband !== 'all' && !bands.includes(S.rband)) S.rband = 'all';
@@ -2370,15 +2426,18 @@ function drawRadioRoam() {
   put(el, `<div class="th"><h2>Moves between access points</h2><span class="note">${R.moves ? plural(R.moves, 'move') + ' today' : 'Today'}</span></div>${body}`);
 }
 function drawRadios() { drawRadioBands(); drawRadioCov(); drawRadioAps(); drawRadioRoam(); drawRadioDevs(); }
-let seenFlows = null, lastFlowFeed = null;
+let seenFlows = null, lastFlowFeed = null, lastFlowKey = '';
 function drawFlows() {
   if (!D) return;
   const supported = D.has('flows'), table = $('log').closest('table');
-  $('flowFilters').hidden = !supported;
-  if (!supported) { put('log', `<tr><td colspan="6" class="dim">${esc(D.why('flows'))}</td></tr>`); return; }
+  setHid('flowFilters', !supported);
+  if (!supported) { lastFlowKey = ''; put('log', `<tr><td colspan="6" class="dim">${esc(D.why('flows'))}</td></tr>`); return; }
   const feedChanged = D.feed !== lastFlowFeed;
-  const feed = D.feed.slice().reverse(), ip2 = snap().byIp, fb = D.has('flow_bytes');
-  const select = $('flowProto'), protocol = select.value, query = $('flowQ').value;
+  const select = $('flowProto'), protocol = select.value, query = $('flowQ').value, fb = D.has('flow_bytes');
+  const flowKey = `${+fb}|${protocol}|${query}|${D.devices.length}|${+root.classList.contains('redact')}`;
+  if (!feedChanged && flowKey === lastFlowKey) return;
+  lastFlowKey = flowKey;
+  const feed = D.feed.slice().reverse(), ip2 = snap().byIp;
   if (document.activeElement !== select) {
     const pset = new Set();
     for (let i = 0; i < feed.length; i++) { const p = String(feed[i][3] ?? '').toLowerCase(); if (p) pset.add(p); }
@@ -2429,9 +2488,19 @@ const evList = () => D.events.slice().reverse().slice(0, 200);
 const evShown = (all = evList()) => { const f = FILTERS.find(x => x[0] === LG.f)[2], s = LG.q.trim().toLowerCase();
   return all.filter(e => f(e) && (!s || (whoName(e) + ' ' + names(e.text) + ' ' + ((KIND[e.kind] || [])[1] || '')).toLowerCase().includes(s))); };
 function setPane(p) { LG.pane = p; $('lg2').dataset.pane = p; document.querySelectorAll('#v-logs .ptabs button').forEach(b => { const on = b.dataset.pane === p; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); }); }
+let lastEvDrawKey = '';
 function drawEvents() {
   const lf = window.LK && window.LK.logsFilter;   // set by Home's crash links: open on that filter, once
   if (lf) { window.LK.logsFilter = null; if (FILTERS.some(f => f[0] === lf)) { LG.f = lf; LG.q = $('eQ').value = ''; setPane('ev'); } }
+  const evs = D.events, evLen = evs.length;
+  const evHead = evLen ? `${evs[0].ts}:${evs[0].who}:${evs[0].kind}` : '';
+  const evTail = evLen ? `${evs[evLen - 1].ts}:${evs[evLen - 1].who}:${evs[evLen - 1].kind}` : '';
+  let nameSig = '';
+  for (let i = 0; i < D.devices.length; i++) nameSig += D.devices[i]._c.label + ',';
+  for (let i = 0; i < D.offline.length; i++) nameSig += D.offline[i]._c.label + ',';
+  const evDrawKey = `${lastEvRev ?? ''}|${evLen}|${evHead}|${evTail}|${LG.f}|${LG.q}|${Math.floor(Date.now() / 60000)}|${D.router.model || ''}|${+!!D.ap}|${+root.classList.contains('redact')}|${nameSig}`;
+  if (evDrawKey === lastEvDrawKey) return;
+  lastEvDrawKey = evDrawKey;
   const all = evList(), ev = evShown(all), c24 = crashList().length;   // the Crashes chip counts the last 24 h, the same number Home shows
   const counts = Object.create(null);
   let anyCrash = false;
@@ -2749,7 +2818,20 @@ document.addEventListener('click', async e => {
 });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('g[data-apsec], g[data-apgo], li[data-apgo]')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); } });
 // a name cut to its lines gets its whole self as a tooltip; one shown whole gets none (a screen reader would read it twice)
-function clampTitles(root, sel) { root.querySelectorAll(sel).forEach(el => { if (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) el.title = el.textContent; else el.removeAttribute('title'); }); }
+function clampTitles(root, sel) {
+  const els = root.querySelectorAll(sel), n = els.length;
+  if (!n) return;
+  const cut = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const el = els[i];
+    cut[i] = el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1;
+  }
+  for (let i = 0; i < n; i++) {
+    const el = els[i];
+    if (cut[i]) { const t = el.textContent; if (el.title !== t) el.title = t; }
+    else if (el.hasAttribute('title')) el.removeAttribute('title');
+  }
+}
 document.addEventListener('click', e => {
   if (!e.target.closest) return;
   if (e.target.closest('#pAll')) { peersAll = !peersAll; peerDrawn.list = []; peerDrawn.un = []; peerDrawn.grp.clear(); drawPeers(); const b = $('pAll'); if (b) b.focus(); return; }
@@ -2935,6 +3017,7 @@ function loadBg(waitIcons) {
     if (ic) loadScript(ic.getAttribute('src'), true).then(() => {
       if (window.LOOKOUT_APPS) Object.assign(APPS, window.LOOKOUT_APPS);
       if (window.LOOKOUT_BRAND) Object.assign(BRAND, window.LOOKOUT_BRAND);
+      lastEvDrawKey = ''; lastFlowKey = '';
       if (D) render();
     }).catch(() => {});
   }
@@ -3005,7 +3088,14 @@ function render() {
   if (wait) wait.then(() => { lazyErr.delete(viewAt); if (D) render(); }).catch(() => {
     if (!lazyErr.has(viewAt)) { lazyErr.add(viewAt); toast('Could not load this page. Trying again.', 'bad'); }
   });
-  keep({ dash: drawDash, clients: () => { drawFilters(); drawList(); drawDetail(); }, topo: drawTopo, radios: drawRadios, flows: drawFlows, logs: () => { drawEvents(); drawDays(); }, settings: drawSettings, aps: () => window.LK_APS && window.LK_APS.draw(), vpn: () => window.LK_VPN && window.LK_VPN.draw(), ins: () => window.LK_INS && window.LK_INS.draw(), map: () => window.LK_MAP && window.LK_MAP.draw(), wifi: () => window.LK_WIFI && window.LK_WIFI.draw(), channels: () => window.LK_CHAN && window.LK_CHAN.draw(), perf: () => window.LK_PERF && window.LK_PERF.draw(), sync: () => window.LK_SYNC && window.LK_SYNC.draw(), remote: () => window.LK_REMOTE && window.LK_REMOTE.draw() }[S.view]);
+  const drawClients = () => {
+    drawFilters();
+    const clVis = $('clist').offsetParent !== null, dtVis = $('detail').offsetParent !== null;
+    // on phones, only one of #clist or #detail is visible at a time: skip building the hidden pane
+    if (!(!clVis && dtVis)) drawList();
+    if (!(!dtVis && clVis)) drawDetail();
+  };
+  keep({ dash: drawDash, clients: drawClients, topo: drawTopo, radios: drawRadios, flows: drawFlows, logs: () => { drawEvents(); drawDays(); }, settings: drawSettings, aps: () => window.LK_APS && window.LK_APS.draw(), vpn: () => window.LK_VPN && window.LK_VPN.draw(), ins: () => window.LK_INS && window.LK_INS.draw(), map: () => window.LK_MAP && window.LK_MAP.draw(), wifi: () => window.LK_WIFI && window.LK_WIFI.draw(), channels: () => window.LK_CHAN && window.LK_CHAN.draw(), perf: () => window.LK_PERF && window.LK_PERF.draw(), sync: () => window.LK_SYNC && window.LK_SYNC.draw(), remote: () => window.LK_REMOTE && window.LK_REMOTE.draw() }[S.view]);
 }
 /* ---------- health banner: state.health[] (regressions since setup, plan 16.8). Dismissed items stay hidden until they clear and come back. ---------- */
 const HB = (() => { try { return JSON.parse(localStorage.getItem('lookout_health') || '{}'); } catch (e) { return {}; } })();
@@ -3341,30 +3431,40 @@ $('allowIn').addEventListener('input', () => { $('allowErr').textContent = ''; $
 $('signout').addEventListener('click', async () => {
   try { await call('x', 'logout', {}); } catch (f) { if (f.kind === 'network') return toast('The router is not answering, so you are still signed in', 'bad'); }
   document.cookie = 'nd_key=; path=/; max-age=0; SameSite=Strict'; /* rename-shim: old script-set cookie, one release */
-  lastStateRev = null; lastEvRev = null; lastRawEvents = null; clearTimeout(pollTimer);
+  lastStateRev = null; lastEvRev = null; lastRawEvents = null; lastEvDrawKey = ''; lastFlowKey = ''; clearTimeout(pollTimer);
   $('keyin').value = ''; showKey('Signed out. Enter the key to sign back in.');
 });
 // charts and the map are drawn in real pixels, so redraw them when their box changes width
-const watch = (el, fn) => { let w = 0; const f = () => { const n = el.clientWidth; if (n && n !== w) { w = n; if (D) fn(); } };
+const watch = (el, fn, view) => { let w = 0; const f = () => { if (view && S.view !== view) return; const n = el.clientWidth; if (n && n !== w) { w = n; if (D) fn(); } };
   if (window.ResizeObserver) new ResizeObserver(f).observe(el); else addEventListener('resize', f); };
-watch($('topoBox'), drawTopo);
+watch($('topoBox'), drawTopo, 'topo');
 // Home: the chart fills the height the left column leaves it, so any size change redraws it; tile counts follow the width
 if (window.ResizeObserver) {
   let cW = 0, cH = 0;
   new ResizeObserver(() => {
+    if (S.view !== 'dash') return;
     const el = $('cPlot'), w = el.clientWidth, h = el.clientHeight;
-    if (w === cW && h === cH) return;
+    if (!w || (w === cW && h === cH)) return;
     cW = w; cH = h;
-    if (D && S.view === 'dash') { drawChart(); drawWifi(); drawWho(); }
+    if (D) { drawChart(); drawWifi(); drawWho(); }
   }).observe($('cPlot'));
   let rW = 0, rH = 0;
   const rParent = $('rCov').parentNode;
   new ResizeObserver(() => {
+    if (S.view !== 'radios') return;
     const w = rParent.clientWidth, h = rParent.clientHeight;
-    if (w === rW && h === rH) return;
+    if (!w || (w === rW && h === rH)) return;
     rW = w; rH = h;
-    if (D && S.view === 'radios') { drawRadioSwarms(); drawRadioCov(); }
+    if (D) { drawRadioSwarms(); drawRadioCov(); }
   }).observe(rParent);
+  let clW = 0;
+  new ResizeObserver(() => {
+    if (S.view !== 'clients') return;
+    const w = $('v-clients').clientWidth;
+    if (!w || w === clW) return;
+    clW = w;
+    if (D) { drawList(); drawDetail(); }
+  }).observe($('v-clients'));
 }
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { cv.__ck = ''; fitCache.clear(); fitTxt.ff = ''; if (D && S.view === 'dash') { drawChart(); drawWifi(); } if (D && S.view === 'radios') { drawRadioSwarms(); drawRadioCov(); } });
 // what the newer pages (insights.js) use from here

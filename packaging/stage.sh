@@ -66,6 +66,232 @@ stamp() {
   trap - EXIT INT TERM
 }
 
+COMPACT=${LOOKOUT_COMPACT:-1}
+
+# Lossless Lua compaction (POSIX awk): strips comments, blank lines, and leading/trailing
+# indentation while preserving shebangs, quoted strings, and multi-line long strings ([[...]], [=[...]=]).
+compact_lua_file() {
+  awk '
+BEGIN { in_lstr = 0; in_lcom = 0; in_q = "" }
+function long_open(s, pos,    n, i, eq) {
+  n = length(s)
+  if (pos > n || substr(s, pos, 1) != "[") return ""
+  eq = ""
+  i = pos + 1
+  while (i <= n && substr(s, i, 1) == "=") {
+    eq = eq "="
+    i++
+  }
+  if (i <= n && substr(s, i, 1) == "[") {
+    lb_next = i + 1
+    return "]" eq "]"
+  }
+  return ""
+}
+{
+  line = $0
+  sub(/\r$/, "", line)
+  if (NR == 1 && substr(line, 1, 2) == "#!") {
+    print line
+    next
+  }
+  if (!in_lstr && !in_lcom && in_q == "") {
+    if (line ~ /^[ \t]*$/) next
+    if (line ~ /^[ \t]*--/ && line !~ /^[ \t]*--\[=*\[/) next
+    if (index(line, "--") == 0 && index(line, "[[") == 0 && index(line, "[=") == 0 && substr(line, length(line), 1) != "\\") {
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (line != "") print line
+      next
+    }
+  }
+  verbatim = (in_lstr || in_q != "")
+  pos = 1
+  n = length(line)
+  out = ""
+  while (pos <= n) {
+    if (in_lstr) {
+      k = index(substr(line, pos), lclose)
+      if (k == 0) {
+        out = out substr(line, pos)
+        pos = n + 1
+      } else {
+        len = k - 1 + length(lclose)
+        out = out substr(line, pos, len)
+        pos += len
+        in_lstr = 0
+      }
+    } else if (in_lcom) {
+      k = index(substr(line, pos), lclose)
+      if (k == 0) {
+        pos = n + 1
+      } else {
+        pos += k - 1 + length(lclose)
+        in_lcom = 0
+        if (out != "" && pos <= n) out = out " "
+      }
+    } else if (in_q != "") {
+      c = substr(line, pos, 1)
+      if (c == "\\") {
+        if (pos < n) {
+          out = out substr(line, pos, 2)
+          pos += 2
+        } else {
+          out = out "\\"
+          pos = n + 1
+        }
+      } else if (c == in_q) {
+        out = out c
+        in_q = ""
+        pos++
+      } else {
+        out = out c
+        pos++
+      }
+    } else {
+      c = substr(line, pos, 1)
+      if (c == "\"" || c == "\047") {
+        in_q = c
+        out = out c
+        pos++
+      } else if (c == "-" && pos < n && substr(line, pos + 1, 1) == "-") {
+        lc = long_open(line, pos + 2)
+        if (lc != "") {
+          in_lcom = 1
+          lclose = lc
+          pos = lb_next
+        } else {
+          pos = n + 1
+        }
+      } else if (c == "[") {
+        ls = long_open(line, pos)
+        if (ls != "") {
+          in_lstr = 1
+          lclose = ls
+          out = out substr(line, pos, lb_next - pos)
+          pos = lb_next
+        } else {
+          out = out c
+          pos++
+        }
+      } else {
+        out = out c
+        pos++
+      }
+    }
+  }
+  if (!verbatim) sub(/^[ \t]+/, "", out)
+  if (!in_lstr && in_q == "") sub(/[ \t]+$/, "", out)
+  if (verbatim || in_lstr || in_q != "" || out != "") print out
+}
+' "$1" > "$2" && cat "$2" > "$1"
+}
+
+# Lossless CSS compaction (POSIX awk): strips /* ... */ comments outside quoted strings,
+# blank lines, and leading/trailing whitespace.
+compact_css_file() {
+  awk '
+BEGIN { in_com = 0; in_q = "" }
+{
+  line = $0
+  sub(/\r$/, "", line)
+  if (!in_com && in_q == "") {
+    if (line ~ /^[ \t]*$/) next
+    if (index(line, "/*") == 0 && index(line, "*/") == 0 && substr(line, length(line), 1) != "\\") {
+      sub(/^[ \t]+/, "", line)
+      sub(/[ \t]+$/, "", line)
+      if (line != "") print line
+      next
+    }
+  }
+  verbatim = (in_q != "")
+  pos = 1
+  n = length(line)
+  out = ""
+  while (pos <= n) {
+    if (in_com) {
+      k = index(substr(line, pos), "*/")
+      if (k == 0) {
+        pos = n + 1
+      } else {
+        pos += k + 1
+        in_com = 0
+        if (out != "" && pos <= n) out = out " "
+      }
+    } else if (in_q != "") {
+      c = substr(line, pos, 1)
+      if (c == "\\") {
+        if (pos < n) {
+          out = out substr(line, pos, 2)
+          pos += 2
+        } else {
+          out = out "\\"
+          pos = n + 1
+        }
+      } else if (c == in_q) {
+        out = out c
+        in_q = ""
+        pos++
+      } else {
+        out = out c
+        pos++
+      }
+    } else {
+      c = substr(line, pos, 1)
+      if (c == "\"" || c == "\047") {
+        in_q = c
+        out = out c
+        pos++
+      } else if (c == "/" && pos < n && substr(line, pos + 1, 1) == "*") {
+        in_com = 1
+        pos += 2
+      } else {
+        out = out c
+        pos++
+      }
+    }
+  }
+  if (!verbatim) sub(/^[ \t]+/, "", out)
+  if (in_q == "") sub(/[ \t]+$/, "", out)
+  if (verbatim || in_q != "" || out != "") print out
+}
+' "$1" > "$2" && cat "$2" > "$1"
+}
+
+compact_one_lua() {
+  (
+    _t=$(mktemp "${TMPDIR:-/tmp}/lookout-compact.XXXXXX")
+    trap 'rm -f "$_t"' EXIT
+    trap 'rm -f "$_t"; exit 130' INT
+    trap 'rm -f "$_t"; exit 143' TERM
+    compact_lua_file "$1" "$_t"
+  )
+}
+
+compact_tree_lua() {
+  (
+    _t=$(mktemp "${TMPDIR:-/tmp}/lookout-compact.XXXXXX")
+    trap 'rm -f "$_t"' EXIT
+    trap 'rm -f "$_t"; exit 130' INT
+    trap 'rm -f "$_t"; exit 143' TERM
+    find "$1" -type f -name '*.lua' | while IFS= read -r _f; do
+      compact_lua_file "$_f" "$_t"
+    done
+  )
+}
+
+compact_www_css() {
+  (
+    _t=$(mktemp "${TMPDIR:-/tmp}/lookout-compact.XXXXXX")
+    trap 'rm -f "$_t"' EXIT
+    trap 'rm -f "$_t"; exit 130' INT
+    trap 'rm -f "$_t"; exit 143' TERM
+    find "$1" -type f -name '*.css' | while IFS= read -r _f; do
+      compact_css_file "$_f" "$_t"
+    done
+  )
+}
+
 mkdir -p "$OUT"
 lines | while read -r src m p; do
   src=$(echo "$src" | sed "s/{profile}/$T/g")
@@ -85,13 +311,19 @@ lines | while read -r src m p; do
         if [ -n "${LOOKOUT_OUI_FILE:-}" ]; then
           python3 "$HERE/makers.py" "$LOOKOUT_OUI_FILE" >> "$d/device-rules.js"
         fi
+        if [ "$COMPACT" != 0 ]; then compact_www_css "$d"; fi
         stamp "$d"
+      elif [ "$COMPACT" != 0 ]; then
+        compact_tree_lua "$d"
       fi ;;
     644|755)
       case $src in
         *.in) awk -f "$HERE/tarball/render.awk" "$f" > "$d" ;;
         *) cp "$f" "$d" ;;
       esac
+      if [ "$COMPACT" != 0 ]; then
+        case $d in *.lua) compact_one_lua "$d" ;; esac
+      fi
       chmod "$m" "$d" ;;
     *) die "$src: unknown mode $m" ;;
   esac

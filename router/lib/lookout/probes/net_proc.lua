@@ -88,11 +88,60 @@ function M.parse_ifconfig(o)
            up = smatch(o, "%f[%w]UP%f[%W]") ~= nil }
 end
 local function valid_if(s) return type(s) == "string" and smatch(s, "^[%w%._%-@]+$") ~= nil end
-function M.peer(ifname) if not valid_if(ifname) then return nil end; return M.parse_ifconfig(sh("ifconfig " .. ifname)).peer end
-function M.addr(ifname) if not valid_if(ifname) then return nil end; return M.parse_ifconfig(sh("ifconfig " .. ifname)).ip4 end
+
+-- Zero-fork live interface lookup via nixio.getifaddrs() (~13.5 us C syscall vs ~10 ms fork+exec ifconfig).
+-- Used only when sys.replay == false (live mode); replay fixtures and mocked tests stay on sh("ifconfig ...").
+local function ifaddr_live(ifname)
+  if sys.replay ~= false then return nil end
+  local getifaddrs = sys.getifaddrs
+  if not getifaddrs then
+    local nx = package.loaded.nixio
+    getifaddrs = nx and nx.getifaddrs
+  end
+  if type(getifaddrs) ~= "function" then return nil end
+  local list = getifaddrs()
+  if type(list) ~= "table" then return nil end
+  local res
+  for i = 1, #list do
+    local a = list[i]
+    if a.name == ifname then
+      local fl = a.flags
+      local is_up = (fl and fl.up) == true
+      if a.family == "inet" then
+        return {
+          ip4 = a.addr,
+          mask = a.netmask,
+          peer = (fl and fl.pointopoint) and a.dstaddr or nil,
+          up = is_up,
+        }
+      elseif not res then
+        res = { up = is_up }
+      elseif is_up then
+        res.up = true
+      end
+    end
+  end
+  return res or { up = false }
+end
+
+function M.peer(ifname)
+  if not valid_if(ifname) then return nil end
+  local i = ifaddr_live(ifname) or M.parse_ifconfig(sh("ifconfig " .. ifname))
+  return i.peer
+end
+function M.addr(ifname)
+  if not valid_if(ifname) then return nil end
+  local i = ifaddr_live(ifname) or M.parse_ifconfig(sh("ifconfig " .. ifname))
+  return i.ip4
+end
 function M.addr_of(ifname)
   if not valid_if(ifname) then return nil end
-  local i = M.parse_ifconfig(sh("ifconfig " .. ifname))
+  local i = ifaddr_live(ifname)
+  if i then
+    if i.ip4 then return i.ip4, i.mask end
+    return nil
+  end
+  i = M.parse_ifconfig(sh("ifconfig " .. ifname))
   if i.ip4 then return i.ip4, i.mask end
   return smatch(sh("ip -4 addr show dev " .. ifname), "inet (%d+%.%d+%.%d+%.%d+)/(%d+)")
 end
@@ -135,7 +184,7 @@ function P:topology()
   local cfg = self.cfg
   local wan
   if cfg.wan then
-    local i = M.parse_ifconfig(sh("ifconfig " .. cfg.wan))
+    local i = ifaddr_live(cfg.wan) or M.parse_ifconfig(sh("ifconfig " .. cfg.wan))
     wan = { ifname = cfg.wan, l3_ifname = cfg.wan, up = i.up, ip4 = i.ip4, peer = i.peer, dns = {} }
   end
   local segs = {}
@@ -145,8 +194,13 @@ function P:topology()
     -- (hosts_fdb), and so which port leads to the main router. Its members, from the kernel.
     -- Only asked for on an access point: a router's reading stays as it was.
     if cfg.topology == "ap" and cfg.lan:match("^[%w%._%-]+$") then
-      local m = {}
-      for n in sh("ls /sys/class/net/" .. cfg.lan .. "/brif"):gmatch("%S+") do m[#m + 1] = n end
+      local m
+      if sys.replay == false and sys.ls then
+        m = sys.ls("/sys/class/net/" .. cfg.lan .. "/brif")
+      else
+        m = {}
+        for n in sh("ls /sys/class/net/" .. cfg.lan .. "/brif"):gmatch("%S+") do m[#m + 1] = n end
+      end
       if #m > 0 then tsort(m); segs[1].bridge, segs[1].members = true, m end
     end
   end

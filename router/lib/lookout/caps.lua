@@ -130,13 +130,14 @@ function M.select(ctx, opts)
       end)
       -- nothing usable: the fallback, keeping its own detection entry when it was tried
       local fb = fallback[dom]
-      if fb and load(fb) then
+      local fb_mod = fb and load(fb) or nil
+      if fb_mod then
         local d
         for _, x in ipairs(det) do if x.domain == dom and x.name == fb then d = x end end
         if not d then d = { domain = dom, name = fb, score = 0, why = "fallback", pinned = false }; det[#det + 1] = d end
         local seen = false
         for _, r in ipairs(ranked) do if r.d == d then seen = true end end
-        if not seen then ranked[#ranked + 1] = { d = d, mod = load(fb) } end
+        if not seen then ranked[#ranked + 1] = { d = d, mod = fb_mod } end
       end
       for _, r in ipairs(ranked) do
         local ok, obj, err = pcall(r.mod.new, ctx)
@@ -156,6 +157,40 @@ function M.select(ctx, opts)
     ctx.probes.hosts = chosen.hosts
   end
   return chosen, det, names
+end
+
+-- Probes that another chosen probe re-requires at runtime (sample/ping/helpers).
+local PROBE_DEPS = {
+  system_ubus = "system_proc",
+  net_ubus = "net_proc",
+  wifi_iwinfo = "wifi_iw",
+  flows_nlbwmon = "flows_procfs",
+}
+
+-- Unload candidate/fallback probe modules not in chosen_names (domain -> name) so unselected
+-- probes are not kept resident in Lua heap on low-RAM routers.
+function M.unload_unused(chosen_names)
+  if type(chosen_names) ~= "table" then return end
+  local keep = {}
+  for _, name in pairs(chosen_names) do
+    if type(name) == "string" then
+      keep[name] = true
+      local dep = PROBE_DEPS[name]
+      if dep then keep[dep] = true end
+    end
+  end
+  for _, list in pairs(M.CANDIDATES) do
+    for i = 1, #list do
+      local name = list[i]
+      if not keep[name] then package.loaded["lookout.probes." .. name] = nil end
+    end
+  end
+  for _, name in pairs(M.FALLBACK) do
+    if not keep[name] then package.loaded["lookout.probes." .. name] = nil end
+  end
+  if not keep["dns_adguard"] and not keep["adblock_adguard"] and not package.loaded["lookout.adguard_setup"] then
+    package.loaded["lookout.probes.adguard"] = nil
+  end
 end
 
 ------------------------------------------------------------------ caps

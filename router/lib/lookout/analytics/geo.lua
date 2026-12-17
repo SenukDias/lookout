@@ -40,7 +40,9 @@ function M.init(L_) L, cfg = L_, L_.cfg; INS, insq = I.INS, I.q; if cfg.home_cc 
 -- through a small page cache, and where() caches answers per address. Both keep two generations
 -- (PAGES pages of PAGE bytes and CACHE addresses per generation), promoting hits from the older one.
 -- About 40 small reads per uncached lookup instead of 5 MB held in the collector (plan 9.4).
-M.PAGE, M.PAGES, M.CACHE = 4096, 64, 4096
+M.PAGE, M.PAGES = 4096, 64
+M.CACHE = sys.low_mem == true and 512 or 4096
+M.TREE_DEPTH = sys.low_mem == true and 6 or 8
 
 -- where geo.bin is: the data dir (`lookout geo update` puts it there), else next to the program
 -- (installs from before phase 8). nil when neither exists.
@@ -139,12 +141,13 @@ function M.gfind(k, hi, lo)
     if w == 8 then x.tlo = {} end
   end
   local tlo = x.tlo
+  local max_depth = sys.low_mem == true and 6 or M.TREE_DEPTH
   local depth = 0
   while a < b do
     local m = floor((a + b + 1) * 0.5)
     depth = depth + 1
     local h, l
-    if depth <= 8 then
+    if depth <= max_depth then
       h = thi[m]
       if h then l = w == 8 and tlo[m] or 0 end
     end
@@ -168,7 +171,7 @@ function M.gfind(k, hi, lo)
         if not r or #r < w then return 0 end
         h = u32s(r, 1); l = w == 8 and u32s(r, 5) or 0
       end
-      if depth <= 8 then
+      if depth <= max_depth then
         thi[m] = h
         if w == 8 then tlo[m] = l end
       end
@@ -228,7 +231,9 @@ function M.where(ip)
   if not c then
     c = (g.cache_old and g.cache_old[ip]) or lookup(g, ip)
     if not c then return nil end
-    if g.nc >= M.CACHE then g.cache_old, g.cache, g.nc = g.cache, {}, 0 end
+    local cap = M.CACHE
+    if sys.low_mem == true and cap > 512 then cap = 512 end
+    if g.nc >= cap then g.cache_old, g.cache, g.nc = g.cache, {}, 0 end
     g.cache[ip] = c; g.nc = g.nc + 1
   end
   return c[1], c[2]

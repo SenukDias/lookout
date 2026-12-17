@@ -10,7 +10,7 @@ local fs = require "nixio.fs"
 local sbyte, sfind, ssub, smatch, sgsub, slower, schar =
   string.byte, string.find, string.sub, string.match, string.gsub, string.lower, string.char
 local tconcat = table.concat
-local io_open, io_write, io_flush = io.open, io.write, io.flush
+local io_open = io.open
 local os_date, os_getenv = os.date, os.getenv
 local mceil = math.ceil
 local tonumber, pairs, pcall, type = tonumber, pairs, pcall, type
@@ -29,8 +29,32 @@ local HEAD_S = tonumber(os_getenv("LOOKOUT_HTTPD_HEAD_S") or "") or 10
 local KEEP_S = tonumber(os_getenv("LOOKOUT_HTTPD_KEEP_S") or "") or 15
 local BODY_S = 10
 local MAX_LINE, MAX_HEADERS, MAX_REQS = 8192, 60, 64
-local IN, buf, bpos = nixio.stdin, "", 1
+local IN, OUT, buf, bpos = nixio.stdin, nixio.stdout, "", 1
 local POLL_FD = { { fd = IN, events = nixio.poll_flags("in") } }
+local POLL_OUT = { { fd = OUT, events = nixio.poll_flags("out") } }
+local EINTR = nixio.const and nixio.const.EINTR
+local EAGAIN = nixio.const and nixio.const.EAGAIN
+local EWOULDBLOCK = nixio.const and nixio.const.EWOULDBLOCK
+local function send_all(data)
+  local len = #data
+  if len == 0 then return true end
+  local pos = 1
+  while pos <= len do
+    local chunk = (pos == 1) and data or ssub(data, pos, pos + 65535)
+    local n, err = OUT:write(chunk)
+    if n and n > 0 then
+      pos = pos + n
+    elseif err == EINTR then
+      -- retry
+    elseif err == EAGAIN or err == EWOULDBLOCK then
+      local r = nixio.poll(POLL_OUT, BODY_S * 1000)
+      if not r or r == 0 then return false end
+    else
+      return false
+    end
+  end
+  return true
+end
 local last_mono = 0
 local function clock()
   local f = io_open("/proc/uptime", "r")
@@ -131,12 +155,16 @@ local function send(ver, keep, code, hdrs, body, cookies, head_only)
   if cookies and #cookies > 0 then
     for i = 1, #cookies do h[#h + 1] = "Set-Cookie: " .. cookies[i] end
   end
-  if nobody or head_only then
-    io_write(tconcat(h, "\r\n"), "\r\n\r\n")
+  local head = tconcat(h, "\r\n") .. "\r\n\r\n"
+  if nobody or head_only or #body == 0 then
+    send_all(head)
+  elseif #body > 8192 then
+    -- avoid allocating a fresh concatenated header+body string for large assets
+    if send_all(head) then send_all(body) end
   else
-    io_write(tconcat(h, "\r\n"), "\r\n\r\n", body)
+    -- single write avoids Nagle / delayed-ACK stalls on small responses
+    send_all(head .. body)
   end
-  io_flush()
 end
 
 -- client IPv4 address: this busybox tcpsvd sets no env, so find our socket's inode in /proc/net/tcp.
@@ -164,23 +192,67 @@ local GZ_EXT = { html = true, js = true, css = true, svg = true, json = true }
 local WANTS_ADDR = { state = true, wifi = true, hello = true, feed = true }
 local REFUSE = { ["408"] = "408 Request Timeout", ["414"] = "414 URI Too Long", ["431"] = "431 Request Header Fields Too Large" }
 
+local function proc_low_mem()
+  local env = os_getenv("LOOKOUT_LOW_MEM")
+  if env == "1" then return true end
+  if env == "0" then return false end
+  local f = io_open("/proc/meminfo", "r")
+  if not f then return false end
+  local s = f:read(512)
+  f:close()
+  local kb = s and tonumber(smatch(s, "MemTotal:%s*(%d+)"))
+  return kb ~= nil and kb > 0 and kb <= 131072
+end
+
+-- Bounded in-connection static file cache (raw body, stamped HTML, pre-compressed .gz, and lazy gzip).
+-- Keyed by path (or path..".gz") and validated against (mtime, size) on every request; HTML entries
+-- also validate referenced asset mtimes on every request so asset edits are reflected immediately.
+-- On <= 128 MB routers, shrink the cache budget and refuse large entries to keep httpd RSS small.
+local LOW_MEM = proc_low_mem()
+local MAX_CACHE = LOW_MEM and 8 or 16
+local MAX_CACHE_BYTES = LOW_MEM and 131072 or 524288
+local MAX_CACHE_ENTRY = LOW_MEM and 65536 or 524288
+local scache, scache_n, scache_bytes = {}, 0, 0
+
+local sys_mod, sys_tried, mem_synced
+local function sync_mem_bounds()
+  if mem_synced then return end
+  local m = sys_mod or package.loaded["lookout.sys"]
+  if type(m) == "table" and m.low_mem ~= nil then
+    mem_synced = true
+    LOW_MEM = (m.low_mem == true)
+    MAX_CACHE = LOW_MEM and 8 or 16
+    MAX_CACHE_BYTES = LOW_MEM and 131072 or 524288
+    MAX_CACHE_ENTRY = LOW_MEM and 65536 or 524288
+    if scache_bytes > MAX_CACHE_BYTES or scache_n > MAX_CACHE then
+      scache, scache_n, scache_bytes = {}, 0, 0
+    end
+  end
+end
+
 local api_handle, api_conf_mt
 local function get_api()
   local mt = fs.stat(CONF_PATH, "mtime") or 0
   if api_handle and api_conf_mt == mt then return true, api_handle end
   local ok, h = pcall(function() return assert(loadfile(BASE .. "/api.lua"))("module") end)
-  if ok and type(h) == "function" then api_handle, api_conf_mt = h, mt; return true, h end
+  if ok and type(h) == "function" then
+    api_handle, api_conf_mt = h, mt
+    sync_mem_bounds()
+    return true, h
+  end
   return false
 end
 
-local sys_mod, sys_tried
 local function gzip_bytes(body)
   if not sys_tried then
     sys_tried = true
     local ok, m = pcall(require, "lookout.sys")
-    if ok and type(m) == "table" and m.gzip then sys_mod = m end
+    if ok and type(m) == "table" then
+      sys_mod = m
+      sync_mem_bounds()
+    end
   end
-  return sys_mod and sys_mod.gzip(body) or nil
+  return sys_mod and sys_mod.gzip and sys_mod.gzip(body) or nil
 end
 
 local function wants_gzip(hdr)
@@ -188,17 +260,34 @@ local function wants_gzip(hdr)
   return ae ~= nil and (sfind(ae, "gzip", 1, true) ~= nil or sfind(slower(ae), "gzip", 1, true) ~= nil)
 end
 
--- Bounded in-connection static file cache (raw body, stamped HTML, and lazy gzip variant).
--- Keyed by path and validated against (mtime, size) on every request; HTML entries also validate
--- referenced asset mtimes on every request so asset edits are reflected immediately.
-local MAX_CACHE, MAX_CACHE_BYTES = 16, 524288
-local scache, scache_n = {}, 0
-local function cache_put(path, entry)
-  if not scache[path] then
-    if scache_n >= MAX_CACHE then scache = {}; scache_n = 0 end
-    scache_n = scache_n + 1
+local function cache_put(key, entry, bytes)
+  if bytes > MAX_CACHE_ENTRY or bytes > MAX_CACHE_BYTES then return false end
+  local old = scache[key]
+  if old then
+    scache_bytes = scache_bytes - (old.bytes or 0)
   end
-  scache[path] = entry
+  if (not old and scache_n >= MAX_CACHE) or (scache_bytes + bytes > MAX_CACHE_BYTES) then
+    scache, scache_n, scache_bytes = {}, 0, 0
+    old = nil
+  end
+  entry.bytes = bytes
+  scache[key] = entry
+  if not old then scache_n = scache_n + 1 end
+  scache_bytes = scache_bytes + bytes
+  return true
+end
+
+local function cache_attach_gz(entry, gz)
+  if gz == false then
+    entry.gz = false
+    return
+  end
+  local gzb = #gz
+  if gzb <= MAX_CACHE_ENTRY and scache_bytes + gzb <= MAX_CACHE_BYTES then
+    entry.gz = gz
+    entry.bytes = (entry.bytes or 0) + gzb
+    scache_bytes = scache_bytes + gzb
+  end
 end
 
 local function stamp_html(full_path)
@@ -376,9 +465,9 @@ while reqn < MAX_REQS do
           else
             local assets
             rbody, assets = stamp_html(full_path)
-            if rbody and #rbody <= MAX_CACHE_BYTES then
+            if rbody then
               e = { is_html = true, mtime = st.mtime, size = st.size, body = rbody, assets = assets }
-              cache_put(path, e)
+              if not cache_put(path, e, #rbody) then e = nil end
             else
               e = nil
             end
@@ -391,7 +480,7 @@ while reqn < MAX_REQS do
               local gz = e and e.gz
               if gz == nil then
                 gz = gzip_bytes(rbody) or false
-                if e then e.gz = gz end
+                if e then cache_attach_gz(e, gz) end
               end
               if gz then
                 h["Content-Encoding"] = "gzip"
@@ -416,36 +505,66 @@ while reqn < MAX_REQS do
           if hdr["if-modified-since"] == lm or (inm and (inm == etag or sgsub(sgsub(inm, "^%s*W/", ""), "^%s*(.-)%s*$", "%1") == etag)) then
             send(ver, keep, "304 Not Modified", h, "")
           else
-            local rbody
-            if hit and e.body then
-              rbody = e.body
-            else
-              local f = io_open(full_path, "rb")
-              rbody = f and f:read("*a") or nil
-              if f then f:close() end
-              if rbody and #rbody <= MAX_CACHE_BYTES then
-                e = { is_html = false, mtime = st.mtime, size = st.size, lm = lm, etag = etag, body = rbody }
-                cache_put(path, e)
-              else
-                e = nil
-              end
-            end
-            if not rbody then
-              send(ver, keep, "404 Not Found", { ["Content-Type"] = "text/plain" }, "not found", nil, method == "HEAD")
-            else
-              if GZ_EXT[ext] and #rbody >= EDGE.GZIP_MIN and wants_gzip(hdr) then
-                local gz = e and e.gz
-                if gz == nil then
-                  gz = gzip_bytes(rbody) or false
-                  if e then e.gz = gz end
+            local use_gz = GZ_EXT[ext] and wants_gzip(hdr)
+            local served_pre_gz = false
+            -- Pre-compressed .gz fast path: serve directly without forking gzip
+            if use_gz then
+              local gz_full = full_path .. ".gz"
+              local gz_st = fs.stat(gz_full)
+              if gz_st and gz_st.type == "reg" and gz_st.mtime >= st.mtime and gz_st.size > 0 then
+                local gz_key = path .. ".gz"
+                local ge = scache[gz_key]
+                local gz_body
+                if ge and not ge.is_html and ge.mtime == gz_st.mtime and ge.size == gz_st.size and ge.body then
+                  gz_body = ge.body
+                else
+                  local f = io_open(gz_full, "rb")
+                  gz_body = f and f:read("*a") or nil
+                  if f then f:close() end
+                  if gz_body and #gz_body > 0 then
+                    cache_put(gz_key, { is_html = false, mtime = gz_st.mtime, size = gz_st.size, body = gz_body }, #gz_body)
+                  end
                 end
-                if gz then
+                if gz_body and #gz_body > 0 then
                   h["Content-Encoding"] = "gzip"
                   h["Vary"] = "Accept-Encoding"
-                  rbody = gz
+                  send(ver, keep, "200 OK", h, gz_body, nil, method == "HEAD")
+                  served_pre_gz = true
                 end
               end
-              send(ver, keep, "200 OK", h, rbody, nil, method == "HEAD")
+            end
+            if not served_pre_gz then
+              local rbody
+              if hit and e.body then
+                rbody = e.body
+              else
+                local f = io_open(full_path, "rb")
+                rbody = f and f:read("*a") or nil
+                if f then f:close() end
+                if rbody then
+                  e = { is_html = false, mtime = st.mtime, size = st.size, lm = lm, etag = etag, body = rbody }
+                  if not cache_put(path, e, #rbody) then e = nil end
+                else
+                  e = nil
+                end
+              end
+              if not rbody then
+                send(ver, keep, "404 Not Found", { ["Content-Type"] = "text/plain" }, "not found", nil, method == "HEAD")
+              else
+                if use_gz and #rbody >= EDGE.GZIP_MIN then
+                  local gz = e and e.gz
+                  if gz == nil then
+                    gz = gzip_bytes(rbody) or false
+                    if e then cache_attach_gz(e, gz) end
+                  end
+                  if gz then
+                    h["Content-Encoding"] = "gzip"
+                    h["Vary"] = "Accept-Encoding"
+                    rbody = gz
+                  end
+                end
+                send(ver, keep, "200 OK", h, rbody, nil, method == "HEAD")
+              end
             end
           end
         end

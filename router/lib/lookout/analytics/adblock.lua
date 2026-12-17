@@ -19,33 +19,44 @@ function M.reload() up_at = -1e9 end
 
 local ab_try, wired, empty_n = 0, false, 0
 local EMPTY_WAIT = { 300, 900, 3600 }
+local SHOWN_WHY = { flash = 1, ram = 1, memory = 1, firewall = 1, dns_port = 1, port_3000 = 1 }
+local function cmp_desc2(a, b) return a[2] > b[2] end
 -- AdGuard Home in place of the built-in list (adguard_setup.lua): can this router take it, and how
 -- big is it (the package feed's figures, asked every 6 hours; the checks themselves are cheap)
-local offer, offer_at, sized_at = nil, -1e9, -1e9
+local offer, offer_at, sized_at, free_kb = nil, -1e9, -1e9, nil
 local function adguard_offer(t, s)
   if ONESHOT or L.cfg.topology == "ap" then return nil end
   if s.engine == "adguard" then return nil end
-  local AG = require "lookout.adguard_setup"
   if t - offer_at < 600 then
+    if not offer then return nil end
     -- free memory changes by the minute: read it every time (the other checks every 10 minutes).
     -- Refused below 120 MB free, offered again above 135, so it does not flip near the line
-    if offer and (offer.can or offer.why == "memory") then
+    if offer.can or offer.why == "memory" then
       local kb = tonumber(((sys.readf("/proc/meminfo") or ""):match("MemAvailable:%s*(%d+)")) or "")
       if kb then
-        local ok = kb >= AG.FREE_KB + (offer.can and 0 or 15 * 1024)
+        local fk = free_kb or require("lookout.adguard_setup").FREE_KB
+        local ok = kb >= fk + (offer.can and 0 or 15 * 1024)
         offer.mem_free_bytes, offer.can, offer.why = kb * 1024, ok, (not ok) and "memory" or nil
       end
     end
     return offer
   end
+  local AG = require "lookout.adguard_setup"
+  free_kb = AG.FREE_KB
   local sizes = t - sized_at > 21600
   local ok, r = pcall(AG.offer, L.cfg, { probe_sizes = sizes })
   if sizes then sized_at = t end
   offer_at = t
   -- shown on OpenWrt with a package manager only: elsewhere it is never possible, nothing to say
-  local shown = ok and r and (r.ok or ({ flash = 1, ram = 1, memory = 1, firewall = 1, dns_port = 1, port_3000 = 1 })[r.why or ""])
+  local shown = ok and r and (r.ok or SHOWN_WHY[r.why or ""])
   offer = shown and { can = r.ok == true, why = r.why, download_bytes = r.download_bytes, installed_bytes = r.installed_bytes, free_bytes = r.free_bytes,
                      mem_bytes = r.mem_bytes, mem_free_bytes = r.mem_free_bytes, mem_need_bytes = r.mem_need_bytes } or nil
+  if not sys.replay and (not shown or sys.low_mem) then
+    package.loaded["lookout.adguard_setup"] = nil
+    if not package.loaded["lookout.probes.dns_adguard"] and not package.loaded["lookout.probes.adblock_adguard"] then
+      package.loaded["lookout.probes.adguard"] = nil
+    end
+  end
   return offer
 end
 local function adblock_tick(t)
@@ -54,7 +65,7 @@ local function adblock_tick(t)
   if not wired and not ONESHOT and (s.on or (s.deny and #s.deny > 0)) and L.probes.adblock.wire then wired = true; pcall(L.probes.adblock.wire, L.probes.adblock) end
   local top = {}
   for d, n in pairs(Days.DAY.blk or {}) do top[#top + 1] = { d, n } end
-  table.sort(top, function(a, b) return a[2] > b[2] end); while #top > 10 do table.remove(top) end
+  table.sort(top, cmp_desc2); while #top > 10 do table.remove(top) end
   local upd = s.updated
   M.st = s
   if not sys.replay and not ONESHOT and L.cfg.topology ~= "ap" and t - up_at >= 60 then

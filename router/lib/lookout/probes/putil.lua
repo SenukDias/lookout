@@ -8,6 +8,11 @@
 --   htwidth(htmode) -> MHz;  htstandard(htmode) -> "n" | "ac" | "ax" | "be" | nil
 --   parse_bitrate(v) -> bits/s, standard, spatial streams
 --   num(v) -> number or nil;  copy(t) -> shallow copy;  sorted_keys(t) -> list
+local sfind, smatch, sgmatch, sformat, slower, sbyte = string.find, string.match, string.gmatch, string.format, string.lower, string.byte
+local floor = math.floor
+local tsort = table.sort
+local tonumber, tostring, type, pairs, ipairs = tonumber, tostring, type, pairs, ipairs
+
 local M = {}
 
 M.uci = require("lookout.uci").parse_uci_show
@@ -27,14 +32,15 @@ function M.list(v)
   if v == nil then return {} end
   if type(v) == "table" then return v end
   local o = {}
-  for w in tostring(v):gmatch("%S+") do o[#o + 1] = w end
+  for w in sgmatch(tostring(v), "%S+") do o[#o + 1] = w end
   return o
 end
 
 function M.mac(s)
-  if type(s) ~= "string" then return nil end
-  s = s:lower()
-  if s:match("^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then return s end
+  if type(s) ~= "string" or #s ~= 17 then return nil end
+  if sbyte(s, 3) ~= 58 or sbyte(s, 6) ~= 58 or sbyte(s, 9) ~= 58 or sbyte(s, 12) ~= 58 or sbyte(s, 15) ~= 58 then return nil end
+  local low = slower(s)
+  if smatch(low, "^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$") then return low end
   return nil
 end
 
@@ -42,20 +48,20 @@ function M.num(v) return tonumber(v) end
 
 function M.cidr4(ip, mask)
   local o = {}
-  for n in (ip or ""):gmatch("%d+") do o[#o + 1] = tonumber(n) end
+  for n in sgmatch(ip or "", "%d+") do o[#o + 1] = tonumber(n) end
   mask = tonumber(mask)
   if #o ~= 4 or not mask then return nil end
   local v = ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4]
   local size = 2 ^ (32 - mask)
   v = v - v % size
   local a = {}
-  for i = 4, 1, -1 do a[i] = v % 256; v = math.floor(v / 256) end
-  return string.format("%d.%d.%d.%d/%d", a[1], a[2], a[3], a[4], mask)
+  for i = 4, 1, -1 do a[i] = v % 256; v = floor(v / 256) end
+  return sformat("%d.%d.%d.%d/%d", a[1], a[2], a[3], a[4], mask)
 end
 
 function M.band(x)
   if type(x) == "string" then
-    local g = x:match("^(%d+)g$")
+    local g = smatch(x, "^(%d+)g$")
     if g == "2" then return "2.4" elseif g then return g end
     x = tonumber(x)
   end
@@ -67,32 +73,41 @@ function M.band(x)
   return nil
 end
 
+local br_cache, br_n = {}, 0
+local BR_MAX = 128
+
 -- iw: "866.7 MBit/s VHT-MCS 9 80MHz short GI VHT-NSS 2". HT encodes NSS in MCS.
 function M.parse_bitrate(v)
-  v = v or ""
-  local r = tonumber(v:match("^%s*([%d%.]+)"))
-  local std = v:find("EHT-MCS", 1, true) and "be" or v:find("HE-MCS", 1, true) and "ax"
-           or v:find("VHT-MCS", 1, true) and "ac" or v:find("%sMCS%s") and "n" or nil
-  local nss = tonumber(v:match("NSS%s+(%d+)"))
+  if not v or v == "" then return nil, nil, nil end
+  local c = br_cache[v]
+  if c then return c[1], c[2], c[3] end
+  local r = tonumber(smatch(v, "^%s*([%d%.]+)"))
+  local std = sfind(v, "EHT-MCS", 1, true) and "be" or sfind(v, "HE-MCS", 1, true) and "ax"
+           or sfind(v, "VHT-MCS", 1, true) and "ac" or sfind(v, "%sMCS%s") and "n" or nil
+  local nss = tonumber(smatch(v, "NSS%s+(%d+)"))
   if not nss and std == "n" then
-    local mcs = tonumber(v:match("MCS%s+(%d+)"))
+    local mcs = tonumber(smatch(v, "MCS%s+(%d+)"))
     -- IEEE 802.11n: MCS 0-31 use equal modulation (floor(mcs/8)+1 streams); MCS 32 is 1-stream duplicate
-    if mcs and mcs >= 0 and mcs <= 31 then nss = math.floor(mcs / 8) + 1
+    if mcs and mcs >= 0 and mcs <= 31 then nss = floor(mcs / 8) + 1
     elseif mcs == 32 then nss = 1 end
   end
-  return r and math.floor(r * 1e6 + 0.5) or nil, std, nss
+  local rate = r and floor(r * 1e6 + 0.5) or nil
+  if br_n >= BR_MAX then br_cache, br_n = {}, 0 end
+  br_cache[v] = { rate, std, nss }
+  br_n = br_n + 1
+  return rate, std, nss
 end
 
 -- HT20 VHT80 HE160 EHT320 HE80 -> 20 80 160 320; NOHT -> 20
 function M.htwidth(h)
   if type(h) ~= "string" then return nil end
-  if h:match("^NOHT") then return 20 end
-  return tonumber(h:match("(%d+)"))
+  if smatch(h, "^NOHT") then return 20 end
+  return tonumber(smatch(h, "(%d+)"))
 end
 function M.htstandard(h)
   if type(h) ~= "string" then return nil end
-  if h:match("^EHT") then return "be" elseif h:match("^HE") then return "ax"
-  elseif h:match("^VHT") then return "ac" elseif h:match("^HT") then return "n" end
+  if smatch(h, "^EHT") then return "be" elseif smatch(h, "^HE") then return "ax"
+  elseif smatch(h, "^VHT") then return "ac" elseif smatch(h, "^HT") then return "n" end
   return nil
 end
 
@@ -100,7 +115,7 @@ function M.copy(t) local o = {}; for k, v in pairs(t or {}) do o[k] = v end; ret
 function M.sorted_keys(t)
   local o = {}
   for k in pairs(t or {}) do o[#o + 1] = k end
-  table.sort(o, function(a, b) return tostring(a) < tostring(b) end)
+  tsort(o, function(a, b) return tostring(a) < tostring(b) end)
   return o
 end
 

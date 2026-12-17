@@ -27,9 +27,9 @@ do
   if not base then base = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "." end
   base = base:gsub("/+$", "")
   sys.setup({ own = { BASE = base, RUN = run } })
-  -- Keep Lua 5.1's incremental GC from letting the heap double before collecting (200 -> 125)
+  -- Keep Lua 5.1's incremental GC from letting the heap double before collecting (200 -> 110/125)
   -- without increasing step multiplier so collection stays smooth with no tick stalls.
-  if not sys.replay then collectgarbage("setpause", 125) end
+  if not sys.replay then collectgarbage("setpause", sys.low_mem and 110 or 125) end
   cfg = require("lookout.config").load({ base = base })
   if cfg.run_dir ~= run then sys.add_own("RUN", cfg.run_dir) end
   -- storage mode (store.lua): ram mode moves the data dir into the run dir; the USB guard
@@ -139,17 +139,126 @@ local G    = require "lookout.analytics.geo"
 local ISPD = require "lookout.isp"
 local MD   = require "lookout.analytics.mdns"
 local BX   = require "lookout.analytics.blackbox"
-local RB   = require "lookout.analytics.reboots"
 local DV   = require "lookout.analytics.devices"
 local AB   = require "lookout.analytics.adblock"
 local RT   = require "lookout.analytics.router"
 local SW   = AP and require("lookout.analytics.sweep") or nil
 local PE   = require "lookout.peers"
 local NODES = require "lookout.nodes"
-local APF  = require "lookout.apfeed"
+-- apfeed (+ aps + aplive + roaming + feedc: ~711 kB) is lazy-loaded only when access points
+-- share station lists, saved roaming history exists, or <run>/ap has state. A lightweight
+-- proxy stands in package.loaded["lookout.apfeed"] (and aplive) until then so normalize.lua
+-- and nodes.lua do not pull the stack into RAM on single-router installs.
+local APF
+do
+  local real, init_L
+  local function load_real()
+    if real then return real end
+    package.loaded["lookout.apfeed"] = nil
+    if package.loaded["lookout.aplive"] and package.loaded["lookout.aplive"]._lazy then
+      package.loaded["lookout.aplive"] = nil
+    end
+    real = require "lookout.apfeed"
+    if init_L then real.init(init_L) end
+    return real
+  end
+  local aplive_stub = { _lazy = true }
+  function aplive_stub.left(mac, last_seen)
+    local r = package.loaded["lookout.aplive"]
+    if r and r ~= aplive_stub then return r.left(mac, last_seen) end
+    return nil
+  end
+  function aplive_stub.leave_text(mac)
+    local r = package.loaded["lookout.aplive"]
+    if r and r ~= aplive_stub then return r.leave_text(mac) end
+    return nil
+  end
+  setmetatable(aplive_stub, { __index = function(_, k)
+    local r = package.loaded["lookout.aplive"]
+    if not r or r == aplive_stub then
+      package.loaded["lookout.aplive"] = nil
+      r = require("lookout.aplive")
+    end
+    return r[k]
+  end })
+  if not package.loaded["lookout.aplive"] then package.loaded["lookout.aplive"] = aplive_stub end
+
+  APF = { _lazy = true }
+  function APF.init(L_)
+    init_L = L_
+    if real then return real.init(L_) end
+    local p = L_ and L_.P
+    local has_roam = type(p) == "table" and (
+      (type(p.roam) == "table" and ((type(p.roam.dev) == "table" and next(p.roam.dev) ~= nil) or (type(p.roam.nodes) == "table" and next(p.roam.nodes) ~= nil)))
+      or (type(p.roaming) == "table" and next(p.roaming) ~= nil)
+    )
+    local has_apdir = false
+    if not has_roam and not sys.replay and not ONESHOT and not AP then
+      local ok, names = pcall(sys.ls, RUN .. "/ap")
+      has_apdir = ok and type(names) == "table" and #names > 0
+    end
+    if has_roam or has_apdir then load_real() end
+  end
+  function APF.tick(t, live_, list)
+    if real then return real.tick(t, live_, list) end
+    if type(list) == "table" and #list > 0 then return load_real().tick(t, live_, list) end
+  end
+  function APF.merge(up, st, ctx)
+    if real then return real.merge(up, st, ctx) end
+    return st
+  end
+  function APF.lease_fill(st, mac2ip, ip2mac, lease4)
+    if real then return real.lease_fill(st, mac2ip, ip2mac, lease4) end
+  end
+  function APF.take_wifi_bytes()
+    if real then return real.take_wifi_bytes() end
+    return 0
+  end
+  function APF.radios(st)
+    if real then return real.radios(st) end
+    return {}
+  end
+  function APF.roaming(t)
+    if real then return real.roaming(t) end
+    return nil
+  end
+  function APF.roams(mac)
+    if real then return real.roams(mac) end
+    return nil
+  end
+  function APF.roam_sig(mac)
+    if real then return real.roam_sig(mac) end
+    return nil
+  end
+  function APF.roams_today(mac)
+    if real then return real.roams_today(mac) end
+    return nil
+  end
+  function APF.uplinks()
+    if real then return real.uplinks() end
+    return {}
+  end
+  function APF.own()
+    if real then return real.own() end
+    return {}
+  end
+  function APF.node(id, t)
+    if real then return real.node(id, t) end
+    return nil
+  end
+  function APF.feed_ok(id)
+    if real then return real.feed_ok(id) end
+    return false
+  end
+  function APF.health()
+    if real then return real.health() end
+    return {}
+  end
+  setmetatable(APF, { __index = function(_, k) return load_real()[k] end })
+  if not package.loaded["lookout.apfeed"] then package.loaded["lookout.apfeed"] = APF end
+end
 local FD   = (AP and not sys.replay and not ONESHOT) and require("lookout.feeder") or nil
 local N    = require "lookout.normalize"
-local DOC  = require "lookout.doctor"
 
 local CAPS = require "lookout.caps"
 local ST   = require "lookout.store"
@@ -189,6 +298,16 @@ L.find_isp = isp_auto   -- (for step(), through L: Lua 5.1 allows a function 60 
 -- for the web server and `lookout doctor` (not in one-shot mode, not in replay: like config.json). Re-checked every 5 minutes;
 -- the probes chosen at start stay (a different choice needs a restart).
 local PR
+local function unload_doctor(rep)
+  if sys.replay or ONESHOT then return end
+  if type(rep) == "table" and type(rep.probes) == "table" then CAPS.unload_unused(rep.probes) end
+  package.loaded["lookout.doctor"] = nil
+  package.loaded["lookout.doctor_text"] = nil
+  if not Q.SYNC then
+    package.loaded["lookout.sync.sinks"] = nil
+    package.loaded["lookout.sync.https"] = nil
+  end
+end
 local function run_doctor()
   local ok, rep, probes = pcall(RUNTIME.doctor, RUNTIME, { coverage = COV.state() })
   if not ok then io.stderr:write("lookout: doctor: " .. tostring(rep) .. "\n"); return end
@@ -227,6 +346,7 @@ local function run_doctor()
     local okh, h = true, {}
     if need_h then okh, h = pcall(setupd().health, rep, base, { migrate = MIGRATED, setup_state = cfg.setup_state }) end
     HEALTH.register("setup", function() return okh and h or {} end)
+    unload_doctor(rep)
   end
 end
 run_doctor()
@@ -389,7 +509,6 @@ GP.init(L)
 G.init(L)
 MD.init(L)
 BX.init(L)
-RB.init(L)
 DV.init(L)
 AB.init(L)
 RT.init(L)
@@ -451,7 +570,7 @@ local function tail_step(t, m, devs)
   Q.tick(t)
   sync_state = Q.state()
   if not ONESHOT and m - lastsave > ST.every(1800) then
-    writef(DATA .. "/hist.json", json.stringify(P)); Days.save(); lastsave = m
+    sys.writef_if_changed(DATA .. "/hist.json", json.stringify(P)); Days.save(); lastsave = m
   end
   if not ONESHOT then ST.snapshot(t) end
 end
@@ -479,9 +598,13 @@ end
 local function apply_coverage()
   for _, c in ipairs(L.report and L.report.checks or {}) do
     if c.id == "flows.offload" then
-      DOC.coverage(c, COV.state())
+      require("lookout.doctor").coverage(c, COV.state())
       L.caps = CAPS.reduce(L.report)
-      if not sys.replay and not ONESHOT then writef(RUN .. "/doctor.json", json.stringify(L.report)) end
+      if not sys.replay and not ONESHOT then
+        writef(RUN .. "/doctor.json", json.stringify(L.report))
+        package.loaded["lookout.doctor"] = nil
+        package.loaded["lookout.doctor_text"] = nil
+      end
     end
   end
 end
@@ -928,7 +1051,8 @@ local function step()
   L.live.wanup = up_bps
   -- the stations of the connected access points join this router's own, one owner each (apfeed.lua)
   do local ok, m = pcall(APF.merge, nil, st, { mac2ip = mac2ip, v6only = L.v6only, now = t }); if ok then st = m else io.stderr:write("lookout: access point lists: " .. tostring(m) .. "\n") end end
-  if APF.take_wifi_bytes then H.add_wifi(APF.take_wifi_bytes()) end
+  local wb = APF.take_wifi_bytes and APF.take_wifi_bytes() or 0
+  if wb > 0 then H.add_wifi(wb) end
   pcall(APF.lease_fill, st, mac2ip, ip2mac, L.lease4)   -- a quiet device on an access point: its address from its lease
   local ports_eff = L.ports
   if not AP and L.sw then
@@ -963,20 +1087,38 @@ local function step()
       if prev.st then io.write(sys.json.stringify(state)); if MOD.Q.SYNC then tail_step(t, m, devs) end; return true end
     else
       local run_dir = cfg.run_dir
-      sys.writef(run_dir .. "/state.json", sys.json.stringify(state))
-      if not sys.replay then
+      if sys.replay then
+        sys.writef(run_dir .. "/state.json", sys.json.stringify(state))
+      else
         local evs = state.events
         if type(evs) == "table" and #evs > 0 then
           local first, last = evs[1], evs[#evs]
           local evrev = tostring(#evs) .. "-" .. tostring(type(first) == "table" and first[1] or 0) .. "-"
             .. tostring(type(last) == "table" and last[1] or 0) .. "-" .. tostring(type(last) == "table" and last[3] or "") .. "-"
             .. tostring(type(last) == "table" and type(last[4]) == "string" and #last[4] or 0)
+          local ev_changed = evrev ~= L._evrev or not L._evs_json
+          if ev_changed then
+            L._evrev = evrev
+            L._evs_json = sys.json.stringify(evs)
+          end
           state.events = nil
-          sys.writef(run_dir .. "/state-slim.json", sys.json.stringify(state))
-          sys.writef(run_dir .. "/state.ev", evrev)
+          local slim = sys.json.stringify(state)
           state.events = evs
-        elseif sys.exists(run_dir .. "/state.ev") then
-          sys.remove(run_dir .. "/state.ev")
+          sys.writef(run_dir .. "/state-slim.json", slim)
+          local full
+          if type(slim) == "string" and #slim > 2 and slim:sub(-1) == "}" and type(L._evs_json) == "string" then
+            full = slim:sub(1, -2) .. ',"events":' .. L._evs_json .. "}"
+          else
+            full = sys.json.stringify(state)
+          end
+          sys.writef(run_dir .. "/state.json", full)
+          if ev_changed or not sys.exists(run_dir .. "/state.ev") then
+            sys.writef(run_dir .. "/state.ev", evrev)
+          end
+        else
+          L._evrev, L._evs_json = nil, nil
+          sys.writef(run_dir .. "/state.json", sys.json.stringify(state))
+          if sys.exists(run_dir .. "/state.ev") then sys.remove(run_dir .. "/state.ev") end
         end
       end
     end
@@ -1067,7 +1209,7 @@ end
 ---------------------------------------------------------------- start
 -- vendor modules get the shared state once; they may add events and status (ssh guard)
 for _, v in ipairs(VENDOR) do
-  if v.init then v.init({ cfg = cfg, P = P, status = L.rsys, event = E.event, save_hist = function() writef(DATA .. "/hist.json", json.stringify(P)) end }) end
+  if v.init then v.init({ cfg = cfg, P = P, status = L.rsys, event = E.event, save_hist = function() sys.writef_if_changed(DATA .. "/hist.json", json.stringify(P)) end }) end
 end
 
 if ONESHOT then
@@ -1086,7 +1228,12 @@ if sys.exists(RUN .. "/ipdom.json") then
   local o = loadjson(RUN .. "/ipdom.json", nil); if type(o) == "table" then dns.old = o end; sys.remove(RUN .. "/ipdom.json")
 end
 DNS.seed()
-do local ok, err = pcall(RB.check); if not ok then warn("reboot log: ", err) end end
+do
+  local RB = require "lookout.analytics.reboots"
+  RB.init(L)
+  local ok, err = pcall(RB.check)
+  if not ok then warn("reboot log: ", err) end
+end
 do local ok, err = pcall(G.geoinit); if not ok then warn("geo: ", err) end; local w = NP:topology().wan; pcall(G.sethome, w); pcall(isp_auto, w); L.wan_phys = type(w) == "table" and w.phys_ifname or nil end
 do local ok, err = pcall(GP.hintsinit); if ok then ok, err = pcall(GP.prload) end; if not ok then warn("geohints: ", err) end end
 do local ok, err = pcall(I.boot); if not ok then warn("insights boot: ", err) end end
@@ -1132,6 +1279,12 @@ if not sys.replay then
     return rawget(self, action)
   end })
   if not sys.lstat(RUN .. "/" .. SPOOL.CMD) then sys.mkdir(RUN .. "/" .. SPOOL.CMD) end
+  -- Unload startup-only modules and unselected probes before entering the steady-state loop.
+  package.loaded["lookout.migrate"] = nil
+  package.loaded["lookout.analytics.reboots"] = nil
+  package.loaded["lookout.update_install"] = nil
+  unload_doctor(L.report)
+  collectgarbage("collect")
 end
 
 local loops = 0
@@ -1165,7 +1318,7 @@ while true do
   -- clean stop (stop.sh touches this, or LOOKOUT_TICKS cycles are done): save history and
   -- queued rows, then exit
   if sys.exists(RUN .. "/stop") or (cfg.ticks and loops >= cfg.ticks) or need_restart() then
-    sys.remove(RUN .. "/stop"); writef(DATA .. "/hist.json", json.stringify(P)); Days.save(); I.save(now(), false, true)
+    sys.remove(RUN .. "/stop"); sys.writef_if_changed(DATA .. "/hist.json", json.stringify(P)); Days.save(); I.save(now(), false, true)
     if L.perf_save then pcall(L.perf_save) end   -- the Performance page's last minutes
     if not ONESHOT then local m = {}; for k, v in pairs(dns.old) do m[k] = v end; for k, v in pairs(dns.ip2dom) do m[k] = v end; writef(RUN .. "/ipdom.json", json.stringify(m)) end
     if not ONESHOT and I.q.floor then pcall(GP.prsave, DATA .. "/geoprobe.txt") end

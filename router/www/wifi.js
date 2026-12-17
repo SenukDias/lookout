@@ -15,6 +15,8 @@ const ZN = [[-90, -75, 'Poor'], [-75, -67, 'Weak'], [-67, -55, 'Good'], [-55, -3
 const st = d => d >= -55 ? ['ok', 'Excellent'] : d >= -67 ? ['ok', 'Good'] : d >= -75 ? ['slow', 'Weak'] : ['drop', 'Poor'];
 const med = a => { const s = a.slice().sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const dbm = d => `−${Math.abs(Math.round(d))}`;
+const GAUGE_BARS = ZN.slice(1).map(([a]) => `<i style="left:${pos(a) * 100}%"></i>`).join('');
+const GAUGE_TICKS = [-90, -75, -67, -55, -30].map((d, i) => `<i class="${i === 0 ? 't0' : i === 4 ? 't9' : ''}" style="left:${pos(d) * 100}%">${dbm(d)}</i>`).join('');
 // a request that failed: say why, unless it was a sign-in (the sign-in box is already showing)
 const apNm = id => { const D = L.D(), n = D && D.nodeById && D.nodeById[id]; return n ? n.name : 'an access point'; };
 const failed = (f, what) => { const t = say(f); if (t) toast(`${what} ${t}`, 'bad'); };
@@ -46,7 +48,7 @@ async function changeRooms(op, args) {
 async function measure() {
   const room = W.cur; if (!room || W.meas) return;
   W.revision++;
-  W.meas = { room, s: [], tx: [], n: 0, t0: Date.now() }; paint(true);
+  W.meas = { room, s: [], tx: [], n: 0, t0: Date.now() }; paint(false);
   for (let i = 0; i < N && W.meas; i++) {
     const t = Date.now();
     try { const r = await call('x', 'wifi'); W.data = r; const s = r.sta;
@@ -54,18 +56,18 @@ async function measure() {
         if (W.meas.band != null && (String(s.band) !== String(W.meas.band) || r.mac !== W.meas.dev || (s.node || null) !== W.meas.node)) {
           W.meas = null;
           toast('Phone switched Wi-Fi band or access point during measurement. Try again.', 'bad');
-          return paint(true);
+          return paint(false);
         }
         W.meas.s.push(s.sig); if (s.link) W.meas.tx.push(s.link);
         if (W.meas.band == null) { W.meas.band = s.band; W.meas.dev = r.mac; W.meas.node = s.node || null; W.meas.p0 = [s.txp, s.txr]; }
         W.meas.p1 = [s.txp, s.txr];
       } }
-    catch (f) { if (f.kind === 'auth') { W.meas = null; return paint(true); } }
-    W.meas.n = i + 1; paint(true);
+    catch (f) { if (f.kind === 'auth') { W.meas = null; return paint(false); } }
+    W.meas.n = i + 1; paint(false);
     await new Promise(r => setTimeout(r, Math.max(0, 1000 - (Date.now() - t))));
   }
   const m = W.meas; W.meas = null;
-  if (!m || m.s.length < 5) { toast(m ? `Couldn't measure: ${(L.D() && L.D().apRadios.length) ? `neither the ${L.box()} nor an access point` : `the ${L.box()} didn't`} hear${(L.D() && L.D().apRadios.length) ? 'd' : ''} this device. Open lookout over home Wi-Fi at ${addr()}.` : 'Measurement stopped', 'bad'); return paint(true); }
+  if (!m || m.s.length < 5) { toast(m ? `Couldn't measure: ${(L.D() && L.D().apRadios.length) ? `neither the ${L.box()} nor an access point` : `the ${L.box()} didn't`} hear${(L.D() && L.D().apRadios.length) ? 'd' : ''} this device. Open lookout over home Wi-Fi at ${addr()}.` : 'Measurement stopped', 'bad'); return paint(false); }
   const dp = m.p1 && m.p0 && m.p1[0] - m.p0[0], dr = m.p1 && m.p0 && m.p1[1] - m.p0[1];
   const rt = dp > 20 ? Math.round(Math.max(0, Math.min(100, dr / dp * 100)) * 10) / 10 : null;   // too few packets sent = no retry figure
   try { await changeRooms('wifi_save', { room, band: m.band, sig: med(m.s), link: m.tx.length ? med(m.tx) : null, rt, dev: m.dev, ...(m.node ? { node: m.node } : {}) });
@@ -112,8 +114,9 @@ function advice(R, s24 = ssidOf('2.4')) {
 
 /* ---------- page ---------- */
 function paint(force) {
+  const vw = $('v-wifi'); if (!vw || !vw.classList.contains('on')) return;
   if (W.saving || (W.adding && $('wRoomIn'))) return;
-  const body = $('wifiBody'); if (!body || !$('v-wifi').classList.contains('on')) return;
+  const body = $('wifiBody'); if (!body) return;
   const LD = L.D();
   if (LD && LD.has && !LD.has('wifi')) {
     const hasAp = (LD.apRadios || []).length > 0, offSig = 'off:' + (hasAp ? 1 : 0);
@@ -145,8 +148,8 @@ function paint(force) {
   const m = W.meas, prog = m ? m.n / N : 0;
   const liveInner = `<div class="th"><h2>Signal now</h2><span class="note" tabindex="0" data-tip="${esc(howTip)}">as the ${box} hears this device</span></div>
     <div class="hero"><div class="num ${live ? '' : 'na'}">${live ? `${dbm(sta.sig)}<small>dBm</small>` : '—'}</div><div class="cap">${cap}</div></div>
-    <div class="gauge"><div class="gbar">${ZN.slice(1).map(([a]) => `<i style="left:${pos(a) * 100}%"></i>`).join('')}</div><div class="mk" ${live ? '' : 'hidden'} style="left:${live ? pos(sta.sig) * 100 : 0}%"></div>
-      <div class="ticks">${[-90, -75, -67, -55, -30].map((d, i) => `<i class="${i === 0 ? 't0' : i === 4 ? 't9' : ''}" style="left:${pos(d) * 100}%">${dbm(d)}</i>`).join('')}${ZN.map(([a, b, l]) => `<span class="${live && sta.sig >= a && sta.sig < b ? 'on' : ''}" style="left:${pos(a) * 100}%;width:${(pos(b) - pos(a)) * 100}%">${l}</span>`).join('')}</div></div>
+    <div class="gauge"><div class="gbar">${GAUGE_BARS}</div><div class="mk" ${live ? '' : 'hidden'} style="left:${live ? pos(sta.sig) * 100 : 0}%"></div>
+      <div class="ticks">${GAUGE_TICKS}${ZN.map(([a, b, l]) => `<span class="${live && sta.sig >= a && sta.sig < b ? 'on' : ''}" style="left:${pos(a) * 100}%;width:${(pos(b) - pos(a)) * 100}%">${l}</span>`).join('')}</div></div>
     <div class="meas end">
       <button class="btn2" id="wMeas" ${!W.cur || !live || m ? 'disabled' : ''} data-tip="Stand where you usually use the phone and hold still for ${N} seconds.">${m ? `Measuring ${esc(m.room)}…` : W.cur ? `Measure ${esc(W.cur)}` : 'Add a room to measure'}</button>
       <div class="prog" role="progressbar" aria-label="Measurement progress" aria-valuenow="${m ? m.n : 0}" aria-valuemax="${N}"><b style="width:${prog * 100}%"></b></div>
@@ -162,7 +165,8 @@ function paint(force) {
   // room chips
   const chips = R0.map(r => `<button class="chip ${r.n === W.cur ? 'on' : ''}" data-room="${esc(r.n)}" aria-pressed="${r.n === W.cur}">${esc(r.n)}</button>`).join('')
     + (W.adding ? `<input class="chipin" id="wRoomIn" maxlength="32" placeholder="Room name" aria-label="New room name" enterkeyhint="done">` : `<button class="chip add" id="wAdd">+ Add room</button>`);
-  if (chips !== W.chipsHtml) { $('wChips').innerHTML = chips; W.chipsHtml = chips; }
+  const wChips = $('wChips');
+  if (wChips && chips !== W.chipsHtml) { wChips.innerHTML = chips; W.chipsHtml = chips; }
   if (W.adding) { const i = $('wRoomIn'); i.focus(); i.onkeydown = e => { if (!W.adding || e.isComposing) return; if (e.key === 'Enter') addRoom(i.value); if (e.key === 'Escape') { W.adding = false; paint(true); } }; i.onblur = () => setTimeout(() => W.adding && $('wRoomIn') === i && addRoom(i.value), 0); }
   const R = R0.map(r => { const rr = obj(r.r); return {
     n: r.n,
@@ -232,7 +236,11 @@ document.addEventListener('click', e => {
 });
 const draw = () => { if (Date.now() - W.at > 2500) poll(); paint(false); };
 // keep the live number moving every 2 s while the page is open (only when on the home LAN; remote visitors have no local signal)
-setInterval(() => { if ($('v-wifi') && $('v-wifi').classList.contains('on') && !document.hidden && (!W.data || W.data.mac)) poll(); }, 2000);
+setInterval(() => {
+  if (document.hidden || (W.data && !W.data.mac)) return;
+  const vw = $('v-wifi');
+  if (vw && vw.classList.contains('on')) poll();
+}, 2000);
 // data and load: the Radios page (app.js) shows the saved rooms too
 window.LK_WIFI = { draw, data: () => W.data, load: poll };
 })();

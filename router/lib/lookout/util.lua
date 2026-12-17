@@ -7,8 +7,14 @@ local floor = math.floor
 local sfind, smatch, sgsub, sgmatch, sformat, sbyte, slower, ssub = string.find, string.match, string.gsub, string.gmatch, string.format, string.byte, string.lower, string.sub
 local tconcat, tremove = table.concat, table.remove
 local tonumber, tostring, type, pairs, pcall = tonumber, tostring, type, pairs, pcall
+local ok_sys, sys = pcall(require, "lookout.sys")
+if not ok_sys then sys = nil end
 
 local M = {}
+
+local function cache_limit()
+  return (sys and sys.low_mem == true) and 128 or 512
+end
 
 function M.ring(t, v, n) t[#t + 1] = v; while #t > n do tremove(t, 1) end end
 function M.r1(x) return floor(x * 10 + 0.5) / 10 end
@@ -26,7 +32,7 @@ function M.full6(a)
   if cached then return cached end
   local orig = a
   if #a == 39 and sbyte(a, 5) == 58 and sfind(a, FULL6_PAT) then
-    if full6_n >= 512 then full6_cache, full6_n = {}, 0 end
+    if full6_n >= cache_limit() then full6_cache, full6_n = {}, 0 end
     full6_cache[orig] = orig; full6_n = full6_n + 1
     return orig
   end
@@ -64,7 +70,7 @@ function M.full6(a)
     end
   end
   local res = tconcat(g, ":")
-  if full6_n >= 512 then full6_cache, full6_n = {}, 0 end
+  if full6_n >= cache_limit() then full6_cache, full6_n = {}, 0 end
   full6_cache[orig] = res; full6_n = full6_n + 1
   return res
 end
@@ -174,7 +180,7 @@ local function clean_base(s)
       end
     end
   end
-  if clean_n >= 512 then clean_cache, clean_n = {}, 0 end
+  if clean_n >= cache_limit() then clean_cache, clean_n = {}, 0 end
   clean_cache[s] = res or false; clean_n = clean_n + 1
   return res
 end

@@ -128,7 +128,7 @@ local function ctscan(v6map)
   local byip, use, dls = {}, {}, {}
   local dbytes, appb, total, acct = {}, {}, 0, false
   local offsets, aggregate, dcache, scache, devctx = {}, {}, {}, {}, {}
-  local lanip, privacy, lan_ip = L.lanip, L.privacy, cfg.lan_ip
+  local lanip, ip2mac, privacy, lan_ip = L.lanip, L.ip2mac, L.privacy, cfg.lan_ip
   local had_seen = seen_count > 0
   local had_prev = had_prev_flag
   local base_src_map = baseline
@@ -137,14 +137,17 @@ local function ctscan(v6map)
   local tstart = sys.now()
   local tstamp = floor(tstart)
   local LANS_mac, dns_name, appof, is_media, uprow, rec_flow = LANS.mac, dns.name, A.appof, A.is_media, Q.uprow, Days.rec_flow
-  local n = F:scan(function(e)
-    local src = e.src
+  local function on_flow(proto, src, sport_n, dst, dport_n, bo_raw, bi_raw)
     local sc = scache[src]
     if sc == nil then
-      local dev = ((smatch(src, LAN4) or (lanip and lanip(src))) and src or v6map[src]) or false
+      local dev = v6map[src]
       if not dev then
-        scache[src] = false
-        return
+        if (ip2mac and ip2mac[src]) or smatch(src, LAN4) or (lanip and lanip(src)) then
+          dev = src
+        else
+          scache[src] = false
+          return
+        end
       end
       local dctx = devctx[dev]
       if not dctx then
@@ -166,7 +169,6 @@ local function ctscan(v6map)
     elseif not sc then
       return
     end
-    local dst = e.dst
     local dc = dcache[dst]
     if dc == nil then
       if dst == lan_ip or v6map[dst] or smatch(dst, LAN4) or (lanip and lanip(dst))
@@ -187,7 +189,6 @@ local function ctscan(v6map)
       return
     end
     local dctx, sflows = sc[1], sc[2]
-    local proto, sport_n, dport_n = e.proto, e.sport, e.dport
     local pk
     if type(sport_n) == "number" and type(dport_n) == "number"
        and sport_n >= 0 and sport_n <= 65535 and dport_n >= 0 and dport_n <= 65535 then
@@ -219,7 +220,6 @@ local function ctscan(v6map)
       rec = { tstart }
       sd[pk] = rec
     end
-    local bo_raw, bi_raw = e.bytes_out, e.bytes_in
     local bytes = (bo_raw or 0) + (bi_raw or 0)
     local name, app, site = dc[1], dc[2], dc[3]
     -- byte growth since the last scan (flows new since then count from zero)
@@ -347,7 +347,15 @@ local function ctscan(v6map)
     if save_sites and dctx.mac and dp ~= 53 and dp ~= 123 and fdd + fdu > 0 then
       rec_flow(dctx.mac, name, dst, app, proto, dp, fdd, fdu, tstamp)
     end
-  end)
+  end
+  local n
+  if type(F.scan_raw) == "function" then
+    n = F:scan_raw(on_flow)
+  else
+    n = F:scan(function(e)
+      on_flow(e.proto, e.src, e.sport, e.dst, e.dport, e.bytes_out, e.bytes_in)
+    end)
+  end
   if not n then return end
   baseline, resume, erased = offsets, {}, {}
   local tnow = sys.now()

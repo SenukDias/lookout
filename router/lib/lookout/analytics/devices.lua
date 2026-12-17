@@ -28,11 +28,17 @@ local LANS = require "lookout.lans"
 local ring, r1, r2, delta = U.ring, U.r1, U.r2, U.delta
 local now = sys.now
 local mdns, BB, ct, dns = MD.state, BX.BB, US.ct, DNS.dns
-local floor, abs, min, sort, format = math.floor, math.abs, math.min, table.sort, string.format
+local floor, abs, min = math.floor, math.abs, math.min
+local sort = table.sort
+local format, sbyte, ssub = string.format, string.byte, string.sub
+local pairs, pcall, tonumber, tostring, type, next, require = pairs, pcall, tonumber, tostring, type, next, require
+local loaded = package.loaded
 local junk_name, wired_port = NZ.junk_name, NZ.wired_port
 local daydev, now_for, md_info = Days.daydev, US.now_for, MD.info
-local lans_key, lans_wifi_segment = LANS.key, LANS.wifi_segment
+local lans_wifi_segment = LANS.wifi_segment
 local function desc2(a, b) return a[2] > b[2] end
+local ERASE_KEYS = { "devspark", "retry", "lastip", "sigwarn", "heavy" }
+local EMPTY_DD = { b = 0 }
 
 local M = {}
 M.JOIN_QUIET_S = 120   -- a device first listed with no address that gets one this soon after joining: its join is logged
@@ -47,17 +53,14 @@ end
 
 function M.erase(mac)
   devacc.b[mac], live.wired[mac] = nil, nil
-  for _, k in ipairs({ "devspark", "retry", "lastip", "sigwarn", "heavy" }) do live[k][mac] = nil end
+  for i = 1, 5 do live[ERASE_KEYS[i]][mac] = nil end
 end
 
-local function wired_acct(mac, key, st, seen_w, ports, prates, flow_ok, dt, dt8, t_floor, min_dev)
-  if st[mac] or seen_w[mac] or (L.privacy and L.privacy[mac]) then return end
-  seen_w[mac] = true
+local function wired_acct(mac, key, ports, prates, flow_ok, flowrate, nlbwrate, dt, dt8, t_floor, min_dev, P_dev, devacc_b, devspark, bsince, usince)
   local port = ports and ports[mac]
   local r = (port and prates and prates[port])
-            or (key and flow_ok and L.flowrate and L.flowrate[key])
-            or (L.nlbwrate and L.nlbwrate[mac])
-  local P_dev, devacc_b = P.dev, devacc.b
+            or (key and flow_ok and flowrate and flowrate[key])
+            or (nlbwrate and nlbwrate[mac])
   if not r then
     -- Keep 15-min activity buckets time-aligned during idle intervals for tracked wired devices
     local pd = P_dev[mac]
@@ -73,15 +76,15 @@ local function wired_acct(mac, key, st, seen_w, ports, prates, flow_ok, dt, dt8,
   mm.d = mm.d + down * dt8; mm.u = mm.u + up * dt8
   local b_tot = (down + up) * dt8
   if (down + up) / 8 > 2000 then mm.a = (mm.a or 0) + dt end
-  local sp = live.devspark[mac]
-  if not sp then sp = {}; live.devspark[mac] = sp end
+  local sp = devspark[mac]
+  if not sp then sp = {}; devspark[mac] = sp end
   ring(sp, r2(down / 1e6), 30)
   local pd = P_dev[mac]
   if not pd then pd = { act = {}, sig = {}, first = t_floor }; P_dev[mac] = pd end
   pd.wlast = t_floor
   local da = devacc_b[mac]
   if not da then da = { bytes = 0, sig = 0, n = 0 }; devacc_b[mac] = da end
-  insq.bsince[mac] = (insq.bsince[mac] or 0) + b_tot; insq.usince[mac] = (insq.usince[mac] or 0) + up * dt8
+  bsince[mac] = (bsince[mac] or 0) + b_tot; usince[mac] = (usince[mac] or 0) + up * dt8
   da.bytes = da.bytes + b_tot
   local dd = daydev(mac); dd.b = dd.b + floor(b_tot)
 end
@@ -91,9 +94,9 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   -- devices
   local b = floor(t / DEVB) * DEVB
   local roll = b ~= devacc.start
-  local devs = {}
+  local devs, dn_devs = {}, 0
   local retryhist = { [5] = { 0, 0, 0, 0, 0, 0, 0 }, [2.4] = { 0, 0, 0, 0, 0, 0, 0 } }
-  local bbs = {}
+  local bbs, bbn = {}, 0
   local prev_st = L.prev.st
   local initial = not prev_st and #P.events == 0
   local mac2ip = L.mac2ip
@@ -125,11 +128,14 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   local t_floor = floor(t)
   local dt8 = dt / 8
   local apseen = L.apseen
-  local nodes_now = {}
+  local nodes_now
 
   for mac, s in pairs(st) do
     local snode = s.node
-    if snode then nodes_now[snode] = true end
+    if snode then
+      if not nodes_now then nodes_now = {} end
+      nodes_now[snode] = true
+    end
     local old = prev_st and prev_st[mac]
     local p = old
     -- (another access point's counters, or another association's: no difference to take)
@@ -142,11 +148,12 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     local link_tx, link_rx = s.tx_rate and s.tx_rate / 1e6, s.rx_rate and s.rx_rate / 1e6   -- Mbit/s as iw printed them
     local down, up = 0, 0
     local ip = mac2ip[mac]
-    local key = ip or lans_key(L, mac)   -- the tables below: its IPv4 address, or its MAC with IPv6 only
+    local has_v6 = v6only and v6only[mac]
+    local key = ip or (has_v6 and mac) or nil   -- the tables below: its IPv4 address, or its MAC with IPv6 only
     -- another access point's station with no address on this router: listed while it is there,
     -- but no history, no events and no offline entry (an access point could list any MAC)
     local private = privacy and privacy[mac]
-    local quiet = private or (snode ~= nil and not ip and not (v6only and v6only[mac]))
+    local quiet = private or (snode ~= nil and not ip and not has_v6)
     local rsrc = "station"
     if snode then
       -- another access point's station: its byte counters there, else this router's connection
@@ -181,7 +188,7 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
       rh[bin] = rh[bin] + 1
     end
 
-    if not private then bbs[#bbs + 1] = { mac, band, sig or 0, s.inactive_ms or 0, floor(down / 1e3), floor(up / 1e3) } end
+    if not private then bbn = bbn + 1; bbs[bbn] = { mac, band, sig or 0, s.inactive_ms or 0, floor(down / 1e3), floor(up / 1e3) } end
     local hn = ip and ip2name[ip]
     if hn and junk_name(hn, hn_ignore) then hn = nil end
     if not quiet then
@@ -190,8 +197,13 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
       mm.d = mm.d + down * dt8; mm.u = mm.u + up * dt8; mm.sig = sig
       if (down + up) / 8 > 2000 then mm.a = (mm.a or 0) + dt end  -- seconds with real traffic
     end
-    local sp = devspark[mac] or {}
-    if not private then ring(sp, r2(down / 1e6), 30); devspark[mac] = sp end
+    local sp = devspark[mac]
+    if not private then
+      if not sp then sp = {}; devspark[mac] = sp end
+      ring(sp, r2(down / 1e6), 30)
+    elseif not sp then
+      sp = {}
+    end
 
     local pd = (not private and P_dev[mac]) or { act = {}, sig = {}, first = not private and t_floor or nil }
     if not quiet then
@@ -203,7 +215,7 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     -- a router that reads every network it serves: the network it is on, kept with its history
     -- (hist.json) so the offline list still says which network it was on
     if lans then pd.seg = lans_wifi_segment(L, not snode and s.ifname or nil, mac) end
-    local dd = quiet and { b = 0 } or nil
+    local dd = quiet and EMPTY_DD or nil
     if not quiet then
       local da = devacc_b[mac]
       if not da then da = { bytes = 0, sig = 0, n = 0 }; devacc_b[mac] = da end
@@ -232,8 +244,11 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
       mdns.last = min(mdns.last, t - 880)  -- ask who it is in about 20 s
       live_present[mac] = true
     end
-    if not quiet and old and old.node == snode and tonumber(old.band) and band and tonumber(old.band) ~= band then
-      E.event(mac, "roam", format("Switched from %g GHz to %g GHz.", tonumber(old.band), band))
+    if not quiet and old and old.node == snode and old.band ~= s.band and band then
+      local ob = tonumber(old.band)
+      if ob and ob ~= band then
+        E.event(mac, "roam", format("Switched from %g GHz to %g GHz.", ob, band))
+      end
     end
     if not quiet then
       if ip and live_lastip[mac] ~= ip then
@@ -251,29 +266,36 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
     -- (one on another access point is not on this box's Wi-Fi: once that one no longer shares its
     -- devices, it is listed from the neighbour table again, normalize.lua other_devices; the
     -- access point's id, so one whose list is good does not bring back a device that left it)
-    if not apseen then apseen = {}; L.apseen = apseen end
-    apseen[mac] = snode
+    if snode then
+      if not apseen then apseen = {}; L.apseen = apseen end
+      apseen[mac] = snode
+    elseif apseen then
+      apseen[mac] = nil
+    end
 
     local ua, cu = now_for(not private and key, t)   -- "using now"
     local dq = not private and key and dns_byip[key]
     local doms, apps = {}, {}
     if dq then
+      local an = 0
       if perdom ~= false then
+        local dn = 0
         for k, v in pairs(dq) do
-          if k:byte(1) == 64 then apps[#apps + 1] = { k:sub(2), floor(v + 0.5) }
-          else doms[#doms + 1] = { k, floor(v + 0.5) } end
+          if sbyte(k, 1) == 64 then an = an + 1; apps[an] = { ssub(k, 2), floor(v + 0.5) }
+          else dn = dn + 1; doms[dn] = { k, floor(v + 0.5) } end
         end
-        if #doms > 1 then sort(doms, desc2) end
-        for i = #doms, 11, -1 do doms[i] = nil end
+        if dn > 1 then sort(doms, desc2) end
+        for i = dn, 11, -1 do doms[i] = nil end
       else
         for k, v in pairs(dq) do
-          if k:byte(1) == 64 then apps[#apps + 1] = { k:sub(2), floor(v + 0.5) } end
+          if sbyte(k, 1) == 64 then an = an + 1; apps[an] = { ssub(k, 2), floor(v + 0.5) } end
         end
       end
-      if #apps > 1 then sort(apps, desc2) end
+      if an > 1 then sort(apps, desc2) end
     end
 
-    devs[#devs + 1] = {
+    dn_devs = dn_devs + 1
+    devs[dn_devs] = {
       mac = mac, ip = ip, key = key, host = hn, name = names[mac], band = band, channel = s.channel, ssid = s.ssid,
       sig = sig, link_tx = link_tx, link_rx = link_rx, inactive = s.inactive_ms, conn = s.connected_s,
       down = floor(down), up = floor(up), retry = r1(pct), spark = sp,
@@ -288,16 +310,19 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   -- the access points whose devices are in this tick (an access point gone altogether: stopped
   -- sharing, or held too long; its devices did not leave)
   live.nodeseen = nodes_now
-  local live_mod = package.loaded["lookout.aplive"]
+  local live_mod
   for mac, how in pairs(live_present) do
     if not st[mac] then
       live_present[mac] = nil
       local was = prev_st and prev_st[mac]
       if how == "quiet" then devspark[mac], live_retry[mac] = nil, nil
-      elseif not (was and (was.held or (was.node and not nodes_now[was.node]))) then
+      elseif not (was and (was.held or (was.node and not (nodes_now and nodes_now[was.node])))) then
         -- (live feed: why, when it said; on an access point, which one: its page lists its leaves)
+        if live_mod == nil then live_mod = loaded["lookout.aplive"] or false end
         local text = (live_mod and live_mod.leave_text(mac)) or "Disconnected from Wi-Fi."
-        if was and was.node then text = text:gsub("^Disconnected from Wi%-Fi", function() return "Disconnected from Wi-Fi on " .. tostring(was.node_name or "an access point") end, 1) end
+        if was and was.node and ssub(text, 1, 23) == "Disconnected from Wi-Fi" then
+          text = "Disconnected from Wi-Fi on " .. tostring(was.node_name or "an access point") .. ssub(text, 24)
+        end
         E.event(mac, "leave", text)
       end
       BB.dirty = true
@@ -310,23 +335,28 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   -- Neighbour entries alone cannot distinguish cables from a quiet Wi-Fi station.
   -- A missing scan means unknown. A successful scan with no entry ends the session.
   if ports then
-    local wired, scan = {}, { ports = ports, portmeta = L.portmeta }
-    local uplink_port = L.uplink and L.uplink.port
-    local live_wired, wired_ready = live.wired, live.wired_ready
-    for mac in pairs(ports) do
-      local port = wired_port(L, scan, mac)
-      if port and not st[mac] and not (privacy and privacy[mac]) and
-          (mac2ip[mac] or (v6only and v6only[mac]) or is_ap) and
-          port ~= uplink_port then
-        local ip, old = mac2ip[mac], live_wired[mac]
-        if not old or old.port ~= port then
-          if initial or wired_ready then
-            E.event(mac, "join", "Connected by cable on " .. port .. (ip and " · " .. ip or "") .. ".")
+    local wired = {}
+    if next(ports) ~= nil then
+      local scan = { ports = ports, portmeta = L.portmeta }
+      local fdb = loaded["lookout.probes.hosts_fdb"] or require("lookout.probes.hosts_fdb")
+      local uplink_port = L.uplink and L.uplink.port
+      local live_wired, wired_ready = live.wired, live.wired_ready
+      for mac in pairs(ports) do
+        if not st[mac] and not (privacy and privacy[mac]) and
+            (mac2ip[mac] or (v6only and v6only[mac]) or is_ap) then
+          local port = wired_port(L, scan, mac, fdb)
+          if port and port ~= uplink_port then
+            local ip, old = mac2ip[mac], live_wired[mac]
+            if not old or old.port ~= port then
+              if initial or wired_ready then
+                E.event(mac, "join", "Connected by cable on " .. port .. (ip and " · " .. ip or "") .. ".")
+              end
+            elseif ip and old.ip ~= ip then
+              E.event(mac, "ip", "IP address is now " .. ip .. ".")
+            end
+            wired[mac] = { port = port, ip = ip }
           end
-        elseif ip and old.ip ~= ip then
-          E.event(mac, "ip", "IP address is now " .. ip .. ".")
         end
-        wired[mac] = { port = port, ip = ip }
       end
     end
     live.wired, live.wired_ready = wired, true
@@ -335,12 +365,20 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   -- wired / non-Wi-Fi LAN hosts with a live rate source (switch/bridge port, conntrack flows, or nlbwmon):
   -- accumulate daily bytes, 15-min activity buckets, per-minute history, and sparklines just like Wi-Fi stations
   if dt > 0 then
-    local seen_w = {}
+    local has_v6only = v6only and next(v6only) ~= nil
     if mac2ip then
-      for mac, ip in pairs(mac2ip) do wired_acct(mac, ip, st, seen_w, ports, prates, flow_ok, dt, dt8, t_floor, min_dev) end
+      for mac, ip in pairs(mac2ip) do
+        if not st[mac] and not (privacy and privacy[mac]) then
+          wired_acct(mac, ip, ports, prates, flow_ok, flowrate, nlbwrate, dt, dt8, t_floor, min_dev, P_dev, devacc_b, devspark, bsince, usince)
+        end
+      end
     end
-    if v6only then
-      for mac in pairs(v6only) do wired_acct(mac, mac, st, seen_w, ports, prates, flow_ok, dt, dt8, t_floor, min_dev) end
+    if has_v6only then
+      for mac in pairs(v6only) do
+        if not (mac2ip and mac2ip[mac]) and not st[mac] and not (privacy and privacy[mac]) then
+          wired_acct(mac, mac, ports, prates, flow_ok, flowrate, nlbwrate, dt, dt8, t_floor, min_dev, P_dev, devacc_b, devspark, bsince, usince)
+        end
+      end
     end
   end
   BX.push(t, bbs)
@@ -356,15 +394,16 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   end
 
   -- offline devices seen in the last 24 h (and prune stale wired P.dev entries)
-  local offline = {}
+  local offline, on = {}, 0
   for mac, ts in pairs(P_seen) do
     if not st[mac] then
       if t - ts > 86400 then P_seen[mac] = nil; P_dev[mac] = nil
       else
         local ip = mac2ip[mac]
         local pd = P_dev[mac]
-        offline[#offline + 1] = { mac = mac, last = ts, name = names[mac], ip = ip, blocked = (not is_ap and blocked[mac]) or false, md = md_info(ip),
-                                  seg = pd and pd.seg }
+        on = on + 1
+        offline[on] = { mac = mac, last = ts, name = names[mac], ip = ip, blocked = (not is_ap and blocked[mac]) or false, md = md_info(ip),
+                        seg = pd and pd.seg }
       end
     end
   end
@@ -377,9 +416,9 @@ local function devices_step(t, dt, st, ports, prates, flow_ok)
   C.guess(devs, t, live)   -- AirPlay / Cast: sets using.cast / using.castto
 
   -- global apps
-  local apps = {}
-  for k, v in pairs(dns.apps) do apps[#apps + 1] = { k, floor(v + 0.5) } end
-  if #apps > 1 then sort(apps, desc2) end
+  local apps, gan = {}, 0
+  for k, v in pairs(dns.apps) do gan = gan + 1; apps[gan] = { k, floor(v + 0.5) } end
+  if gan > 1 then sort(apps, desc2) end
   return devs, offline, apps, retryhist
 end
 M.step = devices_step

@@ -122,10 +122,15 @@ end
 
 function M.max() return tonumber(readf("/proc/sys/net/netfilter/nf_conntrack_max") or "") or 0 end
 
--- one conntrack line as the section 4 record, or nil when it has no address pair.
--- Optional `out` table is overwritten in place (used by P:scan to avoid per-line table churn).
-function M.entry(line, out)
-  local spos = sfind(line, "src=", 1, true)
+-- one conntrack line parsed directly into Lua registers (zero per-line table allocation):
+-- returns proto, src, sport, dst, dport, bytes_out, bytes_in, offloaded (or nil when no address pair).
+local function parse_line_raw(line)
+  local spos
+  if sbyte(line, 5) == 32 and sbyte(line, 6) == 32 and sbyte(line, 9) == 32 then
+    spos = sfind(line, "src=", 20, true) or sfind(line, "src=", 1, true)
+  else
+    spos = sfind(line, "src=", 1, true)
+  end
   if not spos then return nil end
   local src, dst, sp, dp, b1, b2, epos
   local sp1 = sfind(line, " ", spos + 4, true)
@@ -137,6 +142,7 @@ function M.entry(line, out)
         src = ssub(line, spos + 4, sp1 - 1)
         dst = ssub(line, sp1 + 5, sp2 - 1)
         epos = sp2
+        local tried_bytes = false
         local s1, s2, s3, s4, s5, s6 = sbyte(line, sp2 + 1, sp2 + 6)
         if s1 == 115 and s2 == 112 and s3 == 111 and s4 == 114 and s5 == 116 and s6 == 61 then
           local p
@@ -145,7 +151,33 @@ function M.entry(line, out)
             local p1, p2, p3, p4, p5, p6 = sbyte(line, p + 1, p + 6)
             if p1 == 100 and p2 == 112 and p3 == 111 and p4 == 114 and p5 == 116 and p6 == 61 then
               dp, p = parse_uint(line, p + 7)
-              if dp then epos = p end
+              if dp then
+                epos = p
+                -- Fast path: kernel prints ` packets=<N> bytes=<M>` directly after `dport=<P>`
+                if sbyte(line, p) == 32 then
+                  local k1, k2, k3, k4, k5, k6, k7, k8 = sbyte(line, p + 1, p + 8)
+                  if k1 == 112 and k2 == 97 and k3 == 99 and k4 == 107 and k5 == 101 and k6 == 116 and k7 == 115 and k8 == 61 then
+                    local pk, pp = parse_uint(line, p + 9)
+                    if pk and sbyte(line, pp) == 32 then
+                      local y1, y2, y3, y4, y5, y6 = sbyte(line, pp + 1, pp + 6)
+                      if y1 == 98 and y2 == 121 and y3 == 116 and y4 == 101 and y5 == 115 and y6 == 61 then
+                        tried_bytes = true
+                        local bp1, bp2
+                        b1, bp1 = parse_uint(line, pp + 7)
+                        if b1 then
+                          local b2pos = sfind(line, "bytes=", bp1, true)
+                          if b2pos then
+                            b2, bp2 = parse_uint(line, b2pos + 6)
+                            if b2 then epos = bp2 else b1 = nil end
+                          else
+                            b1 = nil
+                          end
+                        end
+                      end
+                    end
+                  end
+                end
+              end
             end
           end
           if not dp then
@@ -158,17 +190,19 @@ function M.entry(line, out)
           local dp_pos = sfind(line, "dport=", epos + 1, true)
           if dp_pos then dp = parse_uint(line, dp_pos + 6) end
         end
-        local b1pos = sfind(line, "bytes=", epos, true)
-        if b1pos then
-          local p1, p2
-          b1, p1 = parse_uint(line, b1pos + 6)
-          if b1 then
-            local b2pos = sfind(line, "bytes=", p1, true)
-            if b2pos then
-              b2, p2 = parse_uint(line, b2pos + 6)
-              if b2 then epos = p2 else b1 = nil end
-            else
-              b1 = nil
+        if not tried_bytes then
+          local b1pos = sfind(line, "bytes=", epos, true)
+          if b1pos then
+            local bp1, bp2
+            b1, bp1 = parse_uint(line, b1pos + 6)
+            if b1 then
+              local b2pos = sfind(line, "bytes=", bp1, true)
+              if b2pos then
+                b2, bp2 = parse_uint(line, b2pos + 6)
+                if b2 then epos = bp2 else b1 = nil end
+              else
+                b1 = nil
+              end
             end
           end
         end
@@ -183,34 +217,43 @@ function M.entry(line, out)
     local s2
     s2, epos, src, dst = sfind(line, "src=(%S+) dst=(%S+)", spos)
     if not s2 then return nil end
+    local sp_pos = sfind(line, "sport=", epos + 1, true)
+    if sp_pos then sp = parse_uint(line, sp_pos + 6) end
+    local dp_pos = sfind(line, "dport=", epos + 1, true)
+    if dp_pos then dp = parse_uint(line, dp_pos + 6) end
     local b1pos = sfind(line, "bytes=", epos + 1, true)
     if b1pos then
-      local p1
-      b1, p1 = parse_uint(line, b1pos + 6)
+      local bp1, bp2
+      b1, bp1 = parse_uint(line, b1pos + 6)
       if b1 then
-        local b2pos = sfind(line, "bytes=", p1, true)
+        local b2pos = sfind(line, "bytes=", bp1, true)
         if b2pos then
-          b2 = parse_uint(line, b2pos + 6)
-          if not b2 then b1 = nil end
+          b2, bp2 = parse_uint(line, b2pos + 6)
+          if b2 then epos = bp2 else b1 = nil end
         else
           b1 = nil
         end
       end
     end
-    local sp_pos = sfind(line, "sport=", epos + 1, true)
-    if sp_pos then sp = parse_uint(line, sp_pos + 6) end
-    local dp_pos = sfind(line, "dport=", epos + 1, true)
-    if dp_pos then dp = parse_uint(line, dp_pos + 6) end
   end
+  local off = sfind(line, "[OFFLOAD]", b2 and epos or 1, true) ~= nil
+  return parse_proto(line), src, sp, dst, dp, b1, b2, off
+end
+
+-- one conntrack line as the section 4 record, or nil when it has no address pair.
+-- Optional `out` table is overwritten in place (used by P:scan to avoid per-line table churn).
+function M.entry(line, out)
+  local proto, src, sp, dst, dp, b1, b2, off = parse_line_raw(line)
+  if not src then return nil end
   local r = out or {}
-  r.proto = parse_proto(line)
+  r.proto = proto
   r.src = src
   r.sport = sp
   r.dst = dst
   r.dport = dp
   r.bytes_out = b1
   r.bytes_in = b2
-  r.offloaded = sfind(line, "[OFFLOAD]", 1, true) ~= nil
+  r.offloaded = off
   return r
 end
 
@@ -227,13 +270,29 @@ end
 
 function M.new(ctx) return setmetatable({ cfg = ctx.cfg }, P) end
 
-function P:scan(fn)
+function P:scan_raw(fn)
   local f = sys.open(M.PATH, "r"); if not f then return nil, "conntrack_unreadable" end
-  local n, scratch, entry = 0, {}, M.entry
+  local n = 0
   for line in f:lines() do
     n = n + 1
-    local e = entry(line, scratch)
-    if e then fn(e) end
+    local proto, src, sp, dst, dp, b1, b2, off = parse_line_raw(line)
+    if src then fn(proto, src, sp, dst, dp, b1, b2, off) end
+  end
+  f:close()
+  return n
+end
+
+function P:scan(fn)
+  local f = sys.open(M.PATH, "r"); if not f then return nil, "conntrack_unreadable" end
+  local n, scratch = 0, {}
+  for line in f:lines() do
+    n = n + 1
+    local proto, src, sp, dst, dp, b1, b2, off = parse_line_raw(line)
+    if src then
+      scratch.proto, scratch.src, scratch.sport, scratch.dst, scratch.dport, scratch.bytes_out, scratch.bytes_in, scratch.offloaded =
+        proto, src, sp, dst, dp, b1, b2, off
+      fn(scratch)
+    end
   end
   f:close()
   return n

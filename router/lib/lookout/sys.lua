@@ -28,7 +28,7 @@
 --                                          store.lua points it at the snapshot dir in ram mode)
 --   redirect(from, to)                     write/read files under `from` in `to` instead (store.lua:
 --                                          the USB stick holding the data dir is gone); nil `to` clears
-local M = { replay = false, writes = {}, written = 0, own = {} }   -- own: api.lua and cli.lua never call setup()
+local M = { replay = false, writes = {}, written = 0, own = {}, mem_kb = nil, low_mem = false }   -- own: api.lua and cli.lua never call setup()
 
 local jsonc = require "luci.jsonc"
 local nixio = require "nixio"
@@ -42,6 +42,39 @@ M.bit = nixio.bit   -- bit operations (sync/sha256.lua); not OS access
 local io_open, io_popen, os_execute = io.open, io.popen, os.execute
 
 function M.getenv(k) return os.getenv(k) end
+
+-- Low-memory router detection (<= 128 MB RAM, or LOOKOUT_LOW_MEM=1 / 0 override).
+-- Cached on M.mem_kb and M.low_mem; safe in replay (never touches fixture /proc/meminfo).
+function M.detect_mem()
+  local mem_kb
+  if not M.replay then
+    local f = io_open("/proc/meminfo", "r")
+    if f then
+      local head = f:read(512)
+      f:close()
+      mem_kb = head and tonumber(head:match("MemTotal:%s*(%d+)") or "") or nil
+    end
+  end
+  M.mem_kb = mem_kb
+  local env = os.getenv("LOOKOUT_LOW_MEM")
+  if env == "1" then M.low_mem = true
+  elseif env == "0" then M.low_mem = false
+  else M.low_mem = (not M.replay) and (mem_kb ~= nil and mem_kb > 0 and mem_kb <= 131072) or false end
+  return M.low_mem, M.mem_kb
+end
+
+-- Bounded last-written cache for writef_if_changed() to skip identical flash writes (live only).
+local write_cache, write_cache_n, write_cache_bytes = {}, 0, 0
+local WRITE_CACHE_MAX, WRITE_CACHE_BYTES, WRITE_CACHE_TOTAL = 32, 131072, 524288
+local function cache_drop(p)
+  local prev = write_cache[p]
+  if prev ~= nil then
+    write_cache[p] = nil
+    write_cache_n = write_cache_n - 1
+    write_cache_bytes = write_cache_bytes - #prev
+  end
+end
+local function cache_clear() write_cache, write_cache_n, write_cache_bytes = {}, 0, 0 end
 
 local ubus_mod, ubus_conn   -- libubus-lua when installed (false once probed and absent)
 
@@ -62,6 +95,7 @@ function M.setup(o)
   M.writes, M.written, M.writes_day = {}, 0, nil
   M.own = o.own or {}
   M.redirect(nil); M.acct_root = nil
+  M.detect_mem()
   return M
 end
 function M.add_own(name, dir)
@@ -76,6 +110,7 @@ local function own(p) return not R or R.own(p) end
 -- path redirection (store.lua's USB guard): files under REDIR.from live in REDIR.to for now
 local REDIR
 function M.redirect(from, to)
+  cache_clear()
   if not from or not to then REDIR = nil; return end
   REDIR = { from = (from:gsub("/+$", "")), to = (to:gsub("/+$", "")) }
 end
@@ -173,16 +208,37 @@ function M.count_write(p, n) account(p, n or 0) end
 function M.writef(p, d)
   if REDIR then p = rd(p) end
   if R and not R.own(p) then R.note("write-refused", p); return false end
+  cache_drop(p)
   local t = p .. ".tmp"; local f = io_open(t, "w"); if not f then return false end
   local wrote = f:write(d)
   local closed = f:close()
   if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
   account(p, #d); return true
 end
+-- Skip temp-file creation, write and rename when exact bytes were already written to p (live only).
+-- Disabled in replay so traces/snapshots never diverge; verifies p still exists on disk.
+function M.writef_if_changed(p, d)
+  if R or type(d) ~= "string" then return M.writef(p, d) end
+  local rp = REDIR and rd(p) or p
+  if #d <= WRITE_CACHE_BYTES and write_cache[rp] == d and fs.access(rp, "r") == true then
+    return true
+  end
+  local ok = M.writef(p, d)
+  if ok and #d <= WRITE_CACHE_BYTES then
+    if write_cache_n >= WRITE_CACHE_MAX or write_cache_bytes + #d > WRITE_CACHE_TOTAL then cache_clear() end
+    write_cache[rp] = d
+    write_cache_n = write_cache_n + 1
+    write_cache_bytes = write_cache_bytes + #d
+  else
+    cache_drop(rp)
+  end
+  return ok
+end
 -- Open exclusively with mode 0600 from the first byte, without a shell or a reopen.
 function M.writef_private(p, d)
   p = rd(p)
   if not own(p) then R.note("write-refused", p); return false end
+  cache_drop(p)
   -- Never unlink another writer's work. Each process uses its own sibling;
   -- exclusive creation also refuses an occupied path after PID reuse.
   local t = p .. "." .. M.getpid() .. ".tmp"
@@ -216,16 +272,17 @@ end
 function M.appendf(p, d)
   p = rd(p)
   if not own(p) then R.note("write-refused", p); return false end
+  cache_drop(p)
   local f = io_open(p, "a"); if not f then return false end; f:write(d); f:close(); account(p, #d); return true
 end
-function M.touch(p) local f = M.open(p, "w"); if f then f:close(); return true end; return false end
+function M.touch(p) cache_drop(REDIR and rd(p) or p); local f = M.open(p, "w"); if f then f:close(); return true end; return false end
 function M.exists(p)
   if REDIR then p = rd(p) end
   if not R or R.own(p) then return fs.access(p, "r") == true end
   return R.fs(p) ~= nil
 end
-function M.remove(p) p = rd(p); if not own(p) then R.note("remove-refused", p); return nil end; return os.remove(p) end
-function M.rename(a, b) a, b = rd(a), rd(b); if not (own(a) and own(b)) then R.note("rename-refused", a); return nil end; return os.rename(a, b) end
+function M.remove(p) p = rd(p); if not own(p) then R.note("remove-refused", p); return nil end; cache_drop(p); return os.remove(p) end
+function M.rename(a, b) a, b = rd(a), rd(b); if not (own(a) and own(b)) then R.note("rename-refused", a); return nil end; cache_drop(a); cache_drop(b); return os.rename(a, b) end
 
 local function stat_with(f, p)
   if not R or R.own(p) then
@@ -300,6 +357,10 @@ function M.statvfs(p)
   if not st then return nil end
   local fr = st.frsize or st.bsize or 0
   return { total = st.blocks * fr, used = (st.blocks - st.bfree) * fr, free = st.bavail * fr }
+end
+function M.getifaddrs()
+  if R or not nixio.getifaddrs then return nil end
+  return nixio.getifaddrs()
 end
 
 function M.loadjson(p, def)
@@ -806,6 +867,11 @@ function M.gzip(data)
   local gz = table.concat(out)
   if #gz == 0 or #gz >= #data then return nil end
   return gz
+end
+
+do
+  local dir = os.getenv("LOOKOUT_REPLAY")
+  if not dir or dir == "" then M.detect_mem() end
 end
 
 return M

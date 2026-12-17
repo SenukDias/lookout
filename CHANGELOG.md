@@ -19,6 +19,12 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 - **Monotonic timing and portability**: collector loops, throughput rates, and HTTP/process
   deadlines use `/proc/uptime`; UCI/route parsing, endianness detection, counter-wrap deltas,
   and IPv6 normalization are centralized across generic and vendor firmware.
+- **Low-end router performance, memory, and flash footprint**: reduced live collector peak RSS
+  by ~36% (lazy-loading unused AP/sync modules, unloading startup/unselected probes, automatic
+  low-memory cache limits on <=128 MB routers), replaced hot `ifconfig`/`df` forks with native
+  `nixio` syscalls, added zero-table conntrack scanning and single-encode live state writes,
+  added bounded HTTP/API caching and pre-compressed `.gz` serving, and compacted staged Lua/CSS
+  to shrink package and tarball flash size by ~540 KB.
 
 ### Fixed
 

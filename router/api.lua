@@ -99,9 +99,15 @@ local function mac_of(ip, allow_state)
     end
   else
     local arp = readf("/proc/net/arp") or ""
+    local iplen = #ip
     for line in arp:gmatch("[^\n]+") do
-      local a, _, flags, mac = line:match("^(%S+)%s+(%S+)%s+(%S+)%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)")
-      if a == ip and flags ~= "0x0" and mac ~= "00:00:00:00:00:00" then return mac end
+      if ssub(line, 1, iplen) == ip then
+        local b = sbyte(line, iplen + 1)
+        if b == 32 or b == 9 then
+          local _, flags, mac = smatch(line, "^%s+(%S+)%s+(%S+)%s+(%x%x:%x%x:%x%x:%x%x:%x%x:%x%x)", iplen + 1)
+          if flags and flags ~= "0x0" and mac ~= "00:00:00:00:00:00" then return mac end
+        end
+      end
     end
   end
   if not allow_state then return nil end
@@ -136,8 +142,8 @@ local YOU_CACHE = {}
 local function you(req)
   local ip = req.remote_addr
   if type(ip) ~= "string" or ip == "" or #ip > 45 then return nil end
-  if YOU_CACHE.inp == ip then return YOU_CACHE.out end
-  local out
+  if YOU_CACHE.inp == ip then return YOU_CACHE.out, YOU_CACHE.v6, YOU_CACHE.lo end
+  local out, is_v6, is_lo = nil, false, false
   if not sfind(ip, ":", 1, true) then
     out = valid_ip4(ip)
   else
@@ -163,12 +169,16 @@ local function you(req)
           out = sformat("%d.%d.%d.%d", mfloor(hi / 256), hi % 256, mfloor(lo / 256), lo % 256)
         else
           out = norm
+          is_v6 = true
         end
       end
     end
   end
-  YOU_CACHE.inp, YOU_CACHE.out = ip, out
-  return out
+  if out and not is_v6 then
+    is_lo = (sbyte(out, 1) == 49 and sbyte(out, 2) == 50 and sbyte(out, 3) == 55 and sbyte(out, 4) == 46)
+  end
+  YOU_CACHE.inp, YOU_CACHE.out, YOU_CACHE.v6, YOU_CACHE.lo = ip, out, is_v6, is_lo
+  return out, is_v6, is_lo
 end
 
 -- Keep the collector's bytes (including empty objects and arrays). Only parse when a
@@ -202,18 +212,21 @@ local function clean_rev(v)
   v = sgsub(sgsub(sgsub(v, "^%s*W/", ""), '^%s*"(.-)"%s*$', "%1"), "^%s*(.-)%s*$", "%1")
   return v ~= "" and v or nil
 end
-local function rev_match(req, rev)
+local function rev_match(req, rev, etag)
   if not rev then return false end
   local q = req.q("rev")
   if q and (q == rev or clean_rev(q) == rev) then return true end
   local inm = req.if_none_match
   if not inm then return false end
-  if inm == rev or (#inm == #rev + 2 and sbyte(inm, 1) == 34 and sbyte(inm, #inm) == 34 and ssub(inm, 2, #inm - 1) == rev) then
+  if inm == etag or inm == rev then return true end
+  if not etag and #inm == #rev + 2 and sbyte(inm, 1) == 34 and sbyte(inm, #inm) == 34 and ssub(inm, 2, #inm - 1) == rev then
     return true
   end
   return clean_rev(inm) == rev
 end
-local function unchanged(rev) return { status = "204 No Content", raw = "", headers = { ETag = '"' .. rev .. '"' } } end
+local function unchanged(rev, etag)
+  return { status = "204 No Content", raw = "", headers = { ETag = etag or ('"' .. rev .. '"') } }
+end
 
 ------------------------------------------------------------------ ops
 local function login(req)
@@ -246,6 +259,21 @@ local function metrics(req)
   return res("200 OK", MET.render(state, sys.loadjson(RUN .. "/sync.json", nil), { router_id = require("lookout.ident").router_id(cfg) }), { ctype = MET.CONTENT_TYPE })
 end
 
+local LOW_MEM_FALLBACK
+local function state_cache_cap()
+  if sys.low_mem ~= nil then return sys.low_mem == true and 131072 or 524288 end
+  if LOW_MEM_FALLBACK == nil then
+    local f = sys.open and sys.open("/proc/meminfo", "r")
+    local kb
+    if f then
+      local head = f:read(512); f:close()
+      kb = head and tonumber(smatch(head, "MemTotal:%s*(%d+)")) or nil
+    end
+    LOW_MEM_FALLBACK = (kb ~= nil and kb > 0 and kb <= 131072)
+  end
+  return LOW_MEM_FALLBACK and 131072 or 524288
+end
+
 local STATE_CACHE = {}
 local function state(req)
   -- mark that someone is watching; the collector speeds up from 10 s to 2 s cycles and
@@ -267,40 +295,37 @@ local function state(req)
       STATE_CACHE.viewer_t = vw.mtime
     end
   end
-  local fast = req.q("fast") == "1"
   local served_stale = false
-  if st and now_s - st.mtime > 4 then
-    if fast and now_s - st.mtime <= 600 then
+  if stale and st then
+    if req.q("fast") == "1" and now_s - st.mtime <= 600 then
       served_stale = true
     else
       for _ = 1, 25 do sys.sleep(0.1); local n = sys.stat(STATE_PATH); if n and n.mtime ~= st.mtime then st = n; break end end
     end
   end
-  local ip = you(req)
+  local ip, ip_v6, ip_lo = you(req)
   local v1 = req.q("v") == "1"
-  local rev = rev_of(st, (ip and (":" .. ip) or "") .. (v1 and ":1" or ""))
-  if not served_stale and rev_match(req, rev) then return unchanged(rev) end
-  local evrev
-  if not v1 then
-    local est = sys.stat(EV_PATH)
-    if est then
-      if est.ino and est.size and STATE_CACHE.ev_val ~= nil and est.mtime == STATE_CACHE.ev_mt and est.size == STATE_CACHE.ev_sz and est.ino == STATE_CACHE.ev_ino then
-        evrev = STATE_CACHE.ev_val or nil
-      else
-        local raw = readf(EV_PATH)
-        evrev = raw and sgsub(raw, "%s+$", "") or nil
-        if evrev == "" then evrev = nil end
-        if est.ino and est.size then
-          STATE_CACHE.ev_mt, STATE_CACHE.ev_sz, STATE_CACHE.ev_ino, STATE_CACHE.ev_val = est.mtime, est.size, est.ino, evrev or false
-        end
+  local rev, etag
+  if st then
+    local st_sz = st.size or false
+    if STATE_CACHE.rev_mt == st.mtime and STATE_CACHE.rev_sz == st_sz
+       and STATE_CACHE.rev_ip == ip and STATE_CACHE.rev_v1 == v1 then
+      rev, etag = STATE_CACHE.rev, STATE_CACHE.etag
+    else
+      rev = tostring(st.mtime) .. "-" .. tostring(st.size)
+      if ip and v1 then
+        rev = rev .. ":" .. ip .. ":1"
+      elseif ip then
+        rev = rev .. ":" .. ip
+      elseif v1 then
+        rev = rev .. ":1"
       end
+      etag = '"' .. rev .. '"'
+      STATE_CACHE.rev_mt, STATE_CACHE.rev_sz, STATE_CACHE.rev_ip, STATE_CACHE.rev_v1 = st.mtime, st_sz, ip, v1
+      STATE_CACHE.rev, STATE_CACHE.etag = rev, etag
     end
   end
-  local want_slim = not v1 and evrev ~= nil and req.q("ev") == evrev
-  local hdrs = {}
-  if rev then hdrs.ETag = '"' .. rev .. '"' end
-  if served_stale then hdrs["X-Lookout-Stale"] = "1" end
-  if evrev then hdrs["X-Lookout-Ev"] = evrev end
+  if not served_stale and rev_match(req, rev, etag) then return unchanged(rev, etag) end
   -- tell the page which device is looking at it, so it can mark "You"
   if v1 then
     local s = readf(STATE_PATH)
@@ -309,18 +334,37 @@ local function state(req)
     if not ok or type(doc) ~= "table" then return res("503 Service Unavailable", { error = "state not readable" }) end
     if doc.schema ~= nil then s = jsonc.stringify(require("lookout.v1").from_v2(doc)) end   -- (a v1 file from an old collector passes through)
     if ip then s = with_you(s, ip) end
+    local hdrs = {}
+    if etag then hdrs.ETag = etag end
+    if served_stale then hdrs["X-Lookout-Stale"] = "1" end
     return { status = "200 OK", json = s, headers = hdrs }
   end
+  local evrev
+  local est = sys.stat(EV_PATH)
+  if est then
+    if est.ino and est.size and STATE_CACHE.ev_val ~= nil and est.mtime == STATE_CACHE.ev_mt and est.size == STATE_CACHE.ev_sz and est.ino == STATE_CACHE.ev_ino then
+      evrev = STATE_CACHE.ev_val or nil
+    else
+      local raw = readf(EV_PATH)
+      if raw and raw ~= "" then
+        evrev = (sbyte(raw, #raw) > 32) and raw or sgsub(raw, "%s+$", "")
+        if evrev == "" then evrev = nil end
+      end
+      if est.ino and est.size and est.size <= 256 then
+        STATE_CACHE.ev_mt, STATE_CACHE.ev_sz, STATE_CACHE.ev_ino, STATE_CACHE.ev_val = est.mtime, est.size, est.ino, evrev or false
+      end
+    end
+  end
   local src_path, src_st = STATE_PATH, st
-  if want_slim then
+  if evrev ~= nil and req.q("ev") == evrev then
     local sst = sys.stat(SLIM_PATH)
     if sst and st and mabs(sst.mtime - st.mtime) <= 1 then src_path, src_st = SLIM_PATH, sst end
   end
   local mac
-  if ip and ssub(ip, 1, 4) ~= "127." then
-    if sfind(ip, ":", 1, true) then
+  if ip and not ip_lo then
+    if ip_v6 then
       mac = validmac(mac_of(ip))
-    elseif STATE_CACHE.arp_t == now_s and STATE_CACHE.arp_ip == ip then
+    elseif STATE_CACHE.arp_t and now_s >= STATE_CACHE.arp_t and now_s - STATE_CACHE.arp_t < 5 and STATE_CACHE.arp_ip == ip then
       mac = STATE_CACHE.arp_mac or nil
     else
       mac = validmac(mac_of(ip))
@@ -343,11 +387,17 @@ local function state(req)
       local yj = mac and ('{"ip":"' .. ip .. '","mac":"' .. mac .. '"}') or ('{"ip":"' .. ip .. '"}')
       s = with_you_raw(s, yj)
     end
-    if src_st and src_st.ino and src_st.size then
+    if src_st and src_st.ino and src_st.size and #s <= state_cache_cap() then
       STATE_CACHE.r_path, STATE_CACHE.r_mt, STATE_CACHE.r_sz, STATE_CACHE.r_ino = src_path, src_st.mtime, src_st.size, src_st.ino
       STATE_CACHE.r_ip, STATE_CACHE.r_mac, STATE_CACHE.r_body = ip, mac, s
+    else
+      STATE_CACHE.r_body = nil
     end
   end
+  local hdrs = {}
+  if etag then hdrs.ETag = etag end
+  if served_stale then hdrs["X-Lookout-Stale"] = "1" end
+  if evrev then hdrs["X-Lookout-Ev"] = evrev end
   return { status = "200 OK", json = s, headers = hdrs }
 end
 
