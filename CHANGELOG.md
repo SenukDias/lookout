@@ -3,6 +3,10 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## 2.0.1
+
+- Install the latest release when Update now starts
+
 ## Unreleased
 
 ### Fixed
