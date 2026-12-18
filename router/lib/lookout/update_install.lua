@@ -10,6 +10,9 @@
 -- is a process in a session of its own (sys.detach); stop.sh there kills only its own pids.
 --
 -- What the runner does (run()), as a job in <run>/update (jobs.lua; the page reads it):
+--   0. latest     ask for the latest release again (the same GET as update.lua's check): the last
+--                 check can be up to 6 hours old, and a release out since then is the one to
+--                 install (the job's `to` and step texts follow it). No answer: the last check's.
 --   1. download   install.sh of the new release, then (install.sh --download-to) the new
 --                 release's files and the running one's, each checked against its SHA256SUMS.
 --                 Nothing changes on the router until both are here: putting the old version
@@ -151,6 +154,13 @@ function M.spawn(E, id, how)
   return nil
 end
 
+-- the steps' text for the release being installed
+M.STEP = {
+  download = function(v) return "Download lookout " .. v end,
+  install = function(v) return "Install " .. v end,
+  start = function(v) return "Start lookout " .. v end,
+}
+
 function M.start(E, o)
   o = o or {}
   local ok, why = M.can(E, o)
@@ -159,9 +169,9 @@ function M.start(E, o)
   local from, to = o.current or current(E), short(o.doc.latest)
   local id = "u" .. sys.time() .. "-" .. sys.getpid()
   local j, err = S:create(id, M.KIND, { from = from, to = to, finds = o.finds and true or nil, steps = {
-    { id = "download", text = "Download lookout " .. to, status = "pending" },
-    { id = "install", text = "Install " .. to, status = "pending" },
-    { id = "start", text = "Start lookout " .. to, status = "pending" } } })
+    { id = "download", text = M.STEP.download(to), status = "pending" },
+    { id = "install", text = M.STEP.install(to), status = "pending" },
+    { id = "start", text = M.STEP.start(to), status = "pending" } } })
   if not j then return nil, err == "busy" and "running" or err end
   if not M.spawn(E, id, M.how(E, o.finds)) then S:finish(j, false, "spawn", nil, true); return nil, "spawn" end
   return id
@@ -267,6 +277,20 @@ function M.healthy(E, d, want, secs, web, stable)
   return false, why
 end
 
+-- the latest release as the download site says now (update.lua's check: <SITE>/latest/VERSION,
+-- else the dist branch's VERSION), or nil when neither answers with a version
+function M.latest_now(E, d)
+  local f = M.dir(E) .. "/VERSION"
+  for _, url in ipairs({ UP.SITE .. "/latest/VERSION", UP.RAW .. "/VERSION" }) do
+    E.sys.remove(f)
+    local text = d.get(url, f) and E.sys.readf(f) or nil
+    E.sys.remove(f)
+    local v = type(text) == "string" and #text < 64 and text:match("^%s*(%d+%.%d+%.%d+)%s*$")
+    if v then return v end
+  end
+  return nil
+end
+
 -- start lookout (and the tunnel when it ran before), whatever state the install left
 local function ensure_started(E, d, how, tunnel)
   if how.kind == "package" then
@@ -310,8 +334,16 @@ function M.run(E, id, d)
   local env = how.env .. "LOOKOUT_SITE=" .. q(UP.SITE) .. " LOOKOUT_RAW=" .. q(UP.RAW) .. " "
   local inst = U .. "/install.sh"
 
-  -- 1. download: nothing on the router changes until both releases are here and checked
+  -- 0. the latest release now: one released since the last check replaces the one it found
   S:step(j, "download", "running")
+  local fresh = M.latest_now(E, d)
+  if fresh and newer(fresh, to) then
+    to, j.to = fresh, fresh
+    for _, s in ipairs(j.steps) do s.text = M.STEP[s.id] and M.STEP[s.id](to) or s.text end
+    S:save(j)
+  end
+
+  -- 1. download: nothing on the router changes until both releases are here and checked
   for _, p in ipairs({ inst, U .. "/new", U .. "/old" }) do sys.exec("rm -rf " .. q(p)) end
   local got = d.get(UP.SITE .. "/v" .. to .. "/install.sh", inst)
   if not got or not (sys.readf(inst) or ""):find(M.MARK, 1, true) then

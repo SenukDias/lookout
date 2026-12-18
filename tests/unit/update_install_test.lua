@@ -24,6 +24,11 @@ local function world(E, o)
   d.sleep = function(s) d.t = d.t + s end
   d.get = function(url, out)
     d.ran[#d.ran + 1] = "get " .. url
+    -- the latest release as the site says it now (o.latest; nil: the site doesn't answer)
+    if url:match("/latest/VERSION$") or url:match("/dist/VERSION$") then
+      if not o.latest then return false end
+      sys.writef(out, o.latest .. "\n"); return true
+    end
     if o.no_installer then return false end
     sys.writef(out, UI.MARK .. "\n")
     return true
@@ -96,7 +101,8 @@ T.test("update_install: a good update downloads both releases first, installs, c
   j = S:read("u1")
   T.eq(j.done, true); T.eq(j.ok, true); T.same(j.result, { from = "0.9.8", to = "0.9.9" })
   T.same(steps(j), { download = "ok", install = "ok", start = "ok" })
-  T.eq(d.ran[1], "get " .. UP.SITE .. "/v0.9.9/install.sh", "the installer published with that release")
+  T.eq(d.ran[1], "get " .. UP.SITE .. "/latest/VERSION", "the latest release is asked for again first")
+  T.eq(d.ran[3], "get " .. UP.SITE .. "/v0.9.9/install.sh", "no answer: the last check's release, with its installer")
   -- both releases are downloaded before anything is installed
   local order = {}
   for _, c in ipairs(d.ran) do
@@ -104,14 +110,44 @@ T.test("update_install: a good update downloads both releases first, installs, c
     elseif c:match("LOOKOUT_FROM") then order[#order + 1] = c:match("%-%-version (%S+)") .. " install" end
   end
   T.same(order, { "0.9.9 dl", "0.9.8 dl", "0.9.9 install" })
-  T.ok(d.ran[2]:find("LOOKOUT_KIND=generic LOOKOUT_DIR='" .. E.base .. "'", 1, true), "the standalone folder is named")
-  T.ok(d.ran[2]:find("LOOKOUT_SITE='" .. UP.SITE .. "'", 1, true))
+  T.ok(d.ran[4]:find("LOOKOUT_KIND=generic LOOKOUT_DIR='" .. E.base .. "'", 1, true), "the standalone folder is named")
+  T.ok(d.ran[4]:find("LOOKOUT_SITE='" .. UP.SITE .. "'", 1, true))
   T.eq(d.ran[#d.ran], "'" .. E.base .. "/start.sh'", "always started at the end")
   T.eq(S:busy(UI.KIND), nil, "the lock is free again")
   T.eq(select(2, UI.can(E, { doc = doc })), "no_update", "this install now runs the latest")
   local v = UI.view(E, { doc = doc })
   T.eq(v.job.ok, true); T.eq(v.job.to, "0.9.9"); T.eq(v.job.tail, nil)
   T.ok(d.t - d.installed >= UI.STABLE_S, "the new collector was watched for STABLE_S")
+end)
+
+T.test("update_install: a release out since the last check is the one installed", function()
+  local E = env("0.9.8", "0.9.9")
+  local S = UI.store(E)
+  assert(S:create("u1", UI.KIND, { from = "0.9.8", to = "0.9.9", steps = {
+    { id = "download", text = UI.STEP.download("0.9.9"), status = "pending" },
+    { id = "install", text = UI.STEP.install("0.9.9"), status = "pending" },
+    { id = "start", text = UI.STEP.start("0.9.9"), status = "pending" } } }))
+  local d = world(E, { latest = "0.9.10" })
+  UI.run(E, "u1", d)
+  local j = S:read("u1")
+  T.eq(j.ok, true); T.eq(j.to, "0.9.10"); T.same(j.result, { from = "0.9.8", to = "0.9.10" })
+  T.eq(sys.readf(E.base .. "/VERSION"), "0.9.10\n")
+  T.eq(d.ran[2], "get " .. UP.SITE .. "/v0.9.10/install.sh")
+  local texts = {}
+  for _, s in ipairs(j.steps) do texts[#texts + 1] = s.text end
+  T.same(texts, { "Download lookout 0.9.10", "Install 0.9.10", "Start lookout 0.9.10" })
+  T.eq(sys.exists(UI.dir(E) .. "/VERSION"), false, "the answer is not left behind")
+end)
+
+T.test("update_install: an older or unreadable answer keeps the last check's release", function()
+  for _, latest in ipairs({ "0.9.8", "<html>portal</html>" }) do
+    local E = env("0.9.8", "0.9.9")
+    local S = UI.store(E)
+    assert(S:create("u1", UI.KIND, { from = "0.9.8", to = "0.9.9", steps = {} }))
+    UI.run(E, "u1", world(E, { latest = latest }))
+    local j = S:read("u1")
+    T.eq(j.ok, true, latest); T.eq(j.to, "0.9.9", latest)
+  end
 end)
 
 T.test("update_install: the installer refuses (its checks): nothing to undo, its reason is kept", function()

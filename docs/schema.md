@@ -939,7 +939,8 @@ setup is complete, this install is a package or a standalone one, and no update 
 running one, or the last one (a day): its steps, and when it failed, `reason` (the installer's own
 message, its last `lookout: ...` line), `tail` (the last 15 lines it printed) and `rolled_back`
 (the old version was put back). A job whose runner is gone reads `done`, `error: "stopped"`.
-`POST op=update_install` (no arguments: it installs `latest`) answers `{ ok, id }` once the
+`POST op=update_install` (no arguments: it installs the latest release; the runner asks the
+download site again first, so `job.to` can be newer than `latest`) answers `{ ok, id }` once the
 runner has started, or refuses with `update_<why>` (and `update_spawn`); then the page asks
 `op=update` every 2 s, through the restart.
 

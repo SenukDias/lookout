@@ -3,6 +3,14 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## Unreleased
+
+### Fixed
+
+- **Update now** checks for the latest release again before it downloads anything. A router
+  whose last update check came before a newer release installs that newer release instead of
+  the one the check found.
+
 ## 2.0.0: much faster, half the RAM, smaller on flash
 
 ### Changed
