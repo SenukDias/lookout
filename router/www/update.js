@@ -67,7 +67,8 @@ function phase(v) {
   const j = v.install.job;
   if (U.reloading) return 'done';
   if (U.watch || (j && !j.done)) return 'run';
-  if (j && j.done && !j.ok && j.to === v.latest && v.newer) return 'fail';
+  // (the job's version may be newer than the last check's: the router asks again before it installs)
+  if (j && j.done && !j.ok && v.newer && M.vcmp(j.to, v.latest) >= 0) return 'fail';
   return null;
 }
 function drawRun(v) {
