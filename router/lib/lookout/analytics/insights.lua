@@ -24,7 +24,7 @@ local r1 = U.r1
 local dns, ct = DNS.dns, US.ct
 
 local L, P, RUN, DATA, WAN, ONESHOT, AP
-local INS, insq
+local INS, insq, FROZEN
 -- Small daily rollups for the Insights page, normally kept 35 days in data/ins.json. The API reads a
 -- copy in /tmp, refreshed every minute while someone is looking (every 10 min otherwise).
 -- Per day:  p/pn/pl  ping to 1.1.1.1 per hour (sum of ms, answered, lost)
@@ -46,9 +46,22 @@ function insx.init(L_)
   WAN = L.cfg.wan or (not AP and "wan" or nil)
   INS = loadjson(RUN .. "/ins.json", nil) or loadjson(DATA .. "/ins.json", {})
   INS.v, INS.days, INS.out = 1, INS.days or {}, INS.out or {}
+  -- Keep finished days (< today) as compact JSON strings instead of live Lua tables
+  -- (~3.7x smaller in RAM, and 60 s saves only re-encode today + metadata).
+  FROZEN = {}
+  if not sys.replay then
+    local today = sys.date("%Y-%m-%d")
+    for k, d in pairs(INS.days) do
+      if k < today and type(d) == "table" then
+        if d.geo then d.geo.w = nil end
+        FROZEN[k] = json.stringify(d)
+        INS.days[k] = nil
+      end
+    end
+  end
   insq = { saved_r = 0, saved_d = now(), hb = 0, fails = 0, first_fail = nil, bsince = {}, scan = nil,
            fr = RUN .. "/ins.json", fd = DATA .. "/ins.json", hbf = DATA .. "/hb",
-           sys = dns.sys, st = {}, usince = {} }
+           sys = dns.sys, st = {}, usince = {}, frozen = FROZEN }
   -- time in apps, after each conntrack scan. Two questions, answered separately:
   --   is the device in use?  bytes per second from the Wi-Fi counters (a 60 s average too)
   --   which app?             decaying evidence per app: +3 for a foreground lookup since the last
@@ -74,11 +87,28 @@ function insx.day(ts)
   local k = sys.date("%Y-%m-%d", ts)
   local d = INS.days[k]
   if not d then
+    if FROZEN and FROZEN[k] then
+      local ok, thawed = pcall(json.parse, FROZEN[k])
+      if ok and type(thawed) == "table" then
+        d = thawed
+        INS.days[k] = d
+        FROZEN[k] = nil
+      end
+    end
+  end
+  if not d then
     local z = insx.z24
     d = { p = z(), pn = z(), pl = z(), i = z(), ia = z(), dev = {}, rx = 0, tx = 0 }; INS.days[k] = d
     local first = store.first_day(ts, store.insights_days())
     for kk, dd in pairs(INS.days) do
-      if kk < first or kk > k then INS.days[kk] = nil elseif dd.geo then dd.geo.w = nil end
+      if kk < first or kk > k then INS.days[kk] = nil
+      elseif kk < k then
+        if dd.geo then dd.geo.w = nil end
+        if not sys.replay and FROZEN then FROZEN[kk] = json.stringify(dd); INS.days[kk] = nil end
+      end
+    end
+    if FROZEN then
+      for kk in pairs(FROZEN) do if kk < first or kk > k then FROZEN[kk] = nil end end
     end
     while #INS.out > 300 do table.remove(INS.out, 1) end
   end
@@ -188,35 +218,79 @@ end
 -- that started that day) is queued once for the cloud "days" table (sync/queue.lua days(); the
 -- sinks filter it to their privacy level and send it with their next batch). INS.cs is the last
 -- day queued. The Worker in worker/, or the router's own read-back (op=history), serves them back.
+-- The saved document as the pieces sys.writef writes one after the other (a string when no day is
+-- kept as text). Joining them into one string copies the whole document, several times over when
+-- done piece by piece: 1.1 MB of garbage on every save for 35 days of 20 devices, measured.
+function insx.pieces()
+  if not FROZEN or not next(FROZEN) then return json.stringify(INS) end
+  local parts, n, sep = { '{"days":{' }, 1, ""
+  for k, s in pairs(FROZEN) do
+    if not INS.days[k] then
+      parts[n + 1], parts[n + 2], parts[n + 3], parts[n + 4] = sep, json.stringify(k), ":", s
+      n, sep = n + 4, ","
+    end
+  end
+  for k, d in pairs(INS.days) do
+    parts[n + 1], parts[n + 2], parts[n + 3], parts[n + 4] = sep, json.stringify(k), ":", json.stringify(d)
+    n, sep = n + 4, ","
+  end
+  local days_saved = INS.days
+  INS.days = nil
+  local head = json.stringify(INS)
+  INS.days = days_saved
+  parts[n + 1] = head == "{}" and "}}" or ("}," .. head:sub(2))
+  return parts
+end
+function insx.stringify()
+  local d = insx.pieces()
+  return type(d) == "table" and table.concat(d) or d
+end
 function insx.cloud(t)
-  local today, ks = sys.date("%Y-%m-%d", t), {}
-  for k in pairs(INS.days) do if k < today and k > (INS.cs or "") then ks[#ks + 1] = k end end
+  local today, ks, seen = sys.date("%Y-%m-%d", t), {}, {}
+  for k in pairs(INS.days) do if k < today and k > (INS.cs or "") then ks[#ks + 1] = k; seen[k] = true end end
+  if FROZEN then
+    for k in pairs(FROZEN) do if not seen[k] and k < today and k > (INS.cs or "") then ks[#ks + 1] = k end end
+  end
   if #ks == 0 then return end
   table.sort(ks)
   local list = {}
   for _, k in ipairs(ks) do
-    local d, c = INS.days[k], {}
-    for f, v in pairs(d) do c[f] = v end
-    if d.geo then local g = {}; for f, v in pairs(d.geo) do if f ~= "w" then g[f] = v end end; c.geo = g end
-    local y, m, dd = k:match("^(%d+)-(%d+)-(%d+)$")
-    local s0 = os.time({ year = tonumber(y), month = tonumber(m), day = tonumber(dd), hour = 0 })
-    local out = {}; for _, o in ipairs(INS.out) do if o[1] >= s0 and o[1] < s0 + 86400 then out[#out + 1] = o end end
-    c.out = out
-    if L.privacy and next(L.privacy) then
-      c = json.parse(json.stringify(c))
-      local privacy = require "lookout.analytics.privacy"
-      for mac in pairs(L.privacy) do privacy.day(c, mac) end
+    local d = INS.days[k]
+    if not d and FROZEN and FROZEN[k] then
+      local ok, p = pcall(json.parse, FROZEN[k])
+      if ok and type(p) == "table" then d = p end
     end
-    list[#list + 1] = { day = k, j = json.stringify(c), ts = string.format("%d", sys.time()) }
+    if d then
+      local c = {}
+      for f, v in pairs(d) do c[f] = v end
+      if d.geo then local g = {}; for f, v in pairs(d.geo) do if f ~= "w" then g[f] = v end end; c.geo = g end
+      local y, m, dd = k:match("^(%d+)-(%d+)-(%d+)$")
+      local s0 = os.time({ year = tonumber(y), month = tonumber(m), day = tonumber(dd), hour = 0 })
+      local out = {}; for _, o in ipairs(INS.out) do if o[1] >= s0 and o[1] < s0 + 86400 then out[#out + 1] = o end end
+      c.out = out
+      if L.privacy and next(L.privacy) then
+        c = json.parse(json.stringify(c))
+        local privacy = require "lookout.analytics.privacy"
+        for mac in pairs(L.privacy) do privacy.day(c, mac) end
+      end
+      list[#list + 1] = { day = k, j = json.stringify(c), ts = string.format("%d", sys.time()) }
+    end
   end
+  if #list == 0 then return end
   Q.days(list)
   INS.cs = ks[#ks]
 end
 function insx.erase(mac, day)
   for _, k in ipairs({ "bsince", "usince", "gb", "st" }) do if insq[k] then insq[k][mac] = nil end end
   for _, d in pairs(INS.days) do day(d, mac) end
+  if FROZEN then
+    for k, s in pairs(FROZEN) do
+      local ok, d = pcall(json.parse, s)
+      if ok and type(d) == "table" and day(d, mac) then FROZEN[k] = json.stringify(d) end
+    end
+  end
   if INS.now then day({ geo = INS.now }, mac) end
-  local data = json.stringify(INS)
+  local data = insx.stringify()
   local ram = writef(insq.fr, data)
   local archived = require("lookout.ins_archive").erase(DATA, mac, day)
   return writef(insq.fd, data) and ram and archived
@@ -224,18 +298,25 @@ end
 function insx.save(t, live_, force)
   if ONESHOT then return end
   if Q.SYNC and t - (insq.cst or 0) >= 600 then insq.cst = t; pcall(insx.cloud, t) end
-  if force or t - insq.saved_r >= (live_ and 60 or 600) then
+  local need_r = force or t - insq.saved_r >= (live_ and 60 or 600)
+  local need_d = force or t - insq.saved_d >= store.every(1800)
+  local data
+  if need_r then
     if store.state.mode == "usb" then
       local today = sys.date("%Y-%m-%d", t)
       if insq.archived ~= today or insq.fallback ~= store.state.fallback then
-        if require("lookout.ins_archive").roll(DATA, INS, t, store.insights_days()) then
+        if require("lookout.ins_archive").roll(DATA, INS, t, store.insights_days(), FROZEN) then
           insq.archived, insq.fallback = today, store.state.fallback
         end
       end
     end
-    writef(insq.fr, json.stringify(INS)); insq.saved_r = t
+    data = insx.pieces()
+    writef(insq.fr, data); insq.saved_r = t
   end
-  if force or t - insq.saved_d >= store.every(1800) then writef(insq.fd, json.stringify(INS)); insq.saved_d = t end
+  if need_d then
+    data = data or insx.pieces()
+    writef(insq.fd, data); insq.saved_d = t
+  end
 end
 function insx.tick(t, nd)
   -- the PPP interface disappears when the line drops (only trusted once it has been seen)

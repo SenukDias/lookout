@@ -6,7 +6,7 @@
 # that is not theirs to the real program. No network, no account, no real token: the token is
 # built from fixture JSON, and the test checks it never shows up in ps, the log, the API or
 # lookout's run files.
-# Everything goes the way the page goes: HTTP to uhttpd as the web user (/api/remote/*), the
+# Everything goes the way the page goes: HTTP to the web server (httpd.lua) as the web user (/api/remote/*), the
 # command spool, the root collector, remote-job.lua, procd services.
 PKG=$1
 FX=/src/tests/fixtures/remote

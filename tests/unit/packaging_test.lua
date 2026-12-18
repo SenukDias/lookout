@@ -9,6 +9,11 @@ local FILES = PK .. "/openwrt/lookout/files"
 local FS = require "nixio.fs"
 local function q(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
 local function md5(p) return (T.sh("md5sum " .. q(p)):match("^(%x+)")) end
+-- a script or stylesheet of a staged www/: the file, or what its .gz unpacks to (the package)
+local function md5_asset(p)
+  if FS.stat(p) then return md5(p) end
+  return (T.sh("gzip -dc " .. q(p .. ".gz") .. " | md5sum"):match("^(%x+)"))
+end
 -- stage(target) -> dir, output: a whole tarball bundle (target = profile) or the package's root
 local function stage(target)
   local d = T.tmpdir()
@@ -35,17 +40,19 @@ local function manifest()
   end
   return out
 end
--- what a staged tree must hold: path -> mode (files only), from the manifest and the repository
+-- what a staged tree must hold: path -> mode (files only), from the manifest and the repository.
+-- gz: the files a "wwwz" tree may hold as <file>.gz instead (scripts and stylesheets at its top)
 local function expected(target)
-  local want = {}
+  local want, gz = {}, {}
   for _, e in ipairs(manifest()) do
     local o
     if target == "package" then o = e.pkg elseif next(e.profiles) == nil or e.profiles[target] then o = e.tar end
     local src = REPO .. "/" .. e.src:gsub("{profile}", target)
     if o and FS.stat(src) then
-      if o.mode == "tree" or o.mode == "www" then
+      if o.mode == "tree" or o.mode == "www" or o.mode == "wwwz" then
         for f in T.sh("cd " .. q(src) .. " && find . -type f ! -name '._*' | sed 's|^./||'"):gmatch("[^\n]+") do
           want[o.path .. "/" .. f] = FS.stat(src .. "/" .. f, "modedec")
+          if o.mode == "wwwz" and (f:match("^[^/]+%.js$") or f:match("^[^/]+%.css$")) then gz[o.path .. "/" .. f] = true end
         end
       else
         want[o.path] = tonumber(o.mode)
@@ -54,7 +61,7 @@ local function expected(target)
       T.ok(not o or e.opt, "manifest source missing: " .. e.src)
     end
   end
-  return want
+  return want, gz
 end
 local function staged(d)
   local got = {}
@@ -180,8 +187,10 @@ T.test("manifest: every source exists, every shipped file has a line, the Makefi
     listed[e.src] = true
     if not e.src:find("{profile}", 1, true) then T.ok(e.opt or FS.stat(REPO .. "/" .. e.src), "source missing: " .. e.src) end
     for _, o in ipairs({ e.pkg or false, e.tar or false }) do
-      if o then T.ok(({ ["644"] = 1, ["755"] = 1, tree = 1, www = 1 })[o.mode], e.src .. ": mode " .. o.mode) end
+      if o then T.ok(({ ["644"] = 1, ["755"] = 1, tree = 1, www = 1, wwwz = 1 })[o.mode], e.src .. ": mode " .. o.mode) end
     end
+    -- only the package's own web server answers /app.js from app.js.gz; a tarball may run uhttpd
+    T.ok(not (e.tar and e.tar.mode == "wwwz"), e.src .. ": wwwz in a tarball")
   end
   for f in T.sh("cd " .. q(REPO .. "/router") .. " && find . -maxdepth 1 -type f ! -name '._*' | sed 's|^./||'"):gmatch("[^\n]+") do
     T.ok(listed["router/" .. f], "router/" .. f .. " has no line in packaging/manifest")
@@ -193,7 +202,8 @@ T.test("manifest: every source exists, every shipped file has a line, the Makefi
   end
   local mk = T.readf(PK .. "/openwrt/lookout/Makefile")
   T.match(mk, "stage%.sh package %$%(PKG_BUILD_DIR%)/root")
-  T.match(mk, "DEPENDS:=%+lua %+luci%-lib%-jsonc %+luci%-lib%-nixio %+iw %+uhttpd")
+  -- no web server among them: the package runs lookout's own (httpd.lua)
+  T.match(mk, "DEPENDS:=%+lua %+luci%-lib%-jsonc %+luci%-lib%-nixio %+libubus%-lua %+iw\n")
   T.match(mk, "PKGARCH:=all")
   T.match(mk, "USERID:=lookout=")
   T.eq(T.readf(FILES .. "/lookout.keep"), "/etc/config/lookout\n/etc/lookout/\n/etc/tailscale/\n")
@@ -207,10 +217,18 @@ for _, target in ipairs({ "package", "generic-tarball", "airtel-aot5222zy" }) do
   T.test("stage " .. target .. ": the tree is the manifest, and every page is versioned", function()
     local d, o = stage(target)
     T.match(o, "^rc=0\n$")
-    local want, got = expected(target), staged(d)
+    local want, gz = expected(target)
+    local got = staged(d)
     local diff = {}
-    for f, m in pairs(want) do if got[f] ~= m then diff[#diff + 1] = f .. ": want " .. m .. ", got " .. tostring(got[f]) end end
-    for f, m in pairs(got) do if not want[f] then diff[#diff + 1] = f .. ": not in the manifest (" .. m .. ")" end end
+    for f, m in pairs(want) do
+      if gz[f] and got[f .. ".gz"] then
+        if got[f] then diff[#diff + 1] = f .. ": both the file and its .gz" end
+        if got[f .. ".gz"] ~= m then diff[#diff + 1] = f .. ".gz: want " .. m .. ", got " .. tostring(got[f .. ".gz"]) end
+      elseif got[f] ~= m then diff[#diff + 1] = f .. ": want " .. m .. ", got " .. tostring(got[f]) end
+    end
+    for f, m in pairs(got) do
+      if not want[f] and not (f:match("%.gz$") and gz[f:sub(1, -4)]) then diff[#diff + 1] = f .. ": not in the manifest (" .. m .. ")" end
+    end
     table.sort(diff)
     T.eq(table.concat(diff, "\n"), "", "staged tree vs manifest")
     local www = d .. (target == "package" and "/usr/share/lookout/www" or "/www")
@@ -219,27 +237,60 @@ for _, target in ipairs({ "package", "generic-tarball", "airtel-aot5222zy" }) do
       pages = pages + 1
       local html = T.readf(www .. "/" .. h)
       local n = 0
-      for f, v in html:gmatch('src="([%w%-_]+%.js)%?v=(%x+)"') do n = n + 1; T.eq(v, md5(www .. "/" .. f):sub(1, 8), h .. " " .. f) end
-      for f, v in html:gmatch('href="([%w%-_]+%.css)%?v=(%x+)"') do n = n + 1; T.eq(v, md5(www .. "/" .. f):sub(1, 8), h .. " " .. f) end
+      for f, v in html:gmatch('src="([%w%-_]+%.js)%?v=(%x+)"') do n = n + 1; T.eq(v, md5_asset(www .. "/" .. f):sub(1, 8), h .. " " .. f) end
+      for f, v in html:gmatch('href="([%w%-_]+%.css)%?v=(%x+)"') do n = n + 1; T.eq(v, md5_asset(www .. "/" .. f):sub(1, 8), h .. " " .. f) end
       T.ok(n >= 2, h .. ": versioned " .. n)
       T.ok(not html:find('src="[%w%-_]+%.js"') and not html:find('href="[%w%-_]+%.css"'), h .. ": an unversioned local script or stylesheet is left")
     end
     T.ok(pages >= 2, "index.html and setup.html: " .. pages)
     T.match(T.readf(www .. "/index.html"), 'src="icons%.js%?v=%x+"', "icons.js too (it ships with lookout)")
+    -- The package keeps a script or stylesheet of 2 kB or more only compressed (httpd.lua sends
+    -- those bytes as they are); a tarball, which uhttpd may serve, keeps every file plain.
+    local ngz, small = 0, 0
+    for f in T.sh("cd " .. q(www) .. " && find . -type f | sed 's|^./||'"):gmatch("[^\n]+") do
+      local size = FS.stat(www .. "/" .. f, "size")
+      if f:match("%.gz$") then
+        ngz = ngz + 1
+        T.ok(target == "package", target .. ": " .. f)
+        T.ok(f:match("^[^/]+%.js%.gz$") or f:match("^[^/]+%.css%.gz$"), f .. ": only scripts and stylesheets at the top")
+        local plain = tonumber(T.sh("gzip -dc " .. q(www .. "/" .. f) .. " | wc -c"))
+        T.ok(plain >= 2048 and size < plain, f .. ": " .. tostring(plain) .. " B, " .. size .. " B compressed")
+        -- no time in the header (bytes 5-8): the same source gives the same package
+        T.eq(T.readf(www .. "/" .. f):sub(5, 8), "\0\0\0\0", f .. ": header time")
+      elseif target == "package" and (f:match("^[^/]+%.js$") or f:match("^[^/]+%.css$")) then
+        small = small + 1
+        T.ok(size < 2048, f .. ": " .. size .. " B is kept plain")
+      end
+    end
+    if target == "package" then
+      T.ok(ngz >= 10, "compressed: " .. ngz)
+      T.ok(FS.stat(www .. "/app.js.gz") and not FS.stat(www .. "/app.js"), "app.js only as app.js.gz")
+      T.ok(FS.stat(www .. "/index.html") and FS.stat(www .. "/setup.html"), "the pages stay plain (they are stamped when served)")
+      T.eq(FS.stat(d .. "/usr/share/lookout/www/api"), nil, "no CGI entry: the package's web server loads api.lua itself")
+      T.eq(FS.stat(d .. "/usr/lib/lookout/httpd.lua", "modedec"), 755)
+    else
+      T.eq(ngz, 0)
+    end
     os.execute("rm -rf " .. q(d))
   end)
 end
 
--- bug: the package's init passed -n 8 -N 50 to uhttpd, the generic tarball's start.sh -n 8
-T.test("stage: uhttpd gets the same flags from the package and the generic tarball", function()
+-- The package runs lookout's own web server (one process, as the web user); the generic tarball
+-- runs uhttpd when the firmware has it, with the flags of values.conf.
+T.test("stage: the package's init runs httpd.lua as a daemon; the generic tarball's start.sh gives uhttpd its flags", function()
   local want = T.readf(PK .. "/values.conf"):match("\nUHTTPD_ARGS='([^']+)'")
   T.match(want, "%-x /api"); T.match(want, "%-N 50")
   local p = stage("package")
   local g = stage("generic-tarball")
   local init, start = T.readf(p .. "/etc/init.d/lookout"), T.readf(g .. "/start.sh")
-  T.ok(init:find("/usr/sbin/uhttpd " .. want .. " -h ", 1, true), "package init: " .. (init:match("uhttpd[^\n]*") or "none"))
+  T.ok(init:find('procd_set_param command "$LOOKOUT_LIB/httpd.lua" --daemon $addrs', 1, true), "package init: " .. (init:match("[^\n]*httpd[^\n]*") or "none"))
+  T.ok(init:find('procd_set_param env LOOKOUT_WWW="$LOOKOUT_WWW"', 1, true), "the pages' directory")
+  T.ok(init:find('[ "$web_user" = root ] || procd_set_param user "$web_user"', 1, true), "as the web user")
+  T.ok(not init:find("uhttpd", 1, true) and not init:find("@@", 1, true), "no uhttpd, no unfilled value")
   T.ok(start:find("uhttpd " .. want .. " -h ", 1, true), "tarball start.sh: " .. (start:match("uhttpd[^\n]*") or "none"))
   T.eq(T.sh("sh -n " .. q(p .. "/etc/init.d/lookout") .. " 2>&1; echo $?"), "0\n")
+  -- the staged server is the one the init starts: it parses, and says what it needs
+  T.eq(T.sh("luac -p " .. q(p .. "/usr/lib/lookout/httpd.lua") .. " 2>&1; echo $?"), "0\n")
 end)
 
 -- install.sh makes the bundle's 755 files executable: the list comes from the manifest

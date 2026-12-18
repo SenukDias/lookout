@@ -61,7 +61,7 @@ opkg update && opkg install ./lookout_0.9.10-r1_all.ipk
 ```
 
 <Callout type="info" title="Internet access for dependencies">
-  The package pulls in `lua`, `luci-lib-jsonc`, `luci-lib-nixio`, `iw`, and `uhttpd` from OpenWrt feeds. Packages are not signed by OpenWrt; verify them against `SHA256SUMS` before installing.
+  The package pulls in `lua`, `luci-lib-jsonc`, `luci-lib-nixio`, `libubus-lua`, and `iw` from OpenWrt feeds. It brings its own web server, so it needs no `uhttpd`. Packages are not signed by OpenWrt; verify them against `SHA256SUMS` before installing.
 </Callout>
 
 ### Optional packages
@@ -73,7 +73,7 @@ Install these packages to unlock additional features:
 | `luci-app-lookout` | Adds **Status → lookout** inside LuCI using your existing LuCI login. |
 | `tcpdump-mini` | Enables 30-second `.pcap` packet captures on device pages. |
 | `nlbwmon` | Improves byte counts when hardware offload hides flow bytes. |
-| `libubus-lua`, `libuci-lua` | Faster ubus and UCI reads from Lua. |
+| `libuci-lua` | Faster UCI reads from Lua. |
 
 ## Standalone install
 

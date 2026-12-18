@@ -200,9 +200,16 @@ end
 -- `ubus list` -> sorted BSS interface names that have a hostapd.<ifname> object
 function M.bss_objects(text)
   local l = {}
-  for line in (text or ""):gmatch("[^\n]+") do
-    local n = line:match("^hostapd%.(%S+)$")
-    if n then l[#l + 1] = n end
+  if type(text) == "table" then
+    for i = 1, #text do
+      local n = type(text[i]) == "string" and text[i]:match("^hostapd%.(%S+)$")
+      if n then l[#l + 1] = n end
+    end
+  else
+    for line in (text or ""):gmatch("[^\n]+") do
+      local n = line:match("^hostapd%.(%S+)$")
+      if n then l[#l + 1] = n end
+    end
   end
   table.sort(l)
   return l
@@ -282,14 +289,19 @@ function M.build_radios(wireless, statuses, iwinfo, surveys, objs)
 end
 
 ------------------------------------------------------------------ probe
+local function list_bss()
+  if not sys.replay and sys.ubus_objects then return M.bss_objects(sys.ubus_objects()) end
+  return M.bss_objects(sys.sh("ubus list"))
+end
+
 function M.detect()
-  local objs = M.bss_objects(sys.sh("ubus list"))
+  local objs = list_bss()
   if #objs > 0 then return 85, #objs .. " hostapd BSS on ubus" end
   return 0, "no hostapd objects on ubus"
 end
 
 function M.new(ctx)
-  local o = { map = nil, objs = nil, at = nil, last = {} }
+  local o = { map = nil, objs = nil, at = nil, last = {}, iw_cache = {}, iw_at = {} }
   -- quirks.wifi_survey = false: never run `iw ... survey dump` (a driver that crashes on it,
   -- like some vendor Wi-Fi 6 drivers); radios then have no noise figure
   local q = ctx and ctx.cfg and ctx.cfg.quirks or {}
@@ -298,7 +310,7 @@ function M.new(ctx)
   local function refresh(force)
     local now = sys.time()
     if not force and o.map and o.at and now - o.at < M.TTL then return end
-    local objs = M.bss_objects(sys.sh("ubus list"))
+    local objs = list_bss()
     local statuses, iwinfo, surveys = {}, {}, {}
     for _, ifn in ipairs(objs) do
       statuses[ifn] = sys.ubus("hostapd." .. ifn, "get_status")
@@ -341,10 +353,47 @@ function M.new(ctx)
     for _, r in ipairs(self.rlist or {}) do for _, b in ipairs(r.bss) do if b.bssid then bands[b.bssid] = r.band end end end
     -- the firmware's word on hostapd's rate unit (read once; it does not change while running)
     self.rel = self.rel or M.release_of(sys.readf("/etc/openwrt_release"))
+    local mono = not sys.replay and sys.mono() or nil
+    local assoc_parse
     for _, ifn in ipairs(self.objs) do
       local m = self.map[ifn] or {}
-      local iw = M.parse_iw_stations(sys.sh("iw dev " .. ifn .. " station dump"))
-      local hc = M.parse_clients(sys.ubus("hostapd." .. ifn, "get_clients"), iw, self.rel)
+      local iw, iw_src
+      local raw_hc = sys.ubus("hostapd." .. ifn, "get_clients")
+      if sys.replay then
+        iw = M.parse_iw_stations(sys.sh("iw dev " .. ifn .. " station dump"))
+        iw_src = "iw"
+      else
+        -- Prefer zero-fork ubus iwinfo assoclist over spawning `sh -c iw ...` every tick.
+        if self.iwinfo_ok ~= false then
+          local al = sys.ubus("iwinfo", "assoclist", { device = ifn })
+          if type(al) == "table" and type(al.results) == "table" then
+            self.iwinfo_ok = true
+            assoc_parse = assoc_parse or require("lookout.aps").parse_assoclist
+            iw, iw_src = assoc_parse(al), "iw"
+          elseif self.iwinfo_ok == nil then
+            self.iwinfo_ok = false
+          end
+        end
+        if not iw then
+          -- Minimal image without rpcd-mod-iwinfo: throttle `iw station dump` to every 10 s
+          -- unless a new station appeared in hostapd's client list.
+          local cached = self.iw_cache[ifn]
+          local age = self.iw_at[ifn] and (mono - self.iw_at[ifn]) or 999
+          local need_iw = (not cached) or age >= 10
+          if not need_iw and type(raw_hc) == "table" and type(raw_hc.clients) == "table" then
+            for mac in pairs(raw_hc.clients) do
+              local lm = U.mac(mac)
+              if lm and not cached[lm] then need_iw = true; break end
+            end
+          end
+          if need_iw then
+            cached = M.parse_iw_stations(sys.sh("iw dev " .. ifn .. " station dump"))
+            self.iw_cache[ifn], self.iw_at[ifn] = cached, mono
+          end
+          iw, iw_src = cached, "iw"
+        end
+      end
+      local hc = M.parse_clients(raw_hc, iw, self.rel)
       for mac, h in pairs(hc) do
         local e = U.copy(h)
         local w = iw[mac]
@@ -352,7 +401,7 @@ function M.new(ctx)
           for k, v in pairs(w) do if e[k] == nil then e[k] = v end end
           -- iw prints the link rate with its unit; it wins over hostapd's number
           e.rx_rate, e.tx_rate = w.rx_rate or e.rx_rate, w.tx_rate or e.tx_rate
-          e.src = "hostapd+iw"
+          e.src = "hostapd+" .. (iw_src or "iw")
         else e.src = "hostapd" end
         e.ifname, e.radio, e.ssid, e.band, e.channel, e.noise = ifn, m.radio, m.ssid, m.band, m.channel, m.noise
         -- (wds: a repeater's link to this box, its uplink; the feeder marks it)

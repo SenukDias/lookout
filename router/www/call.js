@@ -63,7 +63,7 @@ async function once(url, body, opt = {}) {
   }
   const rev = cleanRev(hdr('etag'));
   if (rev && opt.onRev) opt.onRev(rev);
-  if (opt.onMeta) opt.onMeta({ stale: hdr('x-lookout-stale') === '1', rev: rev || null, ev: hdr('x-lookout-ev') || null });
+  if (opt.onMeta) opt.onMeta({ stale: hdr('x-lookout-stale') === '1', rev: rev || null, ev: hdr('x-lookout-ev') || null, push: hdr('x-lookout-push') === '1' });
   if (r.status === 204) return { status: 204, j: null };
   const j = await r.json().catch(() => ({}));
   // Aborting while the body is streaming must not turn a failed read into empty data.

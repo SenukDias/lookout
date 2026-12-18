@@ -29,7 +29,11 @@ do
   sys.setup({ own = { BASE = base, RUN = run } })
   -- Boot loads many short-lived probes. Start the next incremental GC
   -- cycle promptly, then restore the steady-state pause after the first tick.
-  if not sys.replay then collectgarbage("setpause", 102) end
+  -- Strip debug metadata from loaded Lua modules in RAM (~35% code heap savings, zero flash cost).
+  if not sys.replay then
+    require("lookout.strip").install()
+    collectgarbage("setpause", 102)
+  end
   cfg = require("lookout.config").load({ base = base })
   if cfg.run_dir ~= run then sys.add_own("RUN", cfg.run_dir) end
   -- storage mode (store.lua): ram mode moves the data dir into the run dir; the USB guard
@@ -363,7 +367,7 @@ L.peer_topo = function() return NP.read_topology and NP:topology() or nil end
 -- point read cfg.lan only, as before.
 local EVERY = not AP and NP.read_topology ~= nil
 local HOLD4 = 600   -- seconds a device keeps its IPv4 address as its key after the entry goes (IPv6 still seen)
-local TM = { ct = -1e9, ping = -1e9, doc = sys.mono() }
+local TM = { ct = -1e9, ping = -1e9, doc = sys.mono(), decay = sys.mono() }
 L.loaded = {}
 local function load_checked(p, key, cur)
   local t, why = sys.loadjson_checked(p)
@@ -790,12 +794,32 @@ function L.device_latency(t)
   L.devlat = L.devlat or {}
   if results then
     sys.remove(path)
-    for line in results:gmatch("[^%s]+") do
+    local cur_mac, cur_ip, cur_at, cur_ms
+    local function commit()
+      if cur_mac and L.mac2ip[cur_mac] == cur_ip then
+        L.devlat[cur_mac] = cur_ms and { ip = cur_ip, at = cur_at, ms = U.r2(cur_ms) } or nil
+      end
+      cur_mac, cur_ip, cur_at, cur_ms = nil, nil, nil, nil
+    end
+    for line in results:gmatch("[^\r\n]+") do
       local mac, ip, at, ms = line:match("^([%x:]+)@([%d.]+)@(%d+)@([%d.]*)$")
-      if mac and L.mac2ip[mac] == ip then
-        L.devlat[mac] = tonumber(ms) and { ip = ip, at = tonumber(at), ms = U.r2(tonumber(ms)) } or nil
+      if mac then
+        commit()
+        if L.mac2ip[mac] == ip then
+          L.devlat[mac] = tonumber(ms) and { ip = ip, at = tonumber(at), ms = U.r2(tonumber(ms)) } or nil
+        end
+      else
+        local hmac, hip, hat = line:match("^=== ([%x:]+)@([%d.]+)@(%d+)$")
+        if hmac then
+          commit()
+          cur_mac, cur_ip, cur_at = hmac, hip, tonumber(hat)
+        elseif cur_mac and not cur_ms then
+          local tm = line:match("time[=<]([%d%.]+)")
+          if tm then cur_ms = tonumber(tm) end
+        end
       end
     end
+    commit()
   end
   if L.next_ping and t < L.next_ping then return end
   L.next_ping = t + 10
@@ -813,9 +837,11 @@ function L.device_latency(t)
     targets[i] = mac .. "@" .. L.mac2ip[mac]
   end
   L.ping_cursor = ((L.ping_cursor or 0) + #targets) % #macs
-  local cmd = "(: > '" .. path .. ".tmp'; for target in " .. table.concat(targets, " ") .. "; do "
-    .. [=[(ms=$(ping -c 1 -W 1 "${target#*@}" 2>/dev/null | sed -n 's/.*time[=<]\([0-9.]*\).*/\1/p' | head -n1); ]=]
-    .. 'echo "$target@' .. math.floor(t) .. '@$ms" >> ' .. "'" .. path .. ".tmp') & done; wait; mv -f '"
+  -- Parse ping output in Lua instead of spawning sed|head per target (saves 16+ forks per batch).
+  local ts = tostring(math.floor(t))
+  local cmd = "(i=0; for target in " .. table.concat(targets, " ") .. "; do i=$((i+1)); "
+    .. "(echo \"=== $target@" .. ts .. "\"; ping -c 1 -W 1 \"${target#*@}\" 2>/dev/null) > '" .. path .. "'.$i & done; "
+    .. "wait; cat '" .. path .. "'.[0-9]* > '" .. path .. ".tmp' 2>/dev/null; rm -f '" .. path .. "'.[0-9]*; mv -f '"
     .. path .. ".tmp' '" .. path .. "') </dev/null >/dev/null 2>&1 &"
   sys.exec(cmd)
 end
@@ -1034,9 +1060,9 @@ local function step()
 
   -- conntrack + DNS
   local private_dns = next(L.privacy) ~= nil
-  if not private_dns then DNS.read() end
   if m - TM.ct >= (live_ and 10 or 30) then
     TM.ct = m
+    if not private_dns then DNS.read(live_, true) end
     -- phones, Macs and TVs use several rotating IPv6 addresses that aren't in /etc/hosts;
     -- the neighbour table maps each one to a MAC, and the MAC to the device's IPv4 address
     local nb = {}
@@ -1070,15 +1096,22 @@ local function step()
       end
     end
     L.v6nb = nb
-    if private_dns then DNS.read() end
+    if private_dns then DNS.read(live_, true) end
     -- an access point's connection table holds only its own connections: not scanned, not mapped
     if not AP then US.scan(v6dev) end
     if MOD.COV.after_scan(t) then apply_coverage() end
     if not AP then flow_bytes(t) end
     I.screen(t); if G and not AP then G.step(t) else I.q.gb = nil end
-  elseif private_dns then DNS.read() end
+  else
+    DNS.read(live_, false)
+  end
   if GP then pcall(GP.probe, t) end   -- every tick; paces itself (one server per 5 s, only while the map is open)
-  if tickn % 300 == 0 then DNS.decay() end
+  if sys.replay then
+    if tickn % 300 == 0 then DNS.decay() end
+  elseif m - TM.decay >= 600 then
+    TM.decay = m
+    DNS.decay()
+  end
   if tickn % 3 == 1 and not AP then MOD.AB.tick(t) end
   wifi_env(t, m, tickn)
   -- the other lookouts on this network (peers.lua): listen, answer, announce. Only on the LAN
@@ -1146,7 +1179,7 @@ local function step()
         sys.writef(run_dir .. "/state.json", sys.json.stringify(state))
       else
         L.state_cache = L.state_cache or {}
-        require("lookout.live_state").write(L.state_cache, run_dir, state, H.revision, MOD.E.revision)
+        require("lookout.live_state").write(L.state_cache, run_dir, state, H.revision, MOD.E.revision, live_ and true or false)
       end
     end
   end
@@ -1336,13 +1369,14 @@ if not sys.replay then
   START = SPOOL.starter({ run = RUN, base = BASE, scriptenv = SCRIPTENV })
   local cmd_ctx = { cfg = cfg, base = BASE, data = DATA, run = RUN, scriptenv = SCRIPTENV, probe = function(dom) return PR[dom] end, collector = L,
     refresh = run_doctor, report = function() return L.report or {} end, probes = function() return L.probes or {} end }
-  local loaded_mod = {}
+  local loaded_mod, handler_used = {}, nil
   HANDLERS = {}
   setmetatable(HANDLERS, { __index = function(self, action)
     local CMD = require "lookout.commands"
     local mod = CMD.LIST[action]
     if not mod or loaded_mod[mod] then return nil end
     loaded_mod[mod] = true
+    handler_used = sys.mono()
     local okh, h = pcall(function()
       if mod == "lookout.remote.handlers" then return remote().handlers end
       return require(mod).handlers(cmd_ctx)
@@ -1356,6 +1390,56 @@ if not sys.replay then
     end
     return rawget(self, action)
   end })
+  local function unload_idle_handlers()
+    if not handler_used or sys.mono() - handler_used < 300 then return end
+    local any = false
+    for mod in pairs(loaded_mod) do
+      if mod ~= "lookout.remote.handlers" then
+        loaded_mod[mod] = nil
+        package.loaded[mod] = nil
+        any = true
+      end
+    end
+    if any then
+      for k in pairs(HANDLERS) do HANDLERS[k] = nil end
+      package.loaded["lookout.commands"] = nil
+      handler_used = nil
+    end
+  end
+  local function write_memdump()
+    if not sys.exists(RUN .. "/memdump") then return end
+    sys.remove(RUN .. "/memdump")
+    local before_kb = collectgarbage("count")
+    collectgarbage("collect")
+    local after_kb = collectgarbage("count")
+    local st = readf("/proc/self/status") or ""
+    local mods = 0
+    for _ in pairs(package.loaded) do mods = mods + 1 end
+    local ins_live, ins_frozen, day_devs, ct_srcs = 0, 0, 0, 0
+    for _ in pairs(I.INS and I.INS.days or {}) do ins_live = ins_live + 1 end
+    for _ in pairs(I.q and I.q.frozen or {}) do ins_frozen = ins_frozen + 1 end
+    for _ in pairs(Days.DAY and Days.DAY.dev or {}) do day_devs = day_devs + 1 end
+    for _ in pairs(US.ct and US.ct.using or {}) do ct_srcs = ct_srcs + 1 end
+    writef(RUN .. "/memdump.json", json.stringify({
+      ts = math.floor(now()),
+      lua_before_kb = math.floor(before_kb),
+      lua_kb = math.floor(after_kb),
+      vm_rss_kb = tonumber(st:match("VmRSS:%s*(%d+)") or ""),
+      vm_hwm_kb = tonumber(st:match("VmHWM:%s*(%d+)") or ""),
+      modules = mods,
+      low_mem = sys.low_mem,
+      ins_days_live = ins_live,
+      ins_days_frozen = ins_frozen,
+      events = #(P.events or {}),
+      day_devs = day_devs,
+      ct_using = ct_srcs,
+      ct_count = US.ct and US.ct.count or 0,
+      sync_pending = Q.pending(),
+      dns = DNS.stats and DNS.stats() or nil,
+    }))
+  end
+  L._idle_handlers = unload_idle_handlers
+  L._memdump = write_memdump
   if not sys.lstat(RUN .. "/" .. SPOOL.CMD) then sys.mkdir(RUN .. "/" .. SPOOL.CMD) end
   -- Unload startup-only modules and unselected probes before entering the steady-state loop.
   package.loaded["lookout.analytics.reboots"] = nil
@@ -1375,6 +1459,8 @@ while true do
   -- the spool before reload(): a rename or block queued from the dashboard shows in this cycle
   if not sys.replay then
     ok, err = pcall(SPOOL.process, RUN, HANDLERS, { start = START, collector = L }); if not ok then warn("spool: ", err) end
+    if L._idle_handlers then L._idle_handlers() end
+    if L._memdump then pcall(L._memdump) end
     if L.reset_restart then
       pcall(PE.stop)
       sys.remove(PIDF)

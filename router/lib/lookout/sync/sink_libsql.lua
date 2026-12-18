@@ -98,12 +98,13 @@ function O:serialise(b, level)
   local rq = v2 and sq(rid) or nil
   for _, tbl in ipairs(b.order) do
     local rows = LV.rows(level, tbl, b.tables[tbl] or {})
+    local nc = LV.COLS_N and LV.COLS_N[tbl]
     local i = 1
     while i <= #rows do
       local chunk = {}
       for j = i, math.min(#rows, i + 299) do
         local r, t = rows[j], {}
-        for k = 1, r.n do t[k] = sq(r[k]) end
+        for k = 1, (r.n or nc or #r) do t[k] = sq(r[k]) end
         if v2 then t[#t + 1] = rq end
         chunk[#chunk + 1] = "(" .. table.concat(t, ",") .. ")"
       end

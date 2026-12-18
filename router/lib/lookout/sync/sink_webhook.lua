@@ -53,7 +53,7 @@ local function enc(v)
   return json.stringify(v)
 end
 M.enc = enc
-local function row(r) local a = {}; for i = 1, r.n do a[i] = enc(r[i]) end; return "[" .. table.concat(a, ",") .. "]" end
+local function row(r, nc) local a = {}; for i = 1, (r.n or nc or #r) do a[i] = enc(r[i]) end; return "[" .. table.concat(a, ",") .. "]" end
 local function tjson(name, c, rows) return enc(name) .. ':{"cols":' .. json.stringify(c) .. ',"rows":[' .. table.concat(rows, ",") .. "]}" end
 
 function M.body(b, level, rid, seq, t)
@@ -71,8 +71,8 @@ function M.body(b, level, rid, seq, t)
     for _, tbl in ipairs(b.order) do
       local rows = LV.rows(level, tbl, b.tables[tbl] or {})
       if #rows > 0 then
-        local out = {}
-        for i, r in ipairs(rows) do out[i] = row(r) end
+        local out, nc = {}, LV.COLS_N and LV.COLS_N[tbl]
+        for i, r in ipairs(rows) do out[i] = row(r, nc) end
         parts[#parts + 1] = tjson(tbl, cols(tbl), out)
       end
     end

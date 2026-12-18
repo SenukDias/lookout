@@ -40,6 +40,7 @@ end
 M.COLS = { dns = "ts,mac,ip,domain,app", flows = "ts,mac,ip,dst,proto,port,bytes", traffic = "ts,mac,down,up,sig",
            events = "ts,mac,kind,text", router = "ts,wan_rx,wan_tx,cpu,mem,conns,clients", devices = "mac,name,host,ip,first_seen,last_seen",
            days = "day,v,j,ts" }
+M.COLS_N = { dns = 5, flows = 7, traffic = 5, events = 4, router = 7, devices = 6, days = 4 }
 -- the lowest level each table is sent at
 M.TABLES = { router = "totals", events = "totals", days = "totals", devices = "devices", traffic = "devices", dns = "full", flows = "full" }
 M.NOTE = { events = { totals = "Router events only" }, days = { totals = "Whole-home figures only", devices = "Without server locations" } }
@@ -67,14 +68,14 @@ function M.scrub(text)
   return t
 end
 
--- rows are arrays { n = count, v1, v2, ... } in COLS order
+-- rows are array-only tables { v1, v2, ... } in COLS order (r.n optional for older callers)
 function M.rows(level, tbl, rows)
   if not M.table_ok(level, tbl) then return {} end
   if level == "full" or tbl ~= "events" or M.RANK[level] >= M.RANK.devices then return rows end
   -- totals: router events only, addresses masked
   local out = {}
   for _, r in ipairs(rows) do
-    if r[2] == "router" then out[#out + 1] = { n = r.n, r[1], r[2], r[3], M.scrub(r[4]) } end
+    if r[2] == "router" then out[#out + 1] = { r[1], r[2], r[3], M.scrub(r[4]) } end
   end
   return out
 end

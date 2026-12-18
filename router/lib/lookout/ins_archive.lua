@@ -8,7 +8,7 @@ local FILE = "^(%d%d%d%d%-%d%d%-%d%d)%.json$"
 
 -- Called on the first save and once a day, after queued uploads have been
 -- prepared. This also moves older days out of a pre-upgrade 90-day ins.json.
-function M.roll(data, ins, t, retention)
+function M.roll(data, ins, t, retention, frozen)
   local dir, keep = data .. M.DIR, store.first_day(t, retention)
   local recent, today = store.first_day(t, M.RECENT), sys.date("%Y-%m-%d", t)
   local files, err = sys.ls(dir)
@@ -21,7 +21,11 @@ function M.roll(data, ins, t, retention)
         -- A shorter custom window can still include days outside ins.json.
         local row = sys.loadjson(dir .. "/" .. f)
         if row and type(row.day) == "table" then
-          ins.days[k] = ins.days[k] or row.day
+          if frozen and k < today then
+            frozen[k] = frozen[k] or sys.json.stringify(row.day)
+          else
+            ins.days[k] = ins.days[k] or row.day
+          end
           ok = sys.remove(dir .. "/" .. f) and ok
         else ok = false end
       else saved[k] = true end
@@ -31,20 +35,31 @@ function M.roll(data, ins, t, retention)
   -- A restart with the drive disconnected can replace that copy on reconnect.
   if retention >= 90 and not store.state.fallback then
     if not sys.stat(dir) then sys.mkdir(dir) end
-    for k, d in pairs(ins.days) do
+    local function write_day(k, raw_json, tbl)
       if not saved[k] and k >= keep and k < today and k:match(DATE) then
-        if d.geo then d.geo.w = nil end
+        if tbl and tbl.geo then tbl.geo.w = nil end
         local out = {}
         for _, o in ipairs(ins.out) do
           if sys.date("%Y-%m-%d", o[1]) == k then out[#out + 1] = o end
         end
-        saved[k] = sys.writef(dir .. "/" .. k .. ".json", sys.json.stringify({ day = d, out = out }))
+        local payload = raw_json and ('{"day":' .. raw_json .. ',"out":' .. sys.json.stringify(out) .. "}")
+          or sys.json.stringify({ day = tbl, out = out })
+        saved[k] = sys.writef(dir .. "/" .. k .. ".json", payload)
         if not saved[k] then ok = false end
       end
+    end
+    for k, d in pairs(ins.days) do write_day(k, nil, d) end
+    if frozen then
+      for k, s in pairs(frozen) do if not ins.days[k] then write_day(k, s, nil) end end
     end
   end
   for k in pairs(ins.days) do
     if k < keep or (k < recent and (saved[k] or store.state.fallback)) then ins.days[k] = nil end
+  end
+  if frozen then
+    for k in pairs(frozen) do
+      if k < keep or (k < recent and (saved[k] or store.state.fallback)) then frozen[k] = nil end
+    end
   end
   return ok
 end

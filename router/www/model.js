@@ -1373,5 +1373,71 @@ function deviceActivity(days, kind) {
     : [...groups.values()].sort((a, b) => (b.bytes || 0) - (a.bytes || 0) || (b.queries || 0) - (a.queries || 0));
 }
 
-(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { agoW, sampleRates, upstreamAps, filterRecords, deviceLog, deviceActivity, load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vcmp, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
+/* ---------- the state document's delta (docs/schema.md "Only what changed") ----------
+   The router can send what changed since the document the page holds instead of the whole document.
+   stateId(doc)          "<ts>-<router.uptime_s>", '' for a document without both
+   applyDelta(doc, d)    the next document, or null when d does not start from doc, is not a delta
+                         this page understands, or does not lead where it says (the page then asks
+                         for the whole document). doc is left as it was; what did not change is shared.
+   d: { delta: 1, from, to, set: { key: value }, del: [key], merge: { key: { member: value } },
+        lists: { devices | offline: { order: [mac], set: { mac: device }, merge: { mac: { field: value } },
+                                      sub: { mac: { field: { member | place: value } } } } } } */
+const stateId = r => r && Number.isInteger(r.ts) && r.router && Number.isInteger(r.router.uptime_s) ? r.ts + '-' + r.router.uptime_s : '';
+function applyDelta(doc, d) {
+  const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  if (!plain(doc) || !plain(d) || d.delta !== 1 || typeof d.from !== 'string' || !d.from || d.from !== stateId(doc)) return null;
+  for (const part of ['set', 'merge', 'lists']) if (d[part] !== undefined && (!plain(d[part]) || own(d[part], '__proto__'))) return null;
+  const next = { ...doc };
+  for (const k of Object.keys(d.set || {})) next[k] = d.set[k];
+  for (const k of Object.keys(d.merge || {})) {
+    if (!plain(next[k]) || !plain(d.merge[k]) || own(d.merge[k], '__proto__')) return null;
+    next[k] = { ...next[k], ...d.merge[k] };
+  }
+  for (const k of Object.keys(d.lists || {})) {
+    const l = d.lists[k], cur = next[k];
+    if (!plain(l) || !Array.isArray(cur) || (l.order !== undefined && !Array.isArray(l.order))) return null;
+    // set: members whole. merge: a member's fields. sub: the members of a member's object fields,
+    // or the elements of its list fields.
+    const part = n => l[n] === undefined ? {} : plain(l[n]) && !own(l[n], '__proto__') ? l[n] : null;
+    const set = part('set'), merge = part('merge'), sub = part('sub');
+    if (!set || !merge || !sub) return null;
+    const by = new Map();
+    for (const x of cur) { if (!plain(x) || typeof x.mac !== 'string') return null; by.set(x.mac, x); }
+    const out = [], seen = new Set();
+    for (const m of l.order || cur.map(x => x.mac)) {
+      let x = typeof m === 'string' && own(set, m) ? set[m] : by.get(m);
+      if (!plain(x)) return null;   // a member the page neither holds nor was sent
+      if (own(merge, m)) {
+        if (!plain(merge[m]) || own(merge[m], '__proto__')) return null;
+        x = { ...x, ...merge[m] };
+      }
+      if (own(sub, m)) {
+        if (!plain(sub[m]) || own(sub[m], '__proto__')) return null;
+        x = { ...x };
+        for (const f of Object.keys(sub[m])) {
+          const p = sub[m][f];
+          if (!plain(p) || own(p, '__proto__')) return null;
+          if (Array.isArray(x[f])) {
+            // a list: elements by their place, which the list must have
+            const a = x[f].slice();
+            for (const i of Object.keys(p)) { if (!/^(0|[1-9]\d*)$/.test(i) || +i >= a.length) return null; a[+i] = p[i]; }
+            x[f] = a;
+          } else if (plain(x[f])) x[f] = { ...x[f], ...p };
+          else return null;
+        }
+      }
+      seen.add(m);
+      out.push(x);
+    }
+    // a piece for a member that is not in the list: this is not the document the delta was made from
+    for (const m of Object.keys(merge)) if (!seen.has(m)) return null;
+    for (const m of Object.keys(sub)) if (!seen.has(m)) return null;
+    next[k] = out;
+  }
+  if (d.del !== undefined) { if (!Array.isArray(d.del)) return null; for (const k of d.del) delete next[k]; }
+  return stateId(next) === d.to ? next : null;
+}
+
+(typeof window !== 'undefined' ? window : globalThis).LOOKOUT_MODEL = { stateId, applyDelta, agoW, sampleRates, upstreamAps, filterRecords, deviceLog, deviceActivity, load, upgrade, WHY, ins, fastLinks, goodSignals, wifiSummary, filterDevices, deviceCSVRow, filterFlows, dayTotals, peerHome, peerText, peerKeep, peerAction, peerToast, apCheck, apState, apFeed, apShares, nodeKey, apCanHost, feederLine, feedingLine, apPick, apFix, apNeed, apOrder, apBad, apSpan, apClash, apChanFix, apChanFixes, apLooks, apOui, apHint, yourAps, yourAp, roamRuns, update, vcmp, vpnParse, vpnSummary, vpnSkipped, vpnName, vpnState, vpnDev, vpnOrder, vpnCuts, vpnFwdNote, VPN_ERR, usingLead, USING_PLUMBING, NEEDS_MEDIA };
 })();

@@ -23,11 +23,11 @@ local uprow = Q.uprow
 
 local M = {}
 local L, P, D, activity
-local poll_mtime, poll_ino
+local poll_mtime, poll_ino, ag_last_mono
 local SAMPLE_S, SILENT_S = 30, 120
 function M.init(L_)
   L, P = L_, L_.P; D = L.probes.dns
-  poll_mtime, poll_ino = nil, nil
+  poll_mtime, poll_ino, ag_last_mono = nil, nil, nil
   activity = { last_query = sys.time(), rises = 0 }
 end
 
@@ -65,12 +65,25 @@ function dns.put(d2, ans)
   end
   if not ip2dom[ans] then dns.ndom = dns.ndom + 1 end
   ip2dom[ans] = name
+  if not sys.replay and dns.ndom > (sys.low_mem and 1500 or 3000) then
+    dns.old, dns.ip2dom, dns.ndom = ip2dom, {}, 0
+  end
 end
 function dns.name(ip) local n = dns.ip2dom[ip]; if n then return n end
   n = dns.old[ip]; if n then dns.ip2dom[ip] = n; dns.ndom = dns.ndom + 1 end; return n end
 
 -- one poll of the DNS probe (L.probes.dns: dns_p:poll() events, plan section 4)
-local function dnsread()
+local function dnsread(live_, force)
+  -- AdGuard Home query log is HTTP + 50-entry JSON; poll on conntrack scan cadence
+  -- (10 s active / 30 s idle, or forced right before a scan) instead of every 2 s tick.
+  if not sys.replay and not force and D.SRC == "adguard" then
+    local m = sys.mono()
+    local cadence = live_ and 10 or 30
+    if ag_last_mono and m >= ag_last_mono and m - ag_last_mono < cadence then return end
+    ag_last_mono = m
+  elseif not sys.replay and D.SRC == "adguard" then
+    ag_last_mono = sys.mono()
+  end
   -- Live dnsmasq log fast path: avoid open/seek/read/close when the log file has not changed
   local st
   if not sys.replay and D.SRC == "dnsmasq" and type(D.off) == "number" then
@@ -127,8 +140,9 @@ local function dnsread()
             local dd = daydev(mac); dd.q = dd.q + 1
             if perdom then   -- per-device site lists (cfg.per_device_domains)
               local ddom = dd.dom
+              local dom_cap = sys.low_mem and 200 or 400
               if ddom[dom] then ddom[dom] = ddom[dom] + 1
-              elseif dd.nd < 400 then ddom[dom] = 1; dd.nd = dd.nd + 1
+              elseif dd.nd < dom_cap then ddom[dom] = 1; dd.nd = dd.nd + 1
               else ddom["(other)"] = (ddom["(other)"] or 0) + 1 end
             end
             if app then dd.app[app] = (dd.app[app] or 0) + 1 end
@@ -157,8 +171,10 @@ local function dnsread()
     end
   end
   -- two generations, so a long stream whose address was learned an hour ago keeps its name
-  if dns.ndom > 8000 then dns.old = dns.ip2dom; dns.ip2dom = {}; dns.ndom = 0 end
-  if dns.nlq > 4000 then dns.lastq = {}; dns.nlq = 0 end
+  local dom_max = sys.low_mem and 1500 or 3000
+  local lq_max = sys.low_mem and 500 or 1000
+  if dns.ndom > dom_max then dns.old = dns.ip2dom; dns.ip2dom = {}; dns.ndom = 0 end
+  if dns.nlq > lq_max then dns.lastq = {}; dns.nlq = 0 end
 end
 
 function M.health(ctx)
@@ -204,6 +220,12 @@ local function dnsdecay() -- ~37 min half-life so "recent" means roughly the las
     if not any then dns.byip[ip] = nil end
   end
   for k, v in pairs(dns.apps) do v = v * 0.83; if v < 0.5 then dns.apps[k] = nil else dns.apps[k] = v end end
+end
+function M.stats()
+  local nold, nbyip, nbyip_k = 0, 0, 0
+  for _ in pairs(dns.old) do nold = nold + 1 end
+  for _, t in pairs(dns.byip) do nbyip = nbyip + 1; for _ in pairs(t) do nbyip_k = nbyip_k + 1 end end
+  return { ip2dom = dns.ndom, old = nold, lastq = dns.nlq, byip = nbyip, byip_entries = nbyip_k }
 end
 M.read, M.seed, M.decay = dnsread, dnsseed, dnsdecay
 

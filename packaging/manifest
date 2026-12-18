@@ -12,7 +12,11 @@
 # mode          644 or 755 for a file; "tree" copies a directory as it is (file modes from the
 #               repository); "www" is a tree whose *.html files get a content version on every
 #               local script and stylesheet (src="app.js" -> src="app.js?v=<8 hex of md5>"), so a
-#               cache never serves an old file under a new page (plan 3.2). "- -": not shipped.
+#               cache never serves an old file under a new page (plan 3.2). "wwwz" (the package)
+#               is "www" with every script and stylesheet of 2 kB or more kept only compressed
+#               (app.js.gz, no app.js): lookout's own web server sends those bytes as they are,
+#               and the flash holds one small copy. Only for a build httpd.lua serves: uhttpd
+#               does not answer /app.js from app.js.gz. "- -": not shipped.
 # package-path  absolute path in the .apk/.ipk
 # tarball-path  relative to the bundle root
 # profiles      the tarball profiles that ship the line (default: every profile)
@@ -27,7 +31,7 @@
 # programs
 router/lookoutd.lua                       755 /usr/lib/lookout/lookoutd.lua      755 lookoutd.lua
 router/collector.lua                      -   -                                  755 collector.lua
-router/httpd.lua                          -   -                                  755 httpd.lua
+router/httpd.lua                          755 /usr/lib/lookout/httpd.lua         755 httpd.lua
 packaging/tarball/start.sh.in             -   -                                  755 start.sh
 packaging/tarball/stop.sh.in              -   -                                  755 stop.sh
 packaging/tarball/uninstall.sh.in         -   -                                  755 uninstall.sh
@@ -57,11 +61,13 @@ router/lib                                tree /usr/lib/lookout/lib             
 router/schema.sql                         -   -                                  -   -
 router/turso.env.example                  -   -                                  -   -
 
-# the web page, and the CGI entry for /api/x, /api/setup/<name> and /api/remote/<name>
-router/www                                www /usr/share/lookout/www             www www
-packaging/openwrt/lookout/files/api-cgi   755 /usr/share/lookout/www/api/x       755 www/api/x       generic-tarball
-packaging/openwrt/lookout/files/api-cgi   755 /usr/share/lookout/www/api/setup   755 www/api/setup   generic-tarball
-packaging/openwrt/lookout/files/api-cgi   755 /usr/share/lookout/www/api/remote  755 www/api/remote  generic-tarball
+# the web page. The package's web server is httpd.lua (one process, api.lua loaded in it). The
+# generic tarball runs uhttpd when the firmware has it, with the CGI entry for /api/x,
+# /api/setup/<name> and /api/remote/<name>.
+router/www                                wwwz /usr/share/lookout/www            www www
+packaging/openwrt/lookout/files/api-cgi   -   -                                  755 www/api/x       generic-tarball
+packaging/openwrt/lookout/files/api-cgi   -   -                                  755 www/api/setup   generic-tarball
+packaging/openwrt/lookout/files/api-cgi   -   -                                  755 www/api/remote  generic-tarball
 
 # system integration (package), settings and version (tarball; the package writes its own
 # VERSION with the release number, see the Makefile)

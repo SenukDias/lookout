@@ -117,13 +117,21 @@ local function read_backend(src, br, members)
 end
 
 -- Try the last working source first. On an empty read try each other source once.
-local backends = { "bridge", "brctl", "sysfs" }
+-- Live non-VLAN bridges prefer zero-fork sysfs `brforward` over spawning `bridge`/`brctl`.
+local backends_fork = { "bridge", "brctl", "sysfs" }
+local backends_fast = { "sysfs", "bridge", "brctl" }
+local function vlan_aware(br)
+  if sys.replay then return true end
+  local v = sys.readf("/sys/class/net/" .. br .. "/bridge/vlan_filtering")
+  return v and v:match("^%s*1") ~= nil
+end
 local function read(br, members, preferred)
   if preferred then
     local fdb, vlans = read_backend(preferred, br, members)
     if next(fdb) then return fdb, preferred, vlans end
   end
-  for _, src in ipairs(backends) do
+  local order = vlan_aware(br) and backends_fork or backends_fast
+  for _, src in ipairs(order) do
     if src ~= preferred then
       local fdb, vlans = read_backend(src, br, members)
       if next(fdb) then return fdb, src, vlans end

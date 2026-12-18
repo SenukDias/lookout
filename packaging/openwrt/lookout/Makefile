@@ -1,6 +1,21 @@
 # OpenWrt package for lookout (plan section 11.1). Scripts only (PKGARCH all): the same
 # Makefile gives an .apk with the 25.12 SDK and an .ipk with the 24.10 SDK.
 #
+# PKGARCH stays "all" on purpose. One file installs on every target (MIPS, ARMv7, ARM64, x86,
+# either byte order) and the release has one package per format, not one per architecture. So
+# nothing compiled ships here: a C module for conntrack over netlink would make the package
+# per-architecture (a build and a test per target, and no install on a target nobody built
+# for). The collector reads /proc/net/nf_conntrack instead, with the row filter and the reused
+# buffers of lib/lookout/probes/flows_procfs.lua. If a compiled helper is ever worth it, it
+# belongs in a package of its own that lookout uses when present and never depends on.
+#
+# One package, not several: split packages for the map, sync or remote access were weighed and
+# left out. On flash (compressed, as staged) the map's files take about 36 kB, sync's 50 kB and
+# remote access's 40 kB, of about 1170 kB: that is the most an install skipping one could save,
+# and the cost is a second place where a feature can be half installed (the page offers it, the
+# files are missing). The flash is saved for everyone instead: stage.sh strips comments and blank lines from every Lua,
+# CSS and JS file, and keeps the larger scripts and stylesheets only compressed (manifest, wwwz).
+#
 # Use it as a feed (the repository's packaging/openwrt directory):
 #   echo "src-link lookout /path/to/lookout/packaging/openwrt" >> feeds.conf
 #   ./scripts/feeds update lookout && ./scripts/feeds install lookout
@@ -30,7 +45,7 @@ define Package/lookout
   TITLE:=Network dashboard that runs on the router
   URL:=https://github.com/TheRohit/lookout
   PKGARCH:=all
-  DEPENDS:=+lua +luci-lib-jsonc +luci-lib-nixio +iw +uhttpd
+  DEPENDS:=+lua +luci-lib-jsonc +luci-lib-nixio +libubus-lua +iw
   USERID:=lookout=383:lookout=383
 endef
 
@@ -60,7 +75,9 @@ define Build/Prepare
 endef
 
 # the package's files as packaging/manifest lays them out; every page's scripts and stylesheets
-# get a content version (plan 3.2), and lookout.init gets uhttpd's flags (packaging/values.conf)
+# get a content version (plan 3.2), and the larger ones are kept only compressed. No web server
+# is a dependency: the init script runs lookout's own (httpd.lua), so a router without uhttpd
+# (or with LuCI's on another port) needs nothing more.
 define Build/Compile
 	sh $(LOOKOUT_PACKAGING)/stage.sh package $(PKG_BUILD_DIR)/root
 endef

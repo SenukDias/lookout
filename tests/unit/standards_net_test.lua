@@ -102,15 +102,19 @@ T.test("FDB: cache per bridge and instance, retry other sources after an empty r
       return ""
     end,
     readf = function(path)
-      T.eq(path, "/sys/class/net/a/brforward")
-      if not changed then return string.char(2, 0, 94, 0, 0, 1, 1) .. string.rep("\0", 9) end
+      if path:match("/bridge/vlan_filtering$") then return "0\n" end
+      if path == "/sys/class/net/a/brforward" and not changed then
+        return string.char(2, 0, 94, 0, 0, 1, 1) .. string.rep("\0", 9)
+      end
+      return nil
     end,
   })
   local p = fdb.new({})
   local ports, meta = p:ports()
-  T.eq(ports[mac], "port1"); T.eq(meta.src, "sysfs"); T.eq(#calls, 4)
+  -- Bridge a uses zero-fork sysfs brforward first; bridge b falls back to bridge -> brctl (2 forks total).
+  T.eq(ports[mac], "port1"); T.eq(meta.src, "sysfs"); T.eq(#calls, 2)
   calls = {}; p:ports(); T.same(calls, { "brctl showmacs b" })
-  calls = {}; fdb.new({}):ports(); T.eq(#calls, 4)
+  calls = {}; fdb.new({}):ports(); T.eq(#calls, 2)
   changed, calls = true, {}
   ports, meta = p:ports()
   T.eq(ports[mac], "lan1"); T.eq(meta.vlan[mac], 8)

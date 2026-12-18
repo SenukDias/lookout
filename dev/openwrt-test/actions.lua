@@ -35,7 +35,7 @@ local function lsl(p) local m, u, g = sh("ls -ln " .. p .. " 2>/dev/null"):match
 local WEB = tonumber(sh("id -u lookout"):match("%d+") or "")
 local WEBG = tonumber(sh("id -g lookout"):match("%d+") or "")
 
-check("the web server is uhttpd running as lookout (uid " .. tostring(WEB) .. ")", sh("ps ww | grep -v grep | grep 'uhttpd -f -S'"):match("^%s*%d+ lookout ") ~= nil)
+check("the web server is httpd.lua --daemon running as lookout (uid " .. tostring(WEB) .. ")", sh("ps ww | grep -v grep | grep 'httpd.lua --daemon'"):match("^%s*%d+ lookout ") ~= nil)
 -- the web user cannot write what the actions change
 local probe = sh("lua -e 'local n = require \"nixio\"; n.setgid(" .. WEBG .. "); n.setuid(" .. WEB .. "); " ..
                  "local ok = {}; for _, p in ipairs({ \"" .. DATA .. "/x\", \"/etc/lookout/x\", \"" .. RUN .. "/x\", \"/etc/config/x\" }) do " ..

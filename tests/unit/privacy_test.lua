@@ -330,7 +330,8 @@ T.test("site history: only opted-in measured increments, with the remote address
   L.perdom = true
   a.bytes_out, a.bytes_in = 220, 240
   US.scan({})
-  local f = Days.DAY.dev[A].flw[1]
+  T.eq(Days.DAY.dev[A].flw, nil, "rows are kept beside the record, not in it")
+  local f = Days.flows(A)[1]
   T.eq(f[4], a.dst); T.eq(f[7], 40); T.eq(f[8], 20)
   local reduced = require("lookout.sync.levels").day("devices", Days.DAY)
   T.eq(reduced.dev[A].flw, nil); T.eq(reduced.dev[A].dom, nil)
@@ -339,7 +340,7 @@ T.test("site history: only opted-in measured increments, with the remote address
   T.eq(Days.DAY.dev[A], nil)
   a.bytes_out = 503; US.scan({})
   coverage.good = good
-  T.eq(Days.DAY.dev[A].flw[1][8], 3)
+  T.eq(Days.flows(A)[1][8], 3)
 end)
 
 T.test("earlier day records keep host labels without exposing client IPs as destinations", function()
@@ -349,8 +350,10 @@ T.test("earlier day records keep host labels without exposing client IPs as dest
   d.flw = { { 25, "", "host.example", IP1, "tcp", 443, 3, 1 }, { 10, "", "old.example", IP1, "tcp", 80, 1, 1 } }
   Days.rec_flow(A, "host.example", "198.51.100.1", "", "tcp", 443, 4, 2, 30)
   Days.rec_flow(A, "host.example", "198.51.100.1", "", "tcp", 443, 1, 2, 31)
-  T.eq(d.flw[1][1], 10); T.eq(d.flw[2][4], "")
-  T.eq(d.flw[3][4], "198.51.100.1"); T.eq(d.flw[3][7], 5)
+  local rows = Days.flows(A)
+  T.eq(rows[1][1], 10); T.eq(rows[2][4], "")
+  T.eq(rows[3][4], "198.51.100.1"); T.eq(rows[3][7], 5)
+  T.eq(d.remote_flows, true)
   local reduced = require("lookout.sync.levels").day("devices", Days.DAY).dev[A]
   T.eq(reduced.dst2, nil); T.eq(reduced.ab2, nil); T.eq(reduced.dom2, nil)
 end)
