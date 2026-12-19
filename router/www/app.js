@@ -420,10 +420,10 @@ function keyWho() {
     w.textContent = `${h.name} · ${h.mode === 'ap' ? 'Access point' : 'Router'} · ${location.hostname}`; w.hidden = false;
   }).catch(() => {});
 }
-window.LOOKOUT_CALL.onAuth(() => { lastStateRev = null; lastEvRev = null; lastRawEvents = null; clearTimeout(pollTimer); showKey(''); });
+window.LOOKOUT_CALL.onAuth(() => { lastStateRev = null; lastEvRev = null; lastRawEvents = null; rawDoc = null; pushStop(); clearTimeout(pollTimer); showKey(''); });
 let sessionExpired = false, feederStopped = false;
 window.LOOKOUT_CALL.onSession(() => {
-  sessionExpired = true; resetAgLink(); clearTimeout(pollTimer);
+  sessionExpired = true; resetAgLink(); pushStop(); clearTimeout(pollTimer);
   const l = $('live');
   l.dataset.s = 'session'; l.className = 'pill bad'; l.style.cursor = 'pointer';
   l.innerHTML = '<span class="d"></span>Session expired · Reload';
@@ -453,12 +453,59 @@ let lastStateSig = null, lastStateRendered = false, lastStateRev = null, lastEvR
 const stateSig = r => r && r.ts ? [r.ts, r.router && r.router.uptime_s || 0, r.devices && r.devices.length || 0, r.events && r.events.length || 0,
   r.you && r.you.mac || '', typeof r.you === 'string' ? r.you : r.you && r.you.ip || ''].join('|') : '';
 const setLive = (bad, txt) => { const l = $('live'); if (l.dataset.s === txt) return; l.dataset.s = txt; l.className = 'pill' + (bad ? ' bad' : ''); l.style.cursor = ''; l.onclick = null; l.innerHTML = '<span class="d"></span>' + txt; };
+/* The document as the router sent it (events included), kept so the next answer can be only what
+   changed (model.js applyDelta). A delta that does not fit is dropped and the whole document asked
+   for; so is the document every few minutes, which also refreshes the "You" mark (30 s while the
+   router has not found this device yet). */
+let rawDoc = null, rawFullAt = 0;
+const sinceOK = () => !!rawDoc && Date.now() - rawFullAt < (rawDoc.you && rawDoc.you.mac ? 300000 : 30000);
+/* Push: the router's own web server says with a document when it can hold a stream open
+   (op=events). The page then stops asking and each tick's delta arrives by itself, while a live
+   page is showing. Any doubt goes back to asking op=state, which is always right: a delta that does
+   not fit, a "resync", a stream that ends, or one that stays silent while the router has news
+   (PUSH_QUIET; after three of those the page keeps asking for good). */
+const PUSH_QUIET = 8000;
+let pushOn = false, es = null, esSeen = 0, pushBad = 0, pushNext = 0;
+function pushStop() { if (es) { es.close(); es = null; } }
+// (not over a slow or metered link, where a proxy in between may hold a stream back: there the
+// page keeps asking, and still gets only what changed)
+const pushWanted = () => pushOn && pushBad < 3 && !!rawDoc && typeof EventSource === 'function' && !document.hidden && LIVE_VIEWS.has(S.view)
+  && $('keybox').hidden && !sessionExpired && !feederStopped && Date.now() >= pushNext
+  && emaRtt < 150 && !(navigator.connection && navigator.connection.saveData);
+function pushStart() {
+  if (es || !pushWanted()) return;
+  const id = PM.stateId(rawDoc); if (!id) return;
+  const src = new EventSource('api/x?op=events&since=' + encodeURIComponent(id));
+  let got = false;
+  es = src; esSeen = Date.now();
+  const again = () => { if (!busy) poll(); };
+  src.addEventListener('delta', e => {
+    if (es !== src) return;
+    esSeen = Date.now();
+    let d = null; try { d = JSON.parse(e.data); } catch (x) { d = null; }
+    if (d && rawDoc && d.to === PM.stateId(rawDoc)) return;   // a request got there first
+    const doc = d && rawDoc ? PM.applyDelta(rawDoc, d) : null;
+    if (!doc) return again();
+    got = true; pushBad = 0; failCount = 0; lastPollAt = Date.now();
+    if (d.ev) lastEvRev = d.ev;
+    if (Array.isArray(doc.events)) lastRawEvents = doc.events;
+    rawDoc = doc;
+    if (!take(doc)) return;
+    paint(); setLive(false, 'Live');
+    schedulePoll();
+  });
+  src.addEventListener('resync', () => { if (es !== src) return; esSeen = Date.now(); again(); });
+  // ended (the router closes a stream after ten minutes) or refused: ask as before, and open the
+  // next one from there. One that never delivered counts against push.
+  src.onerror = () => { if (es !== src) return; pushStop(); if (!got) pushBad++; pushNext = Date.now() + (got ? 1000 : 15000); schedulePoll(true); };
+}
 function pollDelay(quick) {
   if (quick) return 1200;
   if (failCount > 0) return Math.min(15000, 2000 * Math.pow(2, Math.min(failCount - 1, 3)));
+  if (es) return Math.max(1000, PUSH_QUIET - (Date.now() - Math.max(esSeen, lastPollAt)));   // only when the stream has been silent
   const save = !!(navigator.connection && navigator.connection.saveData);
   const slow = save || emaRtt >= 450, remote = slow || emaRtt >= 150;
-  if (!LIVE_VIEWS.has(S.view)) return remote ? 8000 : 2000;
+  if (!LIVE_VIEWS.has(S.view)) return remote ? 10000 : 6000;
   return slow ? 6000 : remote ? 4000 : 2000;
 }
 function schedulePoll(quick) {
@@ -466,75 +513,103 @@ function schedulePoll(quick) {
   if (document.hidden || !$('keybox').hidden || sessionExpired || feederStopped) return;
   pollTimer = setTimeout(() => { if (!document.hidden && $('keybox').hidden && !sessionExpired && !feederStopped) poll(); }, pollDelay(quick));
 }
+// a whole document (as sent, or a delta applied): prepared once, even if a selection delays its
+// first paint. false: the page is being replaced (a newer lookout than this page's scripts).
+function take(raw, force) {
+  const sig = stateSig(raw);
+  if (!(force || !D || !sig || sig !== lastStateSig)) return true;
+  D = window.LOOKOUT_MODEL.load(raw);
+  // If an intermediate cache served an older HTML after an upgrade, force one cache-busting reload.
+  if (pageVer === null) pageVer = (document.querySelector('meta[name="lookout-version"]') || {}).content || '';
+  if (pageVer && D.version && pageVer !== D.version) {
+    let reloaded = null;
+    try { reloaded = sessionStorage.getItem('lookout_reloaded_ver'); } catch (e) {}
+    if (reloaded !== D.version) {
+      try { sessionStorage.setItem('lookout_reloaded_ver', D.version); } catch (e) {}
+      const u = new URL(location.href); u.searchParams.set('_v', D.version);
+      pushStop(); location.replace(u.toString()); return false;
+    }
+  }
+  apNote(D.ap); prep();
+  const active = new Map();
+  for (const d of D.devices) {
+    const points = PM.sampleRates(deviceRates.get(d.mac) || [], d, D.ts);
+    if (points.length) active.set(d.mac, points);
+  }
+  deviceRates = active;
+  lastStateSig = sig; lastStateRendered = false;
+  return true;
+}
+function paint() {
+  if (!D || lastStateRendered) return;
+  // don't wipe text the user is selecting to copy; a selection left behind (15 s untouched, or the tab
+  // just came back) no longer holds the page still, or it would never update again
+  const s = getSelection();
+  const held = !!(s && !s.isCollapsed && $('main').contains(s.anchorNode) && Date.now() - selAt < SEL_HOLD);
+  if (!held) render();
+  lastStateRendered = !held;
+}
 async function poll(force) {
   if (busy || sessionExpired || feederStopped) return; busy = true;
   clearTimeout(pollTimer);
   const first = !D, t0 = Date.now();
   const prefetched = first && !force && window.__lkState ? window.__lkState : null;
   if (prefetched) window.__lkState = null;
-  let staleFast = false, gotEv = null;
+  let staleFast = false, gotEv = null, again = false;
   try {
-    const q = first ? { fast: 1 } : (!force && lastRawEvents && lastEvRev ? { ev: lastEvRev } : null);
+    const q = first ? { fast: 1 } : force ? null : { ev: lastRawEvents && lastEvRev ? lastEvRev : null, since: sinceOK() ? PM.stateId(rawDoc) || null : null };
+    const quiet = es && Date.now() - esSeen >= PUSH_QUIET;
     const raw = await call('x', 'state', null, q, {
       rev: force ? null : lastStateRev,
       prefetched,
       onRev: r => { lastStateRev = r; },
-      onMeta: m => { if (m && m.stale) staleFast = true; if (m && m.ev) gotEv = m.ev; }
+      onMeta: m => { if (m && m.stale) staleFast = true; if (m && m.ev) gotEv = m.ev; if (m && m.push) pushOn = true; }
     });
     const rtt = Date.now() - t0;
     if (!prefetched) emaRtt = emaRtt ? emaRtt * 0.7 + rtt * 0.3 : rtt;
     lastPollAt = Date.now();
     failCount = 0;
-    if (raw !== null) {
+    let doc = raw;
+    if (raw !== null && raw.delta === 1) {
+      // what changed since the document the page holds
+      if (rawDoc && raw.to === PM.stateId(rawDoc)) doc = null;   // the stream got there first
+      else {
+        doc = rawDoc ? PM.applyDelta(rawDoc, raw) : null;
+        // (asked again at once only when this request named a document: an answer to one that did
+        // not cannot be a delta, and must not be asked for in a loop)
+        if (!doc) { rawDoc = null; lastStateRev = null; again = !!(q && q.since); }
+        else { if (raw.ev) lastEvRev = raw.ev; if (Array.isArray(doc.events)) lastRawEvents = doc.events; }
+      }
+    } else if (raw !== null && es && rawDoc && raw.router && rawDoc.router && raw.router.uptime_s < rawDoc.router.uptime_s) {
+      doc = null;   // answered before the stream's last delta: the page already holds a newer document
+    } else if (raw !== null) {
       if (Array.isArray(raw.events)) lastRawEvents = raw.events;
       else if (lastRawEvents) raw.events = lastRawEvents;
       if (gotEv) lastEvRev = gotEv;
-      const sig = stateSig(raw);
-      // Prepare each snapshot once, even if a selection delays its first paint.
-      if (force || !D || !sig || sig !== lastStateSig) {
-        D = window.LOOKOUT_MODEL.load(raw);
-        // If an intermediate cache served an older HTML after an upgrade, force one cache-busting reload.
-        if (pageVer === null) pageVer = (document.querySelector('meta[name="lookout-version"]') || {}).content || '';
-        if (pageVer && D.version && pageVer !== D.version) {
-          let reloaded = null;
-          try { reloaded = sessionStorage.getItem('lookout_reloaded_ver'); } catch (e) {}
-          if (reloaded !== D.version) {
-            try { sessionStorage.setItem('lookout_reloaded_ver', D.version); } catch (e) {}
-            const u = new URL(location.href); u.searchParams.set('_v', D.version);
-            busy = false; location.replace(u.toString()); return;
-          }
-        }
-        apNote(D.ap); prep();
-        const active = new Map();
-        for (const d of D.devices) {
-          const points = PM.sampleRates(deviceRates.get(d.mac) || [], d, D.ts);
-          if (points.length) active.set(d.mac, points);
-        }
-        deviceRates = active;
-        lastStateSig = sig; lastStateRendered = false;
-      }
+      rawFullAt = Date.now();
+    }
+    if (doc !== null) {
+      rawDoc = doc;
+      // the router had news the open stream did not bring: it is not getting through
+      if (quiet && es) { pushStop(); pushBad++; pushNext = Date.now() + 15000; }
+      if (!take(doc, force)) { busy = false; return; }
       if (first && D && D.ts && Date.now() / 1000 - D.ts > 5) staleFast = true;
     }
-    if (D && !lastStateRendered) {
-      // don't wipe text the user is selecting to copy; a selection left behind (15 s untouched, or the tab
-      // just came back) no longer holds the page still, or it would never update again
-      const s = getSelection();
-      const held = !!(s && !s.isCollapsed && $('main').contains(s.anchorNode) && Date.now() - selAt < SEL_HOLD);
-      if (!held) render();
-      lastStateRendered = !held;
-    }
+    paint();
     setLive(false, 'Live');
     loadBg(staleFast);
     loadDeviceIcons();
+    if (!again) pushStart();
   } catch (f) {
     if (f.status === 403 && f.code === 'setup') { busy = false; location.replace('setup.html' + location.hash); return; }
     if (f.status === 403 && f.code === 'feeder') { feederStopped = true; busy = false; feederPage(f.body && f.body.main, f.body && f.body.port); return; }
     if (f.kind !== 'auth' && f.kind !== 'session' && ++failCount > 1) setLive(true, f.code === 'collector not running' ? 'lookout stopped' : 'Reconnecting');
   }
   busy = false;
+  if (again) return poll();   // a delta that did not fit: the whole document, now (rawDoc is gone, so no delta is asked for)
   schedulePoll(staleFast);
 }
-document.addEventListener('visibilitychange', () => { selAt = 0; if (!document.hidden && $('keybox').hidden && !sessionExpired && !feederStopped) poll(); else clearTimeout(pollTimer); });
+document.addEventListener('visibilitychange', () => { selAt = 0; if (!document.hidden && $('keybox').hidden && !sessionExpired && !feederStopped) poll(); else { pushStop(); clearTimeout(pollTimer); } });
 addEventListener('online', () => { failCount = 0; if (!document.hidden && $('keybox').hidden && !sessionExpired && !feederStopped) poll(); });
 document.addEventListener('selectionchange', () => { selAt = Date.now(); });
 
@@ -3200,8 +3275,9 @@ const go = (view, mac) => {
   S.view = view; S.ap = ap; S.fopen = false; S.md = !!mac; if (mac) S.sel = mac; render(); $('main').scrollTop = 0; $('detail').scrollTop = 0;
   record(push, section && from === 'settings' && !location.hash ? 'settings-index' : from);
   if (view === 'clients' && mac) document.querySelector('#clist li.sel')?.scrollIntoView({ block: 'nearest' });
+  if (!LIVE_VIEWS.has(view)) pushStop();   // a page that changes slowly asks now and then instead
   if (LIVE_VIEWS.has(view) && Date.now() - lastPollAt >= 2000 && !busy && !sessionExpired && !feederStopped && $('keybox').hidden) poll();
-  else schedulePoll();
+  else { schedulePoll(); pushStart(); }
 };
 // in-page back buttons: step back when the page before this one is where they lead, else go there
 const back = (view, md = false) => { const st = history.state; if (st && st.lk && st.from === view + (md ? '+' : '')) history.back(); else if (view === 'settings') go(view, S.view === 'remote' ? 'access' : 'history'); else go(view); };
@@ -3467,7 +3543,7 @@ $('allowIn').addEventListener('input', () => { $('allowErr').textContent = ''; $
 $('signout').addEventListener('click', async () => {
   try { await call('x', 'logout', {}); } catch (f) { if (f.kind === 'network') return toast('The router is not answering, so you are still signed in', 'bad'); }
   document.cookie = 'nd_key=; path=/; max-age=0; SameSite=Strict'; /* rename-shim: old script-set cookie, one release */
-  lastStateRev = null; lastEvRev = null; lastRawEvents = null; lastEvDrawKey = ''; lastFlowKey = ''; clearTimeout(pollTimer);
+  lastStateRev = null; lastEvRev = null; lastRawEvents = null; rawDoc = null; pushStop(); lastEvDrawKey = ''; lastFlowKey = ''; clearTimeout(pollTimer);
   $('keyin').value = ''; showKey('Signed out. Enter the key to sign back in.');
 });
 // charts and the map are drawn in real pixels, so redraw them when their box changes width

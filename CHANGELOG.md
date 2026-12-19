@@ -9,6 +9,53 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
 
 ## Unreleased
 
+### Changed
+
+- **The package runs its own web server, and the dashboard asks for less.** Measured in the
+  OpenWrt 25.12 test image against 2.0.0 with its two later fixes, with a recorded 13-device
+  network and one page open
+  (processor time is the web server's and everything it starts):
+  - The OpenWrt package's web server is now lookout's own (`httpd.lua --daemon`), one process
+    that keeps the API loaded and serves every connection from one loop. A request no longer
+    starts a new program. One refresh of the live page cost 14.0 ms of processor time and two
+    new processes; it now costs 0.21 ms and none (67 times less), and is answered in 0.2 ms
+    instead of 13.9 ms. A refresh that finds nothing new: 3.9 ms, now 0.02 ms. The server takes
+    about 2.5 MB of memory while it runs and no processor time while nobody is connected.
+    Changes (saving a setting, the setup steps) and slow requests still get a process of their
+    own, so one slow request never holds up another viewer. `uhttpd` is no longer a dependency
+    of the package; LuCI keeps using its own. The generic and Airtel tarballs are unchanged.
+  - The page asks for what changed since the document it holds (`op=state&since=`). The answer
+    names, for each device, only the fields that moved, and inside `link` and the connection
+    list only the members that did. It is 0.9 kB on a quiet tick and 2.7 kB with a third of the
+    devices busy, where the whole document is 3.7 kB compressed; with every device busy it is
+    about the document's size (4.1 kB), and past a quarter of the uncompressed document the
+    page gets the document. Nothing is compressed for it, so no process is started. Working
+    out the changes costs the collector 0.22 ms a tick while someone is looking (0.29 ms to
+    0.51 ms for this network) and nothing while nobody is.
+  - On a package install a live page opens one stream (`op=events`) and each tick arrives by
+    itself about 0.13 s after the collector wrote it, instead of at the next refresh up to 2 s
+    later. This costs the router more than asking does: 0.55 ms of processor time a tick
+    against 0.21 ms for a refresh, because the server has to look for the next document. The
+    page goes back to asking on any doubt, on slow links, and when hidden.
+  - Scripts and stylesheets over 2 kB are stored only compressed in the package and sent as
+    they are. The installed files take 951 kB less (3.06 MB to 2.11 MB); on a compressed flash
+    filesystem the modelled saving is about 148 kB (1.32 MB to 1.17 MB). The package file itself
+    stays the same size (within 1%).
+  - A script or stylesheet address now carries a hash of the file, not its time: two releases
+    of the package can carry the same file times, and a browser or a cache in front of the
+    router would have kept the old file.
+  - The CGI entry's short path for the live document (standalone installs behind `uhttpd`)
+    never ran: it looked for the setup state in the wrong section of the settings. It runs now
+    and takes 3.9 ms where the full path takes 14.0 ms (2.4 ms when only changes are asked for).
+- **Lower live CPU, RAM, and flash usage on routers**:
+  - Eliminated per-tick `iw`, `bridge fdb`, and `ping | sed | head` shell forks (`wifi_hostapd` reads `ubus iwinfo assoclist`, `hosts_fdb` prefers zero-fork sysfs `brforward`, latency probes parse `ping` in Lua, and the OpenWrt package now depends on `libubus-lua`).
+  - Throttled AdGuard Home query-log polling to the connection-scan cadence (10s viewed / 30s idle) and cached credentials by mtime/size.
+  - Slowed browser polling on non-live pages to 6s local / 10s remote.
+  - Finished Insights days are kept as JSON text, and a save writes the pieces to the file without joining them first. With 35 days of 20 devices: a save takes 0.21 ms instead of 4.5 ms, Insights holds 197 kB instead of 927 kB, and a save leaves 10 kB of garbage instead of 159 kB.
+  - A device's connection rows for the day are kept as one flat array instead of one table per row.
+  - Stripped Lua debug info in RAM, bounded DNS caches with `low_mem` caps and wall-time decay, compacted sync queue rows with RAM-scaled outbox caps, unloaded idle command handlers, and added on-demand `memdump` census (`touch <run>/memdump`).
+  - Token-aware JS compaction in `packaging/stage.sh` shaves ~128 KB raw off staged web scripts.
+
 ### Fixed
 
 - **Update now** checks for the latest release again before it downloads anything. A router

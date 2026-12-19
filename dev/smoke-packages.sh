@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install the packages from dev/build-packages.sh in the OpenWrt test images and exercise them
-# (dev/openwrt-test/smoke-package.sh: procd, uci-defaults, uhttpd as the web user, api.lua, the
+# (dev/openwrt-test/smoke-package.sh: procd, uci-defaults, the web server (httpd.lua) as the web user, api.lua, the
 # CLI, geo update, clean stop, setup --reset, uninstall, port selection), then Settings → Remote
 # access through the package with fake tailscale/cloudflared (dev/openwrt-test/smoke-remote.sh).
 #   dev/smoke-packages.sh             both (.apk in lookout-test:25.12.6, .ipk in :24.10.4)

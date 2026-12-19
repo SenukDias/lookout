@@ -182,11 +182,12 @@ Lookout automatically optimizes remote dashboard traffic across the tunnel:
 - **Conditional polling** (`204 No Content`) when router state, Insights, Performance, or Channels snapshots have not changed.
 - **Adaptive refresh intervals** that slow polling automatically on higher-latency links and non-live pages, and detect expired Cloudflare Access sessions with a one-click reload prompt.
 - **Non-blocking first paint** with background loading for brand icons and update checks, plus parallel lazy loading for view scripts and stylesheets.
-- **Persistent HTTP/1.1 keep-alive** connections between `cloudflared` and the router web server (`uhttpd` and `httpd.lua`).
+- **Persistent HTTP/1.1 keep-alive** connections between `cloudflared` and the router web server (`httpd.lua`, or `uhttpd` on a standalone install).
+- **Only what changed**: after the first load the dashboard asks for the changes since the document it holds, and gets the whole document only when the two do not line up.
 
 ### Recommended Cloudflare Cache Rules
 
-Because OpenWrt's `uhttpd` serves static files without a `Cache-Control` header, Cloudflare's default TTL can expire scripts and stylesheets early—or, if you enable a broad cache rule, cache HTML pages across upgrades. Every Lookout script and stylesheet URL carries a content hash (`?v=...`). For the fastest remote loads, configure two Cache Rules for your dashboard hostname:
+A package install sends its own caching headers: pages are never stored, and each script and stylesheet URL carries a content hash (`?v=...`) and is marked as never changing. A standalone install served by OpenWrt's `uhttpd` sends static files without a `Cache-Control` header, so Cloudflare's default TTL can expire scripts and stylesheets early—or, if you enable a broad cache rule, cache HTML pages across upgrades. These two Cache Rules for your dashboard hostname give the fastest remote loads on either install:
 
 1. **Versioned static assets** — Match `(http.host eq "dash.example.com" and http.request.uri.query contains "v=")` → **Eligible for cache**, Edge TTL **1 year**, Browser TTL **1 year**.
 2. **HTML and API** — Match `(http.host eq "dash.example.com" and not http.request.uri.query contains "v=")` → **Bypass cache**.

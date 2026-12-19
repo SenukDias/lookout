@@ -6,15 +6,18 @@
 --           query (raw), q(name), body (the JSON object, or {}), raw_body, cookie(name),
 --           secure (the page is https), auth (Authorization), remote_addr, host (the Host header) }
 --   res = { status, json = table | string, ctype?, cookies = { "name=value; ..." }?,
---           headers = { name = value }?, raw = string? (a body sent as it is) }
+--           headers = { name = value }?, raw = string? (a body sent as it is),
+--           stream = function(emit, pause)? (server-sent events: httpd.lua's daemon runs it) }
 --
 --   MAX_BODY                           the largest body read (a setup draft is the largest);
 --                                      a larger one is answered 413, never cut or dropped
 --   request(getenv, read) -> req       from CGI variables and a reader for the body
 --   serve(req, routes) -> res          the cross-site rule and the body limit, then
 --                                      routes[req.route](req); an unknown route is 404
---   parts(res) -> status, headers, cookies, body     what any server sends (httpd.lua); headers
---                                      include HEADERS (frame, sniffing and referrer rules)
+--   parts(res, req, gzip) -> status, headers, cookies, body     what any server sends (httpd.lua);
+--                                      headers include HEADERS (frame, sniffing and referrer rules).
+--                                      gzip: the server's own compressor (default sys.gzip); a
+--                                      response with nogzip is sent as it is (a small delta)
 --   render(res) -> string              the CGI answer (Status line, headers, body)
 --   cgi(routes)                        request from the process environment, render to stdout
 --   same(a, b) -> bool                 compare a secret without stopping at the first difference
@@ -233,7 +236,7 @@ M.HEADERS = HEADERS
 
 M.GZIP_MIN = 1024
 
-function M.parts(res, req)
+function M.parts(res, req, gzip)
   local status = res.status or "200 OK"
   local s3 = ssub(status, 1, 3)
   local nobody = (s3 == "204" or s3 == "304")
@@ -249,8 +252,8 @@ function M.parts(res, req)
   if rh then
     for k, v in pairs(rh) do h[k] = v end
   end
-  if not nobody and req and req.gzip and not res.raw and not h["Content-Encoding"] and #body >= M.GZIP_MIN then
-    local gz = get_sys().gzip(body)
+  if not nobody and req and req.gzip and not res.raw and not res.nogzip and not h["Content-Encoding"] and #body >= M.GZIP_MIN then
+    local gz = (gzip or get_sys().gzip)(body)
     if gz then
       body = gz
       h["Content-Encoding"] = "gzip"

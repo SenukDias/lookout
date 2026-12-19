@@ -4,13 +4,19 @@
 // schema 1 upgrade) plus its one insights loader. Each file runs in a node:vm context, as the plain
 // <script> it is in the page.
 //   node dev/test-ui.mjs          (dev/test.sh runs it when Node is installed)
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import vm from "node:vm";
 
 const ROOT = new URL("..", import.meta.url).pathname;
-// LOOKOUT_WWW can point at a staged package or tarball's www directory.
+// LOOKOUT_WWW can point at a staged package or tarball's www directory. A package keeps its larger
+// scripts and stylesheets only compressed (app.js.gz, no app.js: packaging/manifest, wwwz).
 const www = process.env.LOOKOUT_WWW, wwwPrefix = "router/www/";
-const read = p => readFileSync(www && p.startsWith(wwwPrefix) ? www + "/" + p.slice(wwwPrefix.length) : ROOT + p, "utf8");
+const read = p => {
+  if (!(www && p.startsWith(wwwPrefix))) return readFileSync(ROOT + p, "utf8");
+  const f = www + "/" + p.slice(wwwPrefix.length);
+  return existsSync(f) ? readFileSync(f, "utf8") : gunzipSync(readFileSync(f + ".gz")).toString("utf8");
+};
 const json = p => JSON.parse(read(p));
 
 let n = 0, failed = 0;
@@ -77,7 +83,7 @@ const ok = (what, v) => check(what, !!v, true);
   const renderContext = { window: assets, ICON: icons, deviceIcons: new Map(), esc: String };
   const renderIcon = vm.runInNewContext(app.slice(app.indexOf("const svgI ="), app.indexOf("const appLogo =")) +
     app.slice(app.indexOf("function customIcon("), app.indexOf("\n}", app.indexOf("function customIcon(")) + 2) + "\n" +
-    app.slice(app.indexOf("const defaultIcon ="), app.indexOf("/* ---------- state ----------")) + "\ndevIcon", renderContext);
+    app.slice(app.indexOf("const defaultIcon ="), app.indexOf("const VIEWS =")) + "\ndevIcon", renderContext);
   const draw = (data, topology = false) => renderIcon({ mac: data.mac, _c: classify(data) }, 16, topology);
   ok("PNG brand uses the right element for the view", draw(device).startsWith("<img ") && draw(device, true).startsWith("<image "));
   ok("manual selection replaces a known brand", draw({ ...device, device_type: "plug" }).includes(icons.plug));
@@ -740,7 +746,7 @@ function callPage(routes) {
   let loads = 0, paints = 0, held = false, interval;
   const ctx = page([], {
     D: null, S: { view: "dash" }, busy: false, failCount: 0, sessionExpired: false, feederStopped: false,
-    call: async () => raw, PM: { sampleRates: () => [] }, deviceRates: new Map(),
+    call: async () => raw, PM: { sampleRates: () => [], stateId: () => "", applyDelta: () => null }, deviceRates: new Map(),
     LOOKOUT_MODEL: { load() { loads++; return { devices: [], ts: raw.ts }; } },
     apNote() {}, prep() {}, render() { paints++; }, loadBg() {}, loadDeviceIcons() {},
     getSelection: () => held ? { isCollapsed: false } : null,
@@ -761,6 +767,133 @@ function callPage(routes) {
   await ctx.poll(true);
   check("poll: explicit refresh still works", [loads, paints], [4, 4]);
 
+  /* the delta protocol and the push stream: the page asks with since=<the document it holds>, takes
+     what changed, and goes back to the whole document on any doubt */
+  {
+    const MM = page(["model.js"]).LOOKOUT_MODEL;
+    const asked = [], streams = [], shown = { dataset: {}, style: {} };
+    let answer, meta = {}, nload = 0, npaint = 0, delay = 0, now = 1e12, hidden = false;
+    class ES {
+      constructor(url) { this.url = url; this.on = {}; this.closed = false; streams.push(this); }
+      addEventListener(k, f) { this.on[k] = f; }
+      close() { this.closed = true; }
+    }
+    const c2 = page([], {
+      D: null, S: { view: "dash" }, busy: false, failCount: 0, sessionExpired: false, feederStopped: false,
+      call: async (_e, _op, _b, q, o) => {
+        asked.push({ ...(q || {}), rev: o.rev || null });
+        const a = answer(q || {});
+        if (a instanceof Error) throw a;
+        if (o.onMeta) o.onMeta(meta);
+        return a;
+      },
+      PM: { sampleRates: () => [], stateId: MM.stateId, applyDelta: MM.applyDelta }, deviceRates: new Map(),
+      LOOKOUT_MODEL: { load(r) { nload++; return { devices: [], ts: r.ts, n: r.n, events: r.events }; } },
+      apNote() {}, prep() {}, render() { npaint++; }, loadBg() {}, loadDeviceIcons() {},
+      getSelection: () => null, EventSource: ES,
+      $: id => id === "live" ? shown : { hidden: true, contains: () => true },
+      document: { get hidden() { return hidden; }, addEventListener() {}, querySelector: () => null },
+      navigator: {}, addEventListener() {}, setTimeout(_f, ms) { delay = ms; return 1; }, clearTimeout() {},
+      Date: { now: () => now },
+    });
+    vm.runInContext(app.slice(app.indexOf("const SEL_HOLD"), app.indexOf("const byTraffic")), c2);
+    const doc = (ts, n, you) => ({ schema: 2, ts, router: { uptime_s: ts - 50 }, n, devices: [], events: [[1, "router", "x", "y"]], you: you || { ip: "10.0.0.9", mac: "02:00:5e:00:00:09" } });
+    const step = (from, ts, n, extra) => ({ delta: 1, from, to: `${ts}-${ts - 50}`, set: { ts, router: { uptime_s: ts - 50 }, n }, ...extra });
+    const last = () => asked[asked.length - 1];
+    const settle = () => new Promise(r => setImmediate(r));
+    answer = () => doc(100, 1);
+    await c2.poll();
+    check("delta: the first request names no document", [last().since, last().fast, nload, c2.D.n], [undefined, 1, 1, 1]);
+    answer = q => step(q.since, 102, 2, { ev: "ev-2" });
+    await c2.poll();
+    check("delta: the next names the one the page holds, and what changed is applied", [last().since, nload, npaint, c2.D.n], ["100-50", 2, 2, 2]);
+    answer = () => null;
+    await c2.poll();
+    check("delta: then the one it leads to, with the events revision the delta named", [last().since, last().ev, nload], ["102-52", "ev-2", 2]);
+    answer = q => step(q.since, 104, 3, { set: { ts: 104, router: { uptime_s: 54 }, n: 3, events: [[1, "router", "x", "y"], [2, "router", "x", "z"]] } });
+    await c2.poll();
+    check("delta: new events arrive in it", [c2.D.events.length, c2.D.n], [2, 3]);
+    answer = () => { const d = doc(106, 4); delete d.events; return d; };   // the document without its events
+    await c2.poll();
+    check("delta: a whole document without events keeps the ones a delta brought", [c2.D.events.length, c2.D.n], [2, 4]);
+    // a delta that does not start from the page's document: dropped, the whole document asked for at once
+    const before = asked.length;
+    answer = q => q.since ? step("1-1", 108, 9) : doc(110, 5);
+    await c2.poll();
+    check("delta: one that does not fit is not applied; the whole document is asked for at once",
+      [asked.length - before, asked[before].since, last().since, last().rev, c2.D.n], [2, "106-56", undefined, null, 5]);
+    answer = q => step(q.since, 111, 6, { to: "999-1" });
+    await c2.poll();
+    check("delta: nor one that does not lead where it says", [last().since, c2.D.n], [undefined, 5]);
+    answer = () => doc(110, 5);
+    await c2.poll();
+    check("delta: the next answer is the whole document again", [last().since, last().rev, MM.stateId(vm.runInContext("rawDoc", c2))], [undefined, null, "110-60"]);
+    // now and then the whole document (the "You" mark is not in a delta): 5 minutes, 30 s without a MAC
+    answer = () => null;
+    now += 299000; await c2.poll();
+    const within = last().since;
+    now += 2000; await c2.poll();
+    check("delta: after five minutes the whole document is asked for", [within, last().since], ["110-60", undefined]);
+    answer = () => doc(120, 7, { ip: "10.0.0.9" });
+    await c2.poll(true);
+    answer = () => null;
+    now += 29000; await c2.poll();
+    const early = last().since;
+    now += 2000; await c2.poll();
+    check("delta: after 30 s while the router has not found this device", [early, last().since], ["120-70", undefined]);
+    check("delta: explicit refresh names nothing", (answer = () => doc(130, 8), await c2.poll(true), [last().since, last().ev, last().rev]), [undefined, undefined, null]);
+
+    // push: only once the router says it can, on a live page
+    check("push: no stream until the router offers one", streams.length, 0);
+    meta = { push: true };
+    answer = () => doc(200, 10);
+    await c2.poll(true);
+    check("push: a stream opens from the document the page holds", [streams.length, streams[0].url], [1, "api/x?op=events&since=200-150"]);
+    const n0 = asked.length, p0 = npaint;
+    streams[0].on.delta({ data: JSON.stringify(step("200-150", 202, 11, { ev: "ev-9" })) });
+    check("push: a delta from the stream is shown without a request", [c2.D.n, asked.length - n0, npaint - p0, delay], [11, 0, 1, 8000]);
+    streams[0].on.delta({ data: JSON.stringify(step("200-150", 202, 11)) });
+    check("push: the same delta again changes nothing", [c2.D.n, asked.length - n0], [11, 0]);
+    answer = () => doc(206, 12);
+    streams[0].on.resync({ data: "{}" }); await settle();
+    check("push: resync asks for the document, naming what the page holds", [asked.length - n0, last().since, last().ev, c2.D.n, streams[0].closed], [1, "202-152", "ev-9", 12, false]);
+    answer = () => doc(210, 13);
+    streams[0].on.delta({ data: JSON.stringify(step("1-1", 208, 99)) }); await settle();
+    check("push: a delta that does not fit asks too", [c2.D.n, streams[0].closed], [13, false]);
+    streams[0].on.delta({ data: "{not json" }); await settle();
+    check("push: so does one that is not JSON", c2.D.n, 13);
+    // a quiet stream: asked after PUSH_QUIET. Nothing new: the stream stays. News: it is not getting through.
+    answer = () => null;
+    now += 9000; await c2.poll();
+    check("push: a silent stream with nothing new stays open, and is not asked about every second", [streams[0].closed, delay], [false, 8000]);
+    answer = () => doc(230, 14);
+    now += 9000; await c2.poll();
+    check("push: a silent stream while the router had news is closed", [streams[0].closed, c2.D.n, streams.length], [true, 14, 1]);
+    answer = () => null;
+    now += 5000; await c2.poll();
+    check("push: and not opened again at once", streams.length, 1);
+    now += 11000; await c2.poll();
+    check("push: but later", [streams.length, streams[1].url], [2, "api/x?op=events&since=230-180"]);
+    // a page that changes slowly, or one nobody looks at, holds no stream
+    c2.S.view = "settings"; streams[1].on.delta({ data: JSON.stringify(step("230-180", 232, 15)) });
+    vm.runInContext("pushStop()", c2);
+    now += 20000; await c2.poll();
+    check("push: no stream on a page that is not live", [streams[1].closed, streams.length, delay], [true, 2, 6000]);
+    c2.S.view = "dash"; hidden = true; await c2.poll();
+    check("push: none while the page is hidden", streams.length, 2);
+    hidden = false; await c2.poll();
+    check("push: one again when it shows", streams.length, 3);
+    // a stream that ends after it delivered is opened again; one that never delivered counts against push
+    streams[2].on.delta({ data: JSON.stringify(step(MM.stateId(vm.runInContext("rawDoc", c2)), 240, 16)) });
+    streams[2].onerror(); now += 1500; await c2.poll();
+    check("push: a stream that ended is opened again", [streams[2].closed, streams.length], [true, 4]);
+    for (let i = 0; i < 4 && streams.length < 8; i++) { const cur = streams[streams.length - 1]; cur.onerror(); now += 16000; await c2.poll(); }
+    const opened = streams.length;
+    now += 60000; await c2.poll(); now += 60000; await c2.poll();
+    check("push: after three that never delivered the page keeps asking", [opened, streams.length, last().since !== undefined || last().rev !== undefined], [opened, opened, true]);
+    check("push: all of them closed", streams.every(x => x.closed), true);
+  }
+
   let visible = true, stopped = 0;
   ctx.xtip = { classList: { contains: () => visible, remove() { visible = false; } } };
   ctx.S = { view: "dash", hi: 1 }; ctx.hover = i => { ctx.S.hi = i; };
@@ -776,9 +909,71 @@ function callPage(routes) {
 }
 
 /* ---------- every page script parses (a name declared twice stops the whole file) ---------- */
-for (const f of readdirSync(www || new URL("../router/www/", import.meta.url)).filter(f => f.endsWith(".js")).sort()) {
+for (const f of readdirSync(www || new URL("../router/www/", import.meta.url)).filter(f => /\.js(\.gz)?$/.test(f)).map(f => f.replace(/\.gz$/, "")).sort()) {
   let err = ""; try { new vm.Script(read("router/www/" + f), { filename: f }); } catch (e) { err = e.message; }
   check(`ui: ${f} parses`, err, "");
+}
+
+/* ---------- model.js: the state document's delta, against the collector's own run ---------- */
+{
+  const M = page(["model.js"]).LOOKOUT_MODEL;
+  // tests/unit/live_state_test.lua keeps this file equal to what lib/lookout/live_state.lua encodes
+  const steps = json("tests/fixtures/delta/steps.json");
+  let held = steps[0].full, applied = 0, bad = [];
+  for (let i = 1; i < steps.length; i++) {
+    const { full, delta } = steps[i];
+    if (delta) {
+      const before = JSON.stringify(held), next = M.applyDelta(held, delta);
+      if (!next || JSON.stringify(next, Object.keys(next).sort()) !== JSON.stringify(full, Object.keys(full).sort()) || !same(next, full)) bad.push(i);
+      if (JSON.stringify(held) !== before) bad.push("changed " + i);
+      applied++;
+    }
+    held = full;
+  }
+  function same(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every(k => same(a[k], b[k]));
+  }
+  check("delta: every delta of the collector's run leads to its document, and leaves the old one as it was", [applied, bad], [26, []]);
+  const base = steps[0].full, id = M.stateId(base), d1 = steps[1].delta;
+  check("delta: the id is the document's time and the router's uptime", [id, d1.from, M.stateId({ ts: 5 }), M.stateId(null), M.stateId({ ts: 1.5, router: { uptime_s: 2 } })], ["1000-500", "1000-500", "", "", ""]);
+  check("delta: not from another document", [M.applyDelta(steps[2].full, d1), M.applyDelta(null, d1), M.applyDelta(base, null), M.applyDelta(base, { ...d1, delta: 2 })], [null, null, null, null]);
+  check("delta: not one that leads somewhere else", M.applyDelta(base, { ...d1, to: "1-1" }), null);
+  const mk = extra => ({ delta: 1, from: id, to: id, ...extra });
+  check("delta: an empty one is the same document", same(M.applyDelta(base, mk({})), base), true);
+  check("delta: unchanged members are the same objects", [M.applyDelta(base, d1).devices[0] === base.devices[0], M.applyDelta(base, d1).devices[1] === base.devices[1], M.applyDelta(base, d1).caps === base.caps], [true, false, true]);
+  check("delta: malformed parts are refused, not guessed at", [
+    M.applyDelta(base, mk({ set: [1] })), M.applyDelta(base, mk({ merge: { history: 1 } })), M.applyDelta(base, mk({ merge: { nothing: { a: 1 } } })),
+    M.applyDelta(base, mk({ lists: { devices: { order: "x" } } })), M.applyDelta(base, mk({ lists: { devices: { order: ["02:00:5e:00:00:99"] } } })),
+    M.applyDelta(base, mk({ lists: { wan: { order: [] } } })), M.applyDelta(base, mk({ del: "dns" })), M.applyDelta(base, mk({ lists: { devices: { set: [] } } })),
+    M.applyDelta(base, JSON.parse(`{"delta":1,"from":"${id}","to":"${id}","set":{"__proto__":{"polluted":1}}}`)),
+  ], [null, null, null, null, null, null, null, null, null]);
+  // a device's fields, and the members of its object fields
+  const m0 = base.devices[1].mac, piece = M.applyDelta(base, mk({ lists: { devices: { merge: { [m0]: { rx: 77, added: [1] } }, sub: { [m0]: { link: { signal: -70, rate: 1 } } } } } }));
+  check("delta: a device's fields and its link's members are replaced one by one", [piece.devices[1].rx, piece.devices[1].added, piece.devices[1].link, piece.devices[1].tx, piece.devices[1].name],
+    [77, [1], { ...base.devices[1].link, signal: -70, rate: 1 }, base.devices[1].tx, base.devices[1].name]);
+  check("delta: the device the page held is left as it was, and its untouched parts are shared", [base.devices[1].rx, base.devices[1].link.signal, piece.devices[1].flows === base.devices[1].flows, piece.devices[0] === base.devices[0]],
+    [steps[0].full.devices[1].rx, -50, true, true]);
+  check("delta: pieces of a device are refused when they do not fit", [
+    M.applyDelta(base, mk({ lists: { devices: { merge: { "02:00:5e:00:00:99": { rx: 1 } } } } })), M.applyDelta(base, mk({ lists: { devices: { sub: { "02:00:5e:00:00:99": { link: {} } } } } })),
+    M.applyDelta(base, mk({ lists: { devices: { merge: { [m0]: 5 } } } })), M.applyDelta(base, mk({ lists: { devices: { merge: [] } } })),
+    M.applyDelta(base, mk({ lists: { devices: { sub: { [m0]: { rx: { a: 1 } } } } } })), M.applyDelta(base, mk({ lists: { devices: { sub: { [m0]: { link: 5 } } } } })),
+    M.applyDelta(base, mk({ lists: { devices: { sub: { [m0]: { nothing: { a: 1 } } } } } })),
+    M.applyDelta(base, mk({ lists: { devices: { sub: { [m0]: { flows: { 9: [] } } } } } })), M.applyDelta(base, mk({ lists: { devices: { sub: { [m0]: { flows: { "01": [] } } } } } })),
+    M.applyDelta(base, mk({ lists: { devices: { sub: { [m0]: { flows: { length: 0 } } } } } })), M.applyDelta(base, mk({ lists: { devices: { sub: { [m0]: { flows: [] } } } } })),
+    M.applyDelta(base, JSON.parse(`{"delta":1,"from":"${id}","to":"${id}","lists":{"devices":{"merge":{"${m0}":{"__proto__":{"polluted":1}}}}}}`)),
+    M.applyDelta(base, JSON.parse(`{"delta":1,"from":"${id}","to":"${id}","lists":{"devices":{"sub":{"${m0}":{"link":{"__proto__":{"polluted":1}}}}}}}`)),
+    M.applyDelta(base, JSON.parse(`{"delta":1,"from":"${id}","to":"${id}","lists":{"devices":{"sub":{"__proto__":{"link":{}}}}}}`)),
+  ], [null, null, null, null, null, null, null, null, null, null, null, null, null, null]);
+  const el = M.applyDelta(base, mk({ lists: { devices: { sub: { [m0]: { flows: { 1: ["x", "udp", 1, 2] } } } } } }));
+  check("delta: a list's elements are replaced by place; the list the page held is left as it was",
+    [el.devices[1].flows[1], el.devices[1].flows.length, el.devices[1].flows[0] === base.devices[1].flows[0], base.devices[1].flows[1][0]], [["x", "udp", 1, 2], 4, true, "203.0.113.10"]);
+  check("delta: nothing reached Object.prototype", ({}).polluted, undefined);
+  const raw = json("tests/golden/airtel-v2/loop/run/state.json"), text = JSON.stringify(raw);
+  M.load(raw);
+  check("model: load leaves the document as it came (a delta is applied to it later)", JSON.stringify(raw) === text, true);
 }
 
 /* ---------- model.js: the golden state documents ---------- */
@@ -1909,9 +2104,12 @@ for (const f of readdirSync(www || new URL("../router/www/", import.meta.url)).f
   check("chronological ordering", names("", "oldest"), ["Host 10", "Host 2", "Unmeasured"]);
   check("paused source order survives sorting", source.map(r => r.ts), [3, 1, 2]);
   const appSrc = read("router/www/app.js");
-  const pollSlice = appSrc.slice(appSrc.indexOf("if (raw !== null)"), appSrc.indexOf("setLive(false, 'Live')"));
+  // (paint() sits beside the block that takes a new document, not inside it)
+  // (staged builds drop indentation and comments: the shape is matched without them)
+  const pollSlice = appSrc.slice(appSrc.indexOf("if (doc !== null) {"), appSrc.search(/setLive\(false, 'Live'\);\n\s*loadBg\(/));
   check("app.js renders deferred selection snapshots even on HTTP 204 (raw === null)",
-    /if \(D && !lastStateRendered\)/.test(pollSlice.slice(pollSlice.lastIndexOf("if (first && D"))), true);
+    [/\n\s*\}\n\s*paint\(\);\n\s*$/.test(pollSlice) && !/paint\(\)/.test(pollSlice.slice(0, pollSlice.lastIndexOf("paint();"))),
+     /function paint\(\) \{\n\s*if \(!D \|\| lastStateRendered\) return;/.test(appSrc)], [true, true]);
 }
 
 console.log(failed ? `ui: ${failed} of ${n} failed` : `ui: ${n} passed`);

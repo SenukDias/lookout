@@ -8,7 +8,7 @@
 # The SDK images (openwrt/sdk:armsr-armv8-25.12.6, -24.10.4) are amd64 only; on an arm64 Mac they
 # run under emulation (OrbStack/Docker Desktop do this by themselves), about a minute each.
 # The repository is mounted read-only and used as a feed (src-link), so this script only reads it.
-# Only the lookout feed is set up: the dependencies (lua, luci-lib-*, iw, uhttpd) come from the
+# Only the lookout feed is set up: the dependencies (lua, luci-lib-*, libubus-lua, iw) come from the
 # router's own package feeds at install time, and the SDK merely warns that it does not have
 # their recipes (luci-app-lookout is a plain package, not luci.mk, so it needs no LuCI feed).
 # CI can do the same with openwrt/gh-action-sdk (FEEDNAME=lookout,

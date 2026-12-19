@@ -218,10 +218,21 @@ function M.writef(p, d)
   if R and not R.own(p) then R.note("write-refused", p); return false end
   cache_drop(p)
   local t = p .. ".tmp"; local f = io_open(t, "w"); if not f then return false end
-  local wrote = f:write(d)
+  local wrote, n
+  if type(d) == "table" then
+    -- the pieces of a large document, written one after the other: joining them first would
+    -- copy all of it once more (analytics/insights.lua)
+    wrote, n = true, 0
+    for i = 1, #d do
+      if not f:write(d[i]) then wrote = false; break end
+      n = n + #d[i]
+    end
+  else
+    wrote, n = f:write(d), #d
+  end
   local closed = f:close()
   if not wrote or not closed or not os.rename(t, p) then os.remove(t); return false end
-  account(p, #d); return true
+  account(p, n); return true
 end
 -- Skip temp-file creation, write and rename when exact bytes were already written to p (live only).
 -- Disabled in replay so traces/snapshots never diverge; verifies p still exists on disk.
@@ -535,13 +546,24 @@ function M.udp()
 end
 
 ------------------------------------------------------------------ ubus / uci (native libubus-lua when present, else shell-out)
+-- Connecting sets up libubus's event loop, which takes SIGTERM and SIGCHLD for itself (handlers
+-- that set a flag nobody here reads). A process that connected once would then no longer end on
+-- SIGTERM: procd waits out its timeout and kills it, and a restart finds the port still taken.
+-- Both go back to the system after every connect.
+local function ubus_connect()
+  local c = ubus_mod.connect()
+  local K = nixio.const
+  if K.SIGTERM then pcall(nixio.signal, K.SIGTERM, "dfl") end
+  if K.SIGCHLD then pcall(nixio.signal, K.SIGCHLD, "dfl") end
+  return c
+end
 local function ubus_native()
   if ubus_mod == nil then
     local ok, m = pcall(require, "ubus")
     ubus_mod = (ok and type(m) == "table" and type(m.connect) == "function") and m or false
   end
   if not ubus_mod then return nil end
-  if not ubus_conn then ubus_conn = ubus_mod.connect() end
+  if not ubus_conn then ubus_conn = ubus_connect() end
   return ubus_conn
 end
 -- UBUS_STATUS_* codes that mean an ordinary miss or empty reply (do not drop the socket):
@@ -561,7 +583,7 @@ function M.ubus(obj, method, args)
       if ok and type(v) == "table" then return v end
       if not ubus_should_reconnect(ok, code) then return nil end
       pcall(c.close, c)
-      ubus_conn = ubus_mod.connect()
+      ubus_conn = ubus_connect()
       if ubus_conn then
         ok, v = pcall(ubus_conn.call, ubus_conn, obj, method, args or {})
         if ok and type(v) == "table" then return v end
@@ -575,6 +597,26 @@ function M.ubus(obj, method, args)
   if out == "" then return nil end
   local ok, v = pcall(jsonc.parse, out)
   return ok and v or nil
+end
+function M.ubus_objects()
+  if not R then
+    local c = ubus_native()
+    if c and type(c.objects) == "function" then
+      local ok, v = pcall(c.objects, c)
+      if ok and type(v) == "table" then return v end
+      pcall(c.close, c)
+      ubus_conn = ubus_connect()
+      if ubus_conn then
+        ok, v = pcall(ubus_conn.objects, ubus_conn)
+        if ok and type(v) == "table" then return v end
+      end
+    end
+  end
+  local out, list = M.sh("ubus list"), {}
+  for line in (out or ""):gmatch("[^\n]+") do
+    if line ~= "" then list[#list + 1] = line end
+  end
+  return list
 end
 -- a plain config name stays as it is (the replay fixtures are named by the command line)
 function M.uci_show(config)

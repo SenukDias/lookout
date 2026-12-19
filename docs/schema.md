@@ -860,7 +860,8 @@ use. `POST op=login {"handoff":"<code>"}` signs in with it. While setup is unfin
 
 | Op | Method | Answer |
 |---|---|---|
-| `state` | GET | this document, with `you: { ip, mac }` (`&v=1`: schema 1, one release) |
+| `state` | GET | this document, with `you: { ip, mac }` (`&v=1`: schema 1, one release). `&since=<id>`: only what changed (below) |
+| `events` | GET | the same changes as a `text/event-stream` (below); `404 {"error":"push"}` where the web server cannot hold a stream open |
 | `doctor` | GET | the doctor report (below) |
 | `remote` | GET | remote access found on the router (below) |
 | `day&date=YYYY-MM-DD` | GET | one stored day (`days/<date>.json`) |
@@ -888,6 +889,72 @@ use. `POST op=login {"handoff":"<code>"}` signs in with it. While setup is unfin
 
 Errors are `{ "error": "<text>" }` with a 4xx or 5xx status. `503 {"error":"collector not running"}`
 means the collector has not written `state.json` (setup unfinished, or stopped).
+
+### Only what changed (`op=state&since=<id>`, `op=events`)
+
+A viewer that holds the document can ask for what changed since. The document's id is
+`<ts>-<router.uptime_s>`, both taken from the document itself. `GET op=state&since=<id>` answers:
+
+- `204` when `<id>` is the current document;
+- `200` with the header `X-Lookout-Delta: 1` and a delta when `<id>` is the document before the
+  current one;
+- the whole document in every other case (more than one tick behind, no delta for this tick, a
+  server that does not know `since`). A caller must be ready for it every time.
+
+```json
+{ "delta": 1, "from": "1765432100-86400", "to": "1765432102-86402", "ev": "<state.ev>",
+  "set": { "ts": 1765432102, "vpn": { "…": "…" } },
+  "del": ["adblock"],
+  "merge": { "router": { "uptime_s": 86402, "cpu_pct": 7 }, "history": { "totals": { "…": "…" } } },
+  "lists": { "devices": { "order": ["aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"],
+                          "set": { "aa:bb:cc:00:00:02": { "mac": "aa:bb:cc:00:00:02", "…": "…" } },
+                          "merge": { "aa:bb:cc:00:00:01": { "down_bps": 48211, "spark_down_mbps": [0, 0.1] } },
+                          "sub": { "aa:bb:cc:00:00:01": { "link": { "signal_dbm": -58, "inactive_ms": 20 },
+                                                          "flows": { "0": ["203.0.113.40", "tcp", 443, 9911] } } } } } }
+```
+
+Applying it to the document with id `from`, in this order:
+
+1. `set`: each key's value replaces the top-level value.
+2. `merge`: for each key, the named members replace the members of that top-level object (the
+   other members stay: `history.totals` without the bars, the moving numbers of `router` and
+   `wan`).
+3. `lists` (`devices`, `offline`), each part optional:
+   - `order` is the whole list's new order, by `mac`, left out when membership and order did
+     not change. A member that is not in `order` has left the list.
+   - `set` holds whole members, by `mac`: new ones, and changed ones the router could not send
+     in pieces.
+   - `merge` holds, by `mac`, the fields of a member that changed; each replaces that field.
+   - `sub` holds, by `mac` and field, what changed inside a field. For a field that is an object
+     (`link`): its members by name; each replaces that member, the others stay. For a field that
+     is a list (`flows`): its elements by place, counted from 0 (`"0"`, `"1"`, …); each replaces
+     that element, and the list keeps its length.
+
+   A `merge` or `sub` entry for a member the list does not hold, a `sub` entry for a field that
+   is neither an object nor a list, or a place the list does not have, means the delta was not
+   made from this document: throw it away.
+4. `del`: top-level keys to remove.
+
+Nothing is ever removed by `merge` or `sub`: when a member or a field goes away, or a list
+changes its length, the value around it travels whole (in `set`, or as a whole field in `merge`).
+
+The result must have the id `to`; a caller that finds otherwise, or whose document is not
+`from`, throws the delta away and asks for the whole document. `ev` is the events revision of
+the document the delta leads to (the `X-Lookout-Ev` value), present while the document has
+events. `you` is never part of a delta: it stays as the last whole document gave it.
+
+Every part is optional. A list whose members cannot be told apart by `mac` travels whole in
+`set`. A value's first change since the router started keeping deltas travels whole. A tick has
+no delta when the delta would be more than a quarter of the document (the document is sent
+compressed and is then the shorter answer), when its second is the previous tick's, and while
+nobody has asked for the state in the last seconds (the first ticks after a page opens).
+
+`GET op=events` (optionally `&since=<id>`) sends the same deltas as server-sent events, one per
+tick: `event: delta` with the delta as `data`, or `event: resync` (`data: {}`) when the tick has
+no delta and the caller should ask `op=state`. Comment lines (`: beat`) keep a quiet stream
+open. The stream ends after ten minutes; open the next one. It exists only where the web server
+is lookout's own daemon (the OpenWrt package): a full `op=state` answer then carries
+`X-Lookout-Push: 1`. Anywhere else it answers `404 {"error":"push"}`.
 
 ### Remote access (`op=remote`)
 

@@ -311,15 +311,34 @@ compact_www() {
     trap 'rm -f "$_t"' EXIT
     trap 'rm -f "$_t"; exit 130' INT
     trap 'rm -f "$_t"; exit 143' TERM
+    if command -v python3 >/dev/null 2>&1 && [ -f "$HERE/compact-js.py" ]; then
+      python3 "$HERE/compact-js.py" "$1"/*.js
+      _py_js=1
+    else
+      _py_js=0
+    fi
     for _f in "$1"/*.css "$1"/*.js "$1"/index.html; do
       [ -f "$_f" ] || continue
       case $_f in
         *.css) compact_css_file "$_f" "$_t" ;;
         *.html) compact_css_file "$_f" "$_t" 1 ;;
-        *.js) compact_js_file "$_f" "$_t" ;;
+        *.js) [ "$_py_js" = 0 ] && compact_js_file "$_f" "$_t" ;;
       esac
     done
   )
+}
+
+# wwwz: a script or stylesheet of 2 kB or more stays only as <file>.gz, made after the pages got
+# their content versions from the plain files. httpd.lua sends those bytes as they are (and unpacks
+# them for the rare client that takes no gzip). -n: no name or time in the header, so the same
+# source gives the same bytes.
+GZ_MIN=2048
+gz_www() {
+  for _f in "$1"/*.js "$1"/*.css; do
+    [ -f "$_f" ] || continue
+    [ "$(wc -c < "$_f")" -ge "$GZ_MIN" ] || continue
+    gzip -9n "$_f"
+  done
 }
 
 mkdir -p "$OUT"
@@ -334,15 +353,16 @@ lines | while read -r src m p; do
   fi
   mkdir -p "$(dirname "$d")"
   case $m in
-    tree|www)
+    tree|www|wwwz)
       mkdir -p "$d"; cp -R "$f/." "$d/"
       find "$d" -name '._*' -exec rm -f {} +
-      if [ "$m" = www ]; then
+      if [ "$m" != tree ]; then
         if [ -n "${LOOKOUT_OUI_FILE:-}" ]; then
           python3 "$HERE/makers.py" "$LOOKOUT_OUI_FILE" >> "$d/device-rules.js"
         fi
         if [ "$COMPACT" != 0 ]; then compact_www "$d"; fi
         stamp "$d"
+        if [ "$m" = wwwz ]; then gz_www "$d"; fi
       elif [ "$COMPACT" != 0 ]; then
         compact_tree_lua "$d"
       fi ;;
@@ -352,7 +372,7 @@ lines | while read -r src m p; do
         *) cp "$f" "$d" ;;
       esac
       if [ "$COMPACT" != 0 ]; then
-        case $d in *.lua) compact_one_lua "$d" ;; esac
+        case $d in *.lua|*/www/api/*) compact_one_lua "$d" ;; esac
       fi
       chmod "$m" "$d" ;;
     *) die "$src: unknown mode $m" ;;

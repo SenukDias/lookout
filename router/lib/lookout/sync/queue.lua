@@ -60,7 +60,21 @@ M.SINKS = PUSH
 local UP = { dns = {}, flows = {}, traffic = {}, events = {}, router = {}, devices = {} }
 local UPN, UPB = 0, 0
 
-local function vbytes(r) local n = 0; for i = 1, r.n do local v = r[i]; n = n + (v == nil and 4 or #tostring(v)) + 3 end; return n + 2 end
+local COLS_N = { dns = 5, flows = 7, traffic = 5, events = 4, router = 7, devices = 6, days = 4 }
+local function outbox_cap()
+  if M.OUTBOX_CAP ~= 16e6 then return M.OUTBOX_CAP end
+  local kb = sys.mem_kb
+  if kb and kb > 0 then
+    if kb <= 65536 then return 2e6 end
+    if kb <= 131072 then return 4e6 end
+  end
+  return M.OUTBOX_CAP
+end
+local function vbytes(r, nc)
+  local n, k = 0, r.n or nc or #r
+  for i = 1, k do local v = r[i]; n = n + (v == nil and 4 or #tostring(v)) + 3 end
+  return n + 2
+end
 
 local function lv() return require "lookout.sync.levels" end
 local function sinks_mod() return require "lookout.sync.sinks" end
@@ -151,9 +165,11 @@ end
 
 function M.uprow(tbl, ...)
   if not OBS then return end
-  local r = { n = select("#", ...), ... }
+  -- Array-only row (no hash part in Lua 5.1 -> saves ~40-64 B per queued row)
+  local r = { ... }
   if privacy and tbl ~= "router" and privacy[r[tbl == "devices" and 1 or 2]] then return end
-  local nb = vbytes(r)
+  local nc = COLS_N[tbl] or select("#", ...)
+  local nb = vbytes(r, nc)
   observe(tbl, 1, nb)
   if tbl == "events" and r[2] == "router" then observe("events_router", 1, nb) end
   local sm = SAMPLE[tbl]; if not sm then sm = {}; SAMPLE[tbl] = sm end
@@ -193,7 +209,7 @@ local function take(o)
   if o.cursor >= SEQ then return end
   o:prepare()
   local LV = lv()
-  local room = M.OUTBOX_CAP - dirbytes(o.outbox)
+  local room = outbox_cap() - dirbytes(o.outbox)
   for _, b in ipairs(RING) do
     if b.seq > o.cursor then
       if room <= 0 then o.held = true; return end
@@ -307,11 +323,12 @@ function M.erase(mac, keys, day)
   end
   local function rows(tbl, list)
     local bytes, n = 0, 0
+    local nc = COLS_N[tbl]
     if tbl ~= "router" then
       for i = #list, 1, -1 do
         local r = list[i]
         if matches(tbl, r[tbl == "devices" and 1 or 2], r[3]) then
-          bytes, n = bytes + (r.n and vbytes(r) or 0), n + 1; table.remove(list, i)
+          bytes, n = bytes + ((r.n or nc) and vbytes(r, nc) or 0), n + 1; table.remove(list, i)
         end
       end
     end
@@ -511,8 +528,8 @@ function M.write_status(t, force)
   LASTW = t
   local sample = {}
   for tbl, rows in pairs(SAMPLE) do
-    local l = {}
-    for i, r in ipairs(rows) do local a = {}; for k = 1, r.n do a[k] = r[k] == nil and false or r[k] end; l[i] = { n = r.n, v = a } end
+    local l, nc = {}, COLS_N[tbl]
+    for i, r in ipairs(rows) do local kmax = r.n or nc or #r; local a = {}; for k = 1, kmax do a[k] = r[k] == nil and false or r[k] end; l[i] = { n = kmax, v = a } end
     sample[tbl] = l
   end
   writef(RUN .. "/sync.json", json.stringify({ t = math.floor(t), since = math.floor(STARTED), sinks = M.status(), stats = M.stats(t),

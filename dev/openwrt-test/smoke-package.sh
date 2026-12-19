@@ -58,17 +58,22 @@ check "no web server: 'lan' has no address here, and it says so" eval 'logread |
 step "listen on 127.0.0.1, reload"
 uci -q delete lookout.server.listen; uci add_list lookout.server.listen=127.0.0.1; uci commit lookout
 /etc/init.d/lookout reload; sleep 2
-proc uhttpd | sed 's/^/    /'
-check "uhttpd runs as lookout, bound to 127.0.0.1:8080" eval 'proc "uhttpd -f" | grep -q "^ *[0-9]* lookout .*-p 127.0.0.1:8080"'
+proc httpd.lua | sed 's/^/    /'
+check "the web server (httpd.lua --daemon) runs as lookout, bound to 127.0.0.1:8080" eval 'proc "httpd.lua --daemon" | grep -q "^ *[0-9]* lookout .*--daemon 127.0.0.1:8080"'
+check "one web server process, and no uhttpd of lookout's" eval '[ "$(proc "httpd.lua --daemon" | wc -l)" = 1 ] && ! proc "uhttpd.*lookout" | grep -q .'
 check "GET / serves the UI (200)" [ "$(code http://127.0.0.1:8080/)" = 200 ]
 check "index.html asks for versioned scripts (app.js?v=...)" eval 'curl -s http://127.0.0.1:8080/ | grep -q "src=\"app.js?v=[0-9a-f]\{8\}\""'
-check "no directory listing (-D)" [ "$(code http://127.0.0.1:8080/api/)" = 403 ]
+check "no directory listing: /api/ is not found (404)" [ "$(code http://127.0.0.1:8080/api/)" = 404 ]
+check "the larger scripts are on flash only compressed (app.js.gz, no app.js)" eval 'test -s /usr/share/lookout/www/app.js.gz && test ! -e /usr/share/lookout/www/app.js'
+check "app.js: sent compressed to a browser, the same text unpacked to a client without gzip" eval '[ "$(curl -s -H "Accept-Encoding: gzip" http://127.0.0.1:8080/app.js | gzip -dc | md5sum)" = "$(curl -s http://127.0.0.1:8080/app.js | md5sum)" ] && curl -s -D - -o /dev/null -H "Accept-Encoding: gzip" http://127.0.0.1:8080/app.js | grep -qi "^content-encoding: gzip"'
+check "the address the page names for app.js never changes (immutable), another one is checked again" eval 'V=$(curl -s http://127.0.0.1:8080/ | sed -n "s/.*src=\"app.js?v=\([0-9a-f]*\)\".*/\1/p" | head -n 1); curl -s -D - -o /dev/null "http://127.0.0.1:8080/app.js?v=$V" | grep -qi "^cache-control: .*immutable" && curl -s -D - -o /dev/null "http://127.0.0.1:8080/app.js?v=0" | grep -qi "^cache-control: no-cache"'
+check "a page address (/devices) is the dashboard" eval 'curl -s http://127.0.0.1:8080/devices | grep -q "<title>"'
 check "api.lua answers: 403 setup before setup is complete (key or not)" [ "$(code 'http://127.0.0.1:8080/api/x?op=state')" = 403 ]
 lookout key --new >/dev/null
 K=$(lookout key)
 check "key file /etc/lookout/key (server.key_file) root:lookout 0640" [ "$(owner /etc/lookout/key)" = "-rw-r----- root:lookout" ]
 check "api.lua with the key, before setup: 403 setup (the page goes to the wizard)" eval "curl -s -b lookout_key=$K 'http://127.0.0.1:8080/api/x?op=state' | grep -q '\"setup\"'"
-check "api/setup/status answers through www/api/setup (uhttpd PATH_INFO)" eval "curl -s http://127.0.0.1:8080/api/setup/status | grep -q '\"state\":\"new\"'"
+check "api/setup/status answers (the route /api/setup/<name>)" eval "curl -s http://127.0.0.1:8080/api/setup/status | grep -q '\"state\":\"new\"'"
 
 step "sign-in: HttpOnly cookie, X-Lookout header"
 check "a POST a cross-site form could send (text/plain, no X-Lookout) is refused (403)" [ "$(code -X POST -H 'Content-Type: text/plain' -d "{\"key\":\"$K\"}" 'http://127.0.0.1:8080/api/x?op=login')" = 403 ]
@@ -118,7 +123,7 @@ sleep 3
 proc lookoutd.lua | sed 's/^/    /'
 check "collector restarted itself in place (same pid), runs as root, niced" eval '[ "$(cat /tmp/lookout/collector.pid)" = "$CPID" ] && proc lookoutd.lua | grep -q "^ *[0-9]* root .* SN "'
 check "api.lua serves state.json (200, JSON with you=127.0.0.1)" eval "curl -s -b lookout_key=$K 'http://127.0.0.1:8080/api/x?op=state' | grep -Eq '^\\{\"you\":(\\{\"ip\":)?\"127\\.0\\.0\\.1\"'"
-check "uhttpd kept running across the reload" eval 'proc "uhttpd -f" | grep -q "lookout .*-p 127.0.0.1:8080"'
+check "the web server kept running across the reload" eval 'proc "httpd.lua --daemon" | grep -q "lookout .*--daemon 127.0.0.1:8080"'
 lookout status | mask
 
 step "LuCI hand-off (lookout _handoff, then op=login {handoff})"
@@ -172,7 +177,7 @@ step "clean stop"
 rm -f /srv/lookout/hist.json
 /etc/init.d/lookout stop; sleep 1
 check "collector saved history before exiting" test -s /srv/lookout/hist.json
-check "collector and web server stopped" eval '! proc lookoutd.lua && ! proc "uhttpd -f -S"'
+check "collector and web server stopped" eval '! proc lookoutd.lua && ! proc "httpd.lua --daemon"'
 
 step "setup --reset"
 /etc/init.d/lookout start; sleep 3
@@ -184,14 +189,14 @@ proc lookoutd.lua | sed 's/^/    /'; logread | grep -i lookout | tail -n 5 | mas
 check "back to setup mode" [ "$(uci get lookout.setup.state)" = new ]
 check "the collector runs, for the wizard only" eval 'proc lookoutd.lua'
 echo "    op=state answers $(code -b lookout_key=$K 'http://127.0.0.1:8080/api/x?op=state')"
-check "the dashboard API is closed (403), the web server up" eval '[ "$(code -b lookout_key=$K "http://127.0.0.1:8080/api/x?op=state")" = 403 ] && proc "uhttpd -f -S"'
+check "the dashboard API is closed (403), the web server up" eval '[ "$(code -b lookout_key=$K "http://127.0.0.1:8080/api/x?op=state")" = 403 ] && proc "httpd.lua --daemon"'
 
 step "uninstall"
 rem 2>&1 | mask
 sleep 1
 check "program files removed" eval '[ ! -e /usr/lib/lookout ] && [ ! -e /etc/init.d/lookout ] && [ ! -e /usr/bin/lookout ] && [ ! -e /usr/share/lookout ]'
 check "RAM directory removed" test ! -e /tmp/lookout
-check "no lookout process left" eval '! proc lookoutd.lua && ! proc "uhttpd -f -S"'
+check "no lookout process left" eval '! proc lookoutd.lua && ! proc "httpd.lua --daemon"'
 check "service gone from procd" eval '! ubus call service list "{\"name\":\"lookout\"}" 2>/dev/null | grep -q instances'
 check "history (/srv/lookout) and settings (/etc/lookout) kept" eval 'test -s /srv/lookout/hist.json && test -d /etc/lookout'
 echo "  left behind: $(ls -d /etc/config/lookout /etc/lookout /srv/lookout 2>/dev/null | tr '\n' ' ')"

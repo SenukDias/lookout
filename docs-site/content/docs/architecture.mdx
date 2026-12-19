@@ -6,21 +6,29 @@ description: How the collector, unprivileged web server, probes, and history sto
 Lookout splits data collection and web serving into two lightweight components so the web server runs unprivileged while the collector samples system state cleanly in the background.
 
 ```text
-browser ──HTTP──▶ uhttpd (or tcpsvd + httpd.lua) ──┬──▶ www/      plain HTML, CSS, JS (no build step)
-                   as the lookout user             └──▶ api.lua ──reads──▶ /tmp/lookout/state.json (+ wifi-live.json)
+browser ──HTTP──▶ httpd.lua (Lookout's web server) ─┬──▶ www/      plain HTML, CSS, JS (no build step)
+                   as the lookout user              └──▶ api.lua ──reads──▶ /tmp/lookout/state.json (+ wifi-live.json)
                                                                                     ▲
 lookoutd.lua (one long-running process, root) ─────────────────────────────────────┘
   probes: counters, Wi-Fi stations, conntrack, DNS log, neighbours, leases, bridge/switch ports, pstore
   ──▶ history in data dir (hist.json, days/*.json)   ──▶ optional cloud sync queue
 ```
 
-The Wi-Fi probes support 2.4 GHz, 5 GHz, and 6 GHz radios (through IEEE 802.11be / Wi-Fi 7) and can use local `iwinfo` on ubus if `hostapd` is unavailable, before falling back to `iw`. While the Wi-Fi coverage view is active, `lookoutd.lua` writes a 1-second local station snapshot (`wifi-live.json`) so the unprivileged web server can show live signal strength without extra `ubus` permissions. Packaged builds stamp each HTML page with its build version (`lookout-version`) and content hashes on every script and stylesheet; if a browser or reverse proxy serves a stale page after an upgrade, the dashboard reloads once to fetch the current assets.
+### The web server
 
-## Device recognition
+On a package install the web server is one small Lua process (`httpd.lua`), running as the unprivileged `lookout` user. It keeps the API loaded, so a request does not start a new program, and it serves every connection from one loop:
 
-The dashboard matches device details against a bundled rule set in the browser. It uses the hostname, MAC prefix and information already announced over mDNS. It does not send addresses to a manufacturer lookup service or add network requests to devices. Manual choices take precedence and are saved with device names on the router.
+- **Pages and the live document** are answered inside that process, with no extra process started.
+- **Changes and slow requests** (saving a setting, the setup steps, a capture download) are handed to a short-lived helper, so one slow request never holds up another viewer. At most 8 run at once (4 on routers with 128 MB of RAM or less).
+- **Limits** protect a small router: 48 connections in all (24 on low-memory routers), 12 per client address, 10 seconds to send a request, 15 seconds of idle keep-alive.
 
-Standard builds include a compact manufacturer list. For a larger build, set `LOOKOUT_OUI_FILE` to the absolute path of a local IEEE MA-L `oui.txt` when staging the package or tarball. This requires Python 3 on the build machine only. Extra entries supply manufacturer names, not device types. Rebuild with an updated file to refresh them.
+A standalone install uses the firmware's `uhttpd` when it has one, and otherwise runs the same `httpd.lua` behind BusyBox `tcpsvd`.
+
+### Only what changed
+
+The collector writes the live document every tick. While someone is looking, it also writes what changed since the previous tick: for each device only the numbers that moved (its rates, its signal, the connections that carried data), the totals, the clock. A dashboard that already holds the document asks for that small file instead, and gets the whole document whenever the two do not line up or the changes would be the longer answer.
+
+On a package install the page does not even have to ask. It opens one stream, and each tick's changes arrive by themselves, a fraction of a second after the collector wrote them, while a live page (Home, Devices, Live, Topology, Radios, Access points) is showing. A hidden tab closes its stream, so the collector slows down as before.
 
 ## Resource footprint
 
@@ -33,7 +41,7 @@ points when you configure one or confirm a peer.
 Packaged builds remove comments and indentation from eligible scripts and styles before
 calculating their content hashes. This reduces the space needed on flash.
 
-- **Memory**: About 4 MB RSS for `lookoutd.lua`.
+- **Memory**: About 4 MB RSS for `lookoutd.lua`, and about 2.5 MB for the web server on a package install (it stays loaded, so a request does not start a new program).
 - **CPU**: Under 2% of one core while the dashboard is open.
 - **Sampling interval**: 2 seconds while someone is viewing the dashboard, relaxing to 10 seconds when idle. Loop intervals, throughput rates, and HTTP/process deadlines use a monotonic `/proc/uptime` clock so NTP or wall-clock jumps do not skew them.
 - **Flash writes**: History flushes to disk every 30 minutes and on a clean stop to minimize flash wear.
@@ -67,5 +75,5 @@ With 90 or 365 days on USB, the collector keeps the most recent 35 days in `ins.
 
 ## Package vs. standalone layout
 
-- **Package install**: `/usr/bin/lookout` wraps `cli.lua`. Settings live in `/etc/config/lookout` (UCI) and `/etc/lookout/` (both preserved across sysupgrade). History is stored in `/srv/lookout` by default. `uhttpd` binds to the LAN address on port `8080` (or the next free port).
+- **Package install**: `/usr/bin/lookout` wraps `cli.lua`. Settings live in `/etc/config/lookout` (UCI) and `/etc/lookout/` (both preserved across sysupgrade). History is stored in `/srv/lookout` by default. Lookout's web server (`httpd.lua`) binds to the LAN address on port `8080` (or the next free port).
 - **Standalone install**: The unpacked directory holds the program, `lookout.conf` (same syntax as UCI), and `data/` history. A managed block in `/etc/rc.local` starts Lookout at boot using `uhttpd` or BusyBox `tcpsvd` with `httpd.lua`.

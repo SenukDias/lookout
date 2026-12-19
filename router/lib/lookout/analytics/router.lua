@@ -39,11 +39,19 @@ local function sys_step(st, ctot, cidle, mt, ma, up_s)
     local hpid = (readf(RUN .. "/httpd.pid") or ""):match("%d+") or rsys.httpd_pid
     local httpd_kb = hpid and SP.rss(hpid) or 0
     if httpd_kb == 0 then
+      -- lookout's own web server (httpd.lua --daemon: the lowest pid is the server, a higher one a
+      -- child answering one request), or the uhttpd a tarball started for it
       hpid = nil
+      local low
       for _, p in ipairs(sys.ls("/proc")) do
         if p:match("^%d+$") then
           local cmd = readf("/proc/" .. p .. "/cmdline") or ""
-          if cmd:find("uhttpd", 1, true) and cmd:find("lookout", 1, true) then hpid = p; break end
+          if cmd:find("lookout", 1, true) then
+            if cmd:find("httpd.lua\0--daemon", 1, true) then
+              local n = tonumber(p)
+              if not low or n < low then low = n; hpid = p end
+            elseif not low and cmd:find("uhttpd", 1, true) then hpid = p; break end
+          end
         end
       end
       rsys.httpd_pid = hpid

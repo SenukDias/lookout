@@ -24,7 +24,14 @@
 -- the collector's doctor chose (<run>/doctor.json "probes"; the profile pin or caps.FALLBACK
 -- when the collector has not written it yet). A queued action not done within the wait answers
 -- 202 { queued = id }; the page asks op=result&id= until the collector has run it.
--- Loaded as a module: ("module", { base, spool, wait }) -> handler(req) -> res (edge.lua).
+-- op=state&since=<id> answers the collector's delta (<run>/state-delta.json, lib/lookout/live_state.lua)
+-- when the caller holds the document the delta starts from, 204 when it holds the one it leads to,
+-- else the whole document. id is "<ts>-<router.uptime_s>" of the document the caller holds.
+-- op=events (the built-in server's daemon mode only) is the same as a stream of server-sent events.
+-- Loaded as a module: ("module", { base, spool, wait, sleep, stream }) -> handler(req) -> res
+-- (edge.lua), info { run, data }. sleep: the server's own wait (httpd.lua's daemon gives one that
+-- lets other connections run; called only from check_auth, state and the event stream, where no
+-- protected call sits between it and the server). stream: the server can hold event streams.
 local MODE, OPT = ...
 OPT = type(OPT) == "table" and OPT or {}
 local HERE = (debug.getinfo(1, "S").source:match("^@(.*)/api%.lua$")) or "."
@@ -47,7 +54,9 @@ local mfloor, mabs = math.floor, math.abs
 local type, tonumber, tostring, pcall, require = type, tonumber, tostring, pcall, require
 
 local readf = sys.readf
+local nap = type(OPT.sleep) == "function" and OPT.sleep or sys.sleep
 local STATE_PATH = RUN .. "/state.json"
+local DELTA_PATH = RUN .. "/state-delta.json"
 local SLIM_PATH = RUN .. "/state-slim.json"
 local EV_PATH = RUN .. "/state.ev"
 local VIEWER_PATH = RUN .. "/viewer"
@@ -274,6 +283,28 @@ local function state_cache_cap()
   return LOW_MEM_FALLBACK and 131072 or 524288
 end
 
+-- The collector's delta for the tick that wrote state.json (st): { from, to, body }, read once
+-- per file. Its first bytes are fixed ('{"delta":1,"from":"<id>","to":"<id>"'), so nothing is
+-- parsed. The collector writes the delta right after the document, so one with an earlier time
+-- belongs to an earlier tick and is left alone (ticks are a second or more apart).
+-- Small deltas are sent as they are: compressing one costs a fork, and saves a few hundred bytes.
+local DELTA_PLAIN = 16384
+local DELTA_CACHE = {}
+local function delta_for(st)
+  local dst = sys.stat(DELTA_PATH)
+  if not dst or not st or not dst.ino or not dst.size or dst.mtime < st.mtime or dst.mtime - st.mtime > 1 then return nil end
+  local c = DELTA_CACHE
+  if c.mt ~= dst.mtime or c.sz ~= dst.size or c.ino ~= dst.ino then
+    local s = dst.size <= state_cache_cap() and readf(DELTA_PATH) or nil
+    local from, to
+    if s then from, to = smatch(s, '^{"delta":1,"from":"(%d+%-%d+)","to":"(%d+%-%d+)"') end
+    c.mt, c.sz, c.ino = dst.mtime, dst.size, dst.ino
+    c.from, c.to, c.body = from, to, (from and sbyte(s, #s) == 125) and s or nil
+  end
+  if not c.body then return nil end
+  return c
+end
+
 local STATE_CACHE = {}
 local function state(req)
   -- mark that someone is watching; the collector speeds up from 10 s to 2 s cycles and
@@ -300,7 +331,7 @@ local function state(req)
     if req.q("fast") == "1" and now_s - st.mtime <= 600 then
       served_stale = true
     else
-      for _ = 1, 25 do sys.sleep(0.1); local n = sys.stat(STATE_PATH); if n and n.mtime ~= st.mtime then st = n; break end end
+      for _ = 1, 25 do nap(0.1); local n = sys.stat(STATE_PATH); if n and n.mtime ~= st.mtime then st = n; break end end
     end
   end
   local ip, ip_v6, ip_lo = you(req)
@@ -326,6 +357,16 @@ local function state(req)
     end
   end
   if not served_stale and rev_match(req, rev, etag) then return unchanged(rev, etag) end
+  -- a caller that names the document it holds gets only what changed since
+  local since = not v1 and not served_stale and st and req.q("since") or nil
+  if since then
+    local d = delta_for(st)
+    if d and since == d.to then return { status = "204 No Content", raw = "" } end
+    if d and since == d.from then
+      -- (with the tag of the document it leads to: the page's next request names that one)
+      return { status = "200 OK", json = d.body, nogzip = #d.body < DELTA_PLAIN, headers = { ["X-Lookout-Delta"] = "1", ETag = etag } }
+    end
+  end
   -- tell the page which device is looking at it, so it can mark "You"
   if v1 then
     local s = readf(STATE_PATH)
@@ -362,9 +403,9 @@ local function state(req)
   end
   local mac
   if ip and not ip_lo then
-    if ip_v6 then
-      mac = validmac(mac_of(ip))
-    elseif STATE_CACHE.arp_t and now_s >= STATE_CACHE.arp_t and now_s - STATE_CACHE.arp_t < 5 and STATE_CACHE.arp_ip == ip then
+    -- an IPv6 viewer's MAC costs a neighbour-table read through the probe: kept longer once found
+    local keep_s = (ip_v6 and STATE_CACHE.arp_mac) and 30 or 5
+    if STATE_CACHE.arp_t and now_s >= STATE_CACHE.arp_t and now_s - STATE_CACHE.arp_t < keep_s and STATE_CACHE.arp_ip == ip then
       mac = STATE_CACHE.arp_mac or nil
     else
       mac = validmac(mac_of(ip))
@@ -398,7 +439,87 @@ local function state(req)
   if etag then hdrs.ETag = etag end
   if served_stale then hdrs["X-Lookout-Stale"] = "1" end
   if evrev then hdrs["X-Lookout-Ev"] = evrev end
+  if OPT.stream then hdrs["X-Lookout-Push"] = "1" end
   return { status = "200 OK", json = s, headers = hdrs }
+end
+
+-- op=events: each tick's delta as a server-sent event, for a page that already holds the
+-- document (it checks every delta's "from" against what it holds, and asks op=state again when
+-- they differ). "resync": this tick has no delta, ask op=state. Only where the server can hold a
+-- stream open without a process of its own (httpd.lua's daemon); anywhere else 404, and the page
+-- keeps asking op=state. The stream ends after STREAM_S; the browser opens the next one.
+-- emit(text) -> false once the client is gone; pause(seconds) -> false likewise.
+-- Every look at the file wakes this process, and a wake costs more than the look. The collector
+-- sleeps a whole tick after it writes, so after a document nothing is looked for until the next
+-- one can be there (the tick, in the file times' whole seconds: never longer than the real one),
+-- then every STREAM_LOOK_S (every second once it is overdue). A tick is found at most one look
+-- late, and usually with one wake or two.
+local STREAM_S, STREAM_BEAT_S, STREAM_LOOK_S = 600, 15, 0.25
+local function events(req)
+  if not OPT.stream then return res("404 Not Found", { error = "push" }) end
+  return { status = "200 OK", stream = function(emit, pause)
+    local seen_mt, seen_sz, sent_to
+    local gap, last_gap = 2, 2   -- seconds between documents
+    local started, touched, beat = sys.mono(), 0, sys.mono()
+    local changed = started
+    if not emit("retry: 2000\n\n") then return end
+    -- since=<id>: what the page holds as it opens the stream. A tick between its last request
+    -- and now is sent at once, so the stream never starts one tick behind.
+    local first = sys.stat(STATE_PATH)
+    if first then
+      seen_mt, seen_sz = first.mtime, first.size
+      local since = req.q("since")
+      if since then
+        local d = delta_for(first)
+        if d and d.to == since then
+          sent_to = d.to
+        elseif d and d.from == since then
+          if not emit("event: delta\ndata: " .. d.body .. "\n\n") then return end
+          sent_to = d.to
+        elseif not emit("event: resync\ndata: {}\n\n") then
+          return
+        end
+      end
+    end
+    while true do
+      local m = sys.mono()
+      if m - started >= STREAM_S then return end
+      -- a stream keeps the collector at its live pace, as asking op=state does
+      if m - touched >= 10 or m < touched then sys.touch(VIEWER_PATH); touched = m end
+      local st = sys.stat(STATE_PATH)
+      -- (a collector that has stopped, or is slow: no need to look four times a second)
+      local rest = (m - changed > gap + 2) and 1 or STREAM_LOOK_S
+      if st and (st.mtime ~= seen_mt or st.size ~= seen_sz) then
+        local d = delta_for(st)
+        if not d then
+          -- the delta is written right after the document
+          if pause(0.05) == false then return end
+          st = sys.stat(STATE_PATH) or st
+          d = delta_for(st)
+        end
+        -- (file times are whole seconds: ticks 2.1 s apart read as 2, 2, ... and now and then 3.
+        -- The shorter of the last two is the tick.)
+        local since = seen_mt and st.mtime - seen_mt or 0
+        if since >= 1 and since <= 5 then gap = since < last_gap and since or last_gap; last_gap = since end
+        rest = gap
+        changed = m
+        seen_mt, seen_sz = st.mtime, st.size
+        local ok
+        if d and d.to ~= sent_to then
+          ok = emit("event: delta\ndata: " .. d.body .. "\n\n")
+          sent_to = d.to
+        else
+          ok = emit("event: resync\ndata: {}\n\n")
+        end
+        if not ok then return end
+        beat = m
+      elseif m - beat >= STREAM_BEAT_S then
+        if not emit(": beat\n\n") then return end
+        beat = m
+      end
+      if pause(rest) == false then return end
+    end
+  end }
 end
 
 local function day(req)
@@ -731,6 +852,7 @@ local OPS = {
   metrics = { auth = "bearer", run = metrics },
   feed = { method = "GET", why = "GET", auth = "bearer", run = feed },
   device_icons = { method = "GET", why = "GET", run = device_icons },
+  events = { method = "GET", why = "GET", run = events },
   state = { run = state }, day = { run = day }, doctor = { run = doctor }, ins = { run = ins }, ins_archive = { run = ins_archive },
   wifi = { run = wifi }, channels = { run = channels }, perf = { run = perf }, pcap = { run = pcap }, remote = { run = remote_status }, result = { run = result },
   update = { method = "GET", why = "GET", run = update },
@@ -827,7 +949,7 @@ local function check_auth(req)
       key = thekey(true)
       if EDGE.same(ck, key) then return nil, old and key or nil end
     end
-    if ck and ck ~= "" then sys.sleep(1) end   -- a wrong key: slow down guessing
+    if ck and ck ~= "" then nap(1) end   -- a wrong key: slow down guessing
     return res("401 Unauthorized", { error = "key" })
   end
   return nil, old and key or nil
@@ -895,5 +1017,5 @@ function ROUTES.remote(req)
   return signed_in(req, function() return RA.handle(req, ctx) end)
 end
 
-if MODE == "module" then return function(req) return EDGE.serve(req, ROUTES) end end
+if MODE == "module" then return function(req) return EDGE.serve(req, ROUTES) end, { run = RUN, data = DATA } end
 EDGE.cgi(ROUTES)

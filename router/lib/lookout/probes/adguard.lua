@@ -45,18 +45,47 @@ function M.b64(s)
   return table.concat(out)
 end
 
+local pass_cache = {}
+local function read_pass(path)
+  local st = sys.stat(path)
+  if st and st.ino and st.size and pass_cache.path == path
+     and pass_cache.mt == st.mtime and pass_cache.sz == st.size and pass_cache.ino == st.ino then
+    return pass_cache.val
+  end
+  local raw = sys.readf(path)
+  local val = raw and raw:gsub("[\r\n]+$", "") or nil
+  if st and st.ino and st.size then
+    pass_cache.path, pass_cache.mt, pass_cache.sz, pass_cache.ino, pass_cache.val = path, st.mtime, st.size, st.ino, val
+  else
+    pass_cache.path = nil
+  end
+  return val
+end
+
+local auth_cache = {}
+local function auth_header(user, pass)
+  if not user then return nil end
+  local p = pass or ""
+  if auth_cache.u == user and auth_cache.p == p then return auth_cache.h end
+  local h = "Basic " .. M.b64(user .. ":" .. p)
+  auth_cache.u, auth_cache.p, auth_cache.h = user, p, h
+  return h
+end
+
 function M.conf(cfg)
   cfg = cfg or {}
   local url = (cfg.adguard_url and cfg.adguard_url ~= "") and cfg.adguard_url or M.DEFAULT_URL
-  local pass = sys.readf((cfg.adguard_pass_file and cfg.adguard_pass_file ~= "") and cfg.adguard_pass_file or M.PASS_FILE)
+  local pfile = (cfg.adguard_pass_file and cfg.adguard_pass_file ~= "") and cfg.adguard_pass_file or M.PASS_FILE
+  local pass = read_pass(pfile)
   return { url = (url:gsub("/+$", "")), user = (cfg.adguard_user and cfg.adguard_user ~= "") and cfg.adguard_user or nil,
-           pass = pass and pass:gsub("[\r\n]+$", "") or nil }
+           pass = pass }
 end
 
 function M.get(cfg, path)
   local c = M.conf(cfg)
   local h = {}
-  if c.user then h.Authorization = "Basic " .. M.b64(c.user .. ":" .. (c.pass or "")) end
+  local auth = auth_header(c.user, c.pass)
+  if auth then h.Authorization = auth end
   local status, body = sys.http(c.url .. path, { headers = h, timeout = 3 })
   if not status then return nil, body or "refused" end
   if status == 401 or status == 403 then return nil, "auth" end
@@ -69,7 +98,8 @@ end
 function M.send(cfg, method, path, body, timeout)
   local c = M.conf(cfg)
   local h = { ["Content-Type"] = "application/json" }
-  if c.user then h.Authorization = "Basic " .. M.b64(c.user .. ":" .. (c.pass or "")) end
+  local auth = auth_header(c.user, c.pass)
+  if auth then h.Authorization = auth end
   local status, out = sys.http(c.url .. path, { method = method, headers = h, body = json.stringify(body or {}), timeout = timeout or 5 })
   if not status then return nil, out or "refused" end
   if status == 401 or status == 403 then return nil, "auth" end
@@ -85,7 +115,7 @@ function M.status(cfg)
   cache.status = { at = sys.now(), v = v, why = why, url = M.conf(cfg).url }
   return v, why
 end
-function M.reset() cache = {} end
+function M.reset() cache = {}; pass_cache = {}; auth_cache = {} end
 
 function M.querylog_config(cfg)
   local v, why = M.get(cfg, "/control/querylog/config")

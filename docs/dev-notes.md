@@ -35,7 +35,7 @@ Everything is Lua 5.1 under `router/`. `lookoutd.lua` adds `<its dir>/lib/?.lua`
 | `collector.lua` | 5-line shim that runs `lookoutd.lua`. See "Why collector.lua still exists". |
 | `api.lua` | The JSON API entry: uhttpd runs it as CGI (`edge.cgi`); `httpd.lua` loads it as a module (`loadfile(api.lua)("module", { base, spool, wait })` -> `handler(req) -> res`, which tests use too). Holds the op table (`OPS`: op -> method, auth, `run(req)` or `action`) and the routes (`/api/x`, `/api/setup/<name>`, `/api/remote/<name>`). `op=state` (v2 + `you` object resolved across IPv4, IPv6, and IPv4-mapped IPv6; coalesces `<run>/viewer` touches to at most once every 10 s while `state.json` is fresh, or immediately when missing or older than 4 s), `op=state&v=1` (v1 via `v1.from_v2`, `you` string), `op=doctor`; every write op is a command (`commands.lua`). Reads go through the probe named in `doctor.json` (`probe(dom)`, else the profile pin, else `caps.FALLBACK`). |
 | `edge.lua` | The HTTP edge: `request(getenv, read) -> req { method, route, name, q, body, cookie, secure, auth, remote_addr }`, `serve(req, routes) -> res { status, json, ctype, cookies[], headers, raw }`, `render`/`parts`/`cgi`, `cookies(hdr)` (linear RFC 6265 parser), `add_header(h, k, v)` (RFC 9110/9112 duplicate-header handling; rejects duplicate singletons). One body limit (`MAX_BODY` 16 KB, 413 above it, never a silent `{}`), the cross-site rule (POST needs `X-Lookout: 1` or a JSON content type), `same(a, b)` (constant time; the only copy), `cookie(name, value, age, secure)`. |
-| `httpd.lua` | `tcpsvd` per-connection handler (vendor installs only). Talks to the socket with nixio (a standalone program); enforces a 16 KiB header limit (431), RFC 9112 singleton/framing rules (rejects duplicate singletons, `Transfer-Encoding`, non-numeric `Content-Length`, missing HTTP/1.1 `Host`, and truncated request bodies); decodes `/proc/net/tcp` peer addresses via `util.ip4_hex` in CPU byte order; builds the request with `edge.request` and sends `edge.parts(res)`, every `Set-Cookie` included. |
+| `httpd.lua` | lookout's own web server, in two modes that share the request parser, the limits and the answers: behind `tcpsvd` (one copy per connection; vendor installs) and `--daemon <addr:port>...` (one process for every connection; the OpenWrt package, see "The web server daemon, deltas and push"). Talks to the socket with nixio (a standalone program); enforces a 16 KiB header limit (431), RFC 9112 singleton/framing rules (rejects duplicate singletons, `Transfer-Encoding`, non-numeric `Content-Length`, missing HTTP/1.1 `Host`, and truncated request bodies); decodes `/proc/net/tcp` peer addresses via `util.ip4_hex` in CPU byte order; builds the request with `edge.request` and sends `edge.parts(res)`, every `Set-Cookie` included. |
 | `probe.lua` | One-shot HTTP probe for the data map (`geoprobe.lua` starts it in the background). Standalone, nixio. |
 | `hello-ask.lua` | `lua hello-ask.lua <ipv4> <port> [<port>]`: one `GET /api/x?op=hello` per port, 2 s to connect and 2 s to answer, prints the port and at most 1024 bytes of a 200 answer's body, exit 0; anything else (a redirect too) exit 2. `peers.lua` starts it in the background on an access point whose main router does not answer on UDP. Standalone, nixio. |
 | `ap-poll.lua` | `lua ap-poll.lua <job.json>`: polls the stock OpenWrt access points due this round over their ubus HTTP endpoint (`lib/lookout/aps.lua`), all at once, writes `<run>/ap/<id>.json` and `<run>/ap/<id>.session`. Not started by anything yet (Round C integration). Standalone, nixio. See "Stock access points over ubus". |
@@ -248,14 +248,14 @@ Done and integrated; see "Phase 5 probes" and "Integration notes" below. Still t
   `packaging/openwrt/` do not exist yet: phase 6 parameterises the tarball scripts and adds the
   Makefile / init script / UCI defaults. On a package install `BASE` would be `/usr/lib/lookout`,
   run dir `/var/run/lookout`, data dir from UCI; all are config values already.
-- `httpd.lua` is only for the tarball install (uhttpd on packages).
+- `httpd.lua` serves the tarball install behind `tcpsvd` and the package as a daemon (`--daemon`); uhttpd is used only by the generic tarball when the firmware has it.
 - `lib/lookout/replay.lua` ships in the bundle (small; only loaded when `LOOKOUT_REPLAY` is set).
 What exists:
 
 - Staging compacts Lua, stylesheets, the standalone style block in `index.html` and the safe prefix of first-party scripts before stamping asset hashes. The JS pass stops at any possible multiline token. Set `LOOKOUT_COMPACT=0` to disable compaction. Run `LOOKOUT_WWW=/path/to/staged/www node dev/test-ui.mjs` to exercise the staged browser modules.
-- **Manifest** `packaging/manifest`: one line per shipped file or tree, `source package-mode package-path tarball-mode tarball-path [profiles]`. `packaging/stage.sh <package|profile> <dir>` lays a build out from it; the Makefile (`Build/Compile`) and `build.sh` both call it, so the package and the tarballs cannot drift apart. `www` lines are copied whole (a new script in `router/www/` ships by itself) and every `*.html` gets `?v=<md5 8>` on each local `src="*.js"`/`href="*.css"` (before: only the package's `index.html`; `setup.html` never, the generic tarball nothing). `*.in` sources are templates (`render.awk`) filled from `packaging/values.conf` (`UHTTPD_ARGS`: the package init and the generic tarball's `start.sh` pass the same uhttpd flags, before `-n 8 -N 50` vs `-n 8`) and the profile's `.conf`. A tarball's `install.sh` chmod list is the manifest's 755 lines in order (`stage.sh exec <profile>`); `cli.lua` and `remote-job.lua` are 644 in the tarballs (`command-job.lua` is 644 everywhere: lookoutd runs it through `lua`) (run through `lua`), 755 in the package (prerm runs `cli.lua`). `packaging_test.lua` diffs each staged tree (package, both profiles) against the manifest and checks every page is versioned. `httpd.lua` versions every `*.html` at request time too (file mtime, replacing the build's versions).
-- **Package** `packaging/openwrt/lookout/Makefile` (feed `packaging/openwrt`; `PKGARCH all`; depends `lua luci-lib-jsonc luci-lib-nixio iw uhttpd`; `USERID lookout=383`). Files (`packaging/manifest`): `/usr/lib/lookout/{lookoutd.lua,cli.lua,api.lua,lib/...,VERSION}`, `/usr/share/lookout/www/` (`api/x` is the uhttpd CGI entry `files/api-cgi`), `/usr/bin/lookout`, `/etc/init.d/lookout`, `/etc/config/lookout` (0644: the web user reads it; secrets are separate mode-600 files), `/etc/uci-defaults/90-lookout`, `/lib/upgrade/keep.d/lookout` (`/etc/config/lookout`, `/etc/lookout/`). Version: `packaging/VERSION`.
-- **Init script** (procd): instance `collector` (`lookoutd.lua`, root, nice 10, respawn) only when `setup.state` is `complete`; instance `web` (`uhttpd <UHTTPD_ARGS> -h /usr/share/lookout/www -p <addr>:<port>...`; `files/lookout.init.in`) as `server.user` (default `lookout`) on the addresses `lookout _listen` resolves from `server.listen` (segment -> netifd address; a configured address only if it is on an interface; never a guess). No address: no web server, one log line. `stop_service`/`reload_service` do the clean stop (stop file, wait 8 s). Interface triggers re-point only the web instance. `server luci` is not implemented (phase 9 chose the LuCI hand-off instead, see "Phase 9"): the init script then starts no web server.
+- **Manifest** `packaging/manifest`: one line per shipped file or tree, `source package-mode package-path tarball-mode tarball-path [profiles]`. `packaging/stage.sh <package|profile> <dir>` lays a build out from it; the Makefile (`Build/Compile`) and `build.sh` both call it, so the package and the tarballs cannot drift apart. `www` lines are copied whole (a new script in `router/www/` ships by itself) and every `*.html` gets `?v=<md5 8>` on each local `src="*.js"`/`href="*.css"` (before: only the package's `index.html`; `setup.html` never, the generic tarball nothing). `*.in` sources are templates (`render.awk`) filled from `packaging/values.conf` (`UHTTPD_ARGS`: the package init and the generic tarball's `start.sh` pass the same uhttpd flags, before `-n 8 -N 50` vs `-n 8`) and the profile's `.conf`. A tarball's `install.sh` chmod list is the manifest's 755 lines in order (`stage.sh exec <profile>`); `cli.lua` and `remote-job.lua` are 644 in the tarballs (`command-job.lua` is 644 everywhere: lookoutd runs it through `lua`) (run through `lua`), 755 in the package (prerm runs `cli.lua`). `packaging_test.lua` diffs each staged tree (package, both profiles) against the manifest and checks every page is versioned. `httpd.lua` versions every `*.html` at request time too, replacing the build's versions: by file time behind `tcpsvd`, by content (one `md5sum` run per page, remembered) in the daemon. The package's `www` line has mode `wwwz`: after stamping, every top-level script and stylesheet of 2 kB or more is kept only as `<file>.gz` (`gzip -9n`), which only `httpd.lua` can serve.
+- **Package** `packaging/openwrt/lookout/Makefile` (feed `packaging/openwrt`; `PKGARCH all`; depends `lua luci-lib-jsonc luci-lib-nixio libubus-lua iw`, no web server; `USERID lookout=383`). Files (`packaging/manifest`): `/usr/lib/lookout/{lookoutd.lua,httpd.lua,cli.lua,api.lua,lib/...,VERSION}`, `/usr/share/lookout/www/` (larger scripts and stylesheets only as `.gz`; no `api/` directory: the CGI entry `files/api-cgi` ships in the generic tarball only), `/usr/bin/lookout`, `/etc/init.d/lookout`, `/etc/config/lookout` (0644: the web user reads it; secrets are separate mode-600 files), `/etc/uci-defaults/90-lookout`, `/lib/upgrade/keep.d/lookout` (`/etc/config/lookout`, `/etc/lookout/`). Version: `packaging/VERSION`.
+- **Init script** (procd): instance `collector` (`lookoutd.lua`, root, nice 10, respawn) only when `setup.state` is `complete`; instance `web` (`/usr/lib/lookout/httpd.lua --daemon <addr>:<port>...` with `LOOKOUT_WWW=/usr/share/lookout/www`; `files/lookout.init.in`) as `server.user` (default `lookout`) on the addresses `lookout _listen` resolves from `server.listen` (segment -> netifd address; a configured address only if it is on an interface; never a guess). No address: no web server, one log line. `stop_service`/`reload_service` do the clean stop (stop file, wait 8 s). Interface triggers re-point only the web instance. `server luci` is not implemented (phase 9 chose the LuCI hand-off instead, see "Phase 9"): the init script then starts no web server.
 - **Permissions** (non-root web server): run dir root 0755; `cmd/` web user 0750; `cmd-done/` root:lookout 0750; `viewer`, `mapview` pre-created and owned by the web user; data dir and `/etc/lookout` root:lookout 0750; `data_dir/key` root:lookout 0640; setup token lookout 0600. The web user can write nothing the root collector later writes through.
 - **uci-defaults**: web user if missing, `/etc/lookout`, `setup.state=new` only when unset (a kept config skips the wizard), port moved off 8080 if something else listens (once; marker `/etc/lookout/.port-checked`), commits only real changes (uci commit drops the shipped comments), `cli.lua _init-token`, prints URL + setup code. No DNS, firewall or network change.
 - **Removal** (prerm): service stopped (clean), `cli.lua _uninstall` removes lookout's firewall chain / nft table and the RAM dir; history and settings stay.
@@ -296,7 +296,9 @@ shape: `M.SRC`, `M.DOMAIN`, `M.detect(ctx) -> score, why` and `M.new(ctx) -> obj
 its parsers pure (`M.parse_*`, `M.build`, ...) and does all I/O through `sys.lua` (`sys.ubus`
 using native `libubus-lua` when present with `ubus call` shell-out fallback, `sys.uci_show`
 by shell-out, `sys.sh`, `sys.readf`, `sys.statvfs`), so it runs in replay (where `sys.ubus`
-skips the native path and uses `sys.sh`). `ctx = { cfg, sys,
+skips the native path and uses `sys.sh`; connecting natively makes libubus take SIGTERM and
+SIGCHLD for its own event loop, so `sys.lua` sets both back to the default after every connect:
+without that the collector and the web server no longer end on SIGTERM). `ctx = { cfg, sys,
 probes }`; every module also works with `ctx = {}`. Scores: 85 hostapd, 80 ubus/fw4, 70 UCI or
 lease files, 60 weaker evidence, 50 always-there fallback, 0 not usable.
 Units follow the plan schema: bytes, bits/s, seconds, Unix time, band `"2.4" | "5" | "6"`, unknown = nil.
@@ -3057,6 +3059,111 @@ and `unreachable default ... metric`; checked by hand on both images.
 - A WireGuard interface made by hand or another tool, its handshakes read for down detection.
 - fw4 with `list device` in `lookout_vpn` for a tun device, and the `lookout_vpn_c<N>_<k>`
   forwardings into a zone of the owner's.
+
+## The web server daemon, deltas and push
+
+What the package ran before: a private uhttpd, and `api.lua` as a CGI program. Every request
+started a Lua process that loaded `api.lua` and its modules, read the settings and answered. A
+dashboard asks every two seconds, so an open page was a steady stream of process starts.
+
+**The daemon** (`httpd.lua --daemon <addr:port>...`, started by the package's init script as the
+web user). One process, a `nixio.poll` loop over non-blocking sockets, one coroutine per
+connection. A connection's code is the same `serve()` the `tcpsvd` mode runs; where that mode
+blocks (waiting for bytes, for room to write, a sleep) the daemon's copy yields to the loop
+(`wait`, `nap`). Lua 5.1 cannot yield across `pcall`, so handlers run through `pcall_co` (the
+handler in a coroutine of its own, its yields passed up).
+
+- **In-process, no fork**: static files, `GET /api/x` for `state`, `events`, `doctor`, `day`,
+  `ins`, `ins_archive`, `device_icons`, `hello`, `result`, `feed` (`INPROC`). `api.lua` stays
+  loaded; it is loaded again when the settings file or `<run>/config.json` changes (signature of
+  mtime, size, inode; looked at once a second at most). `api.lua`'s own caches (key, setup
+  state, state body) were already validated by `stat` on every use.
+- **A child per slow request**: every POST, the setup and remote routes, a capture download, and
+  any GET that is not in `INPROC`. The daemon reads the request (head and body, bounded) first,
+  then forks; the child answers with blocking I/O and exits. At most `MAX_CHILDREN` (8, 4 on a
+  low-memory router) at once: the next gets `503` with `Retry-After: 1`. A child older than 120 s
+  is killed.
+- **Cooperative waits**: a wrong key's 1 s delay and the up to 2.5 s wait for a fresh state
+  document are `nap()` (api.lua takes it as `OPT.sleep`), so neither holds another connection.
+- **Limits**: 48 connections (24 low-memory), 12 per client address (not for 127.0.0.1 and ::1:
+  a tunnel or proxy on the router brings every remote viewer from there), 256 requests per
+  connection, 8 event streams (4), plus the parser's limits (10 s for a head, 15 s idle, 8 kB a
+  line, 60 headers, 16 kB of headers). All have `LOOKOUT_HTTPD_*` overrides for tests.
+- **Memory**: `lib/lookout/strip.lua` is installed first, so every module the daemon loads has
+  no debug metadata. The file cache is bounded (16 entries / 512 kB, 8 / 128 kB low-memory).
+- **Asset versions**: a package's files can carry the same mtime in two releases (the build sets
+  file times from the source's date), so the daemon cannot use the time as `?v=`. It runs
+  `md5sum` once over a page's scripts and stylesheets and remembers the result per file until
+  (mtime, size, inode) changes. Only the exact address a page names is answered as immutable.
+  `ETag` includes the inode, and `If-Modified-Since` is ignored when `If-None-Match` is sent.
+- **`.gz`-only files**: `stat_asset` falls back to `<file>.gz` for html, js, css, svg and json.
+  The compressed bytes go out as they are to a client that takes gzip (every browser); another
+  client gets them unpacked through `gzip -dc` (cached).
+- **What did not move**: the generic tarball still starts uhttpd when the firmware has it (with
+  `api-cgi`), else `tcpsvd` + `httpd.lua`; the Airtel tarball is unchanged.
+
+**The delta** (`lib/lookout/live_state.lua`). The encoder keeps each top-level value and each
+member of `devices` and `offline` as its own JSON fragment. Lua interns strings, so comparing
+this tick's fragments with the last tick's is a pointer comparison, and what differs is the
+delta: `state-delta.json`, written right after `state.json`. Format and rules are in
+`docs/schema.md` ("Only what changed"). Points that are easy to get wrong:
+
+- The id is `<ts>-<router.uptime_s>`, both inside the document. A viewer checks `from` against
+  the document it holds, so nothing depends on two files being read at the same instant.
+- Two ticks in one second share an id: no delta is written to the second or from it.
+- Whole devices are not enough. On a real network every online device changes on every tick
+  (its rates, its signal, the last point of its sparkline): in the recorded Airtel capture 9 of
+  13 devices, 12.3 of 17.2 kB. A delta of whole devices was most of the document on every tick,
+  so it was never sent. A device that changed is compared field by field, an object field
+  (`link`, `dns`) member by member and a list of lists (`flows`) element by element, against
+  the fragments kept from its last change (`nodes`);
+  the same for the members of top-level objects (`router`, `wan`). A value's first change
+  travels whole and leaves the fragments for the next. A member or field that goes away, or a
+  list that changes its length, cannot be said piece by piece: the enclosing value travels whole.
+- Those fragments cost memory (about the value's JSON again) and one `encode` per member of a
+  value that changed. They are kept for at most 256 values per list (48 with `sys.low_mem`; a
+  device past the cap travels whole), and not at all while nobody is looking: `lookoutd` passes
+  its `live_` flag as `want`, and a tick without it writes no delta and drops what was kept.
+- The delta goes out as it is (no compressor is started for it) and the document compressed to
+  about a quarter, so no delta is written when it would be more than a quarter of the document.
+  The old delta file is removed whenever a tick writes none, and readers only take a delta
+  whose mtime is the document's or one second later.
+- In replay `lookoutd` writes `state.json` itself (`sys.json.stringify`), not through this
+  module: the golden files do not cover it, `tests/unit/live_state_test.lua` does.
+- The delta is not free for the collector. Encoding one tick of the recorded 13-device network
+  with every device's rate and signal changing (`lookout-test:25.12.6`, on the build machine):
+  0.29 ms on `main`, 0.51 ms here while someone is looking, 0.25 ms while nobody is. The 0.22 ms
+  buys an answer that needs no compressor: a refresh costs the web server 0.21 ms instead of
+  1.6 ms (daemon, whole document) or 3.9 ms (CGI, whole document).
+
+**Push** (`op=events`, daemon only). A full `op=state` answer carries `X-Lookout-Push: 1` when
+the server can hold a stream open. The page (`app.js`) then opens an `EventSource` and stops
+asking: each tick arrives as a `delta` event, or `resync` when the tick has no delta. The page
+goes back to `op=state` on any doubt (a delta that does not fit, a stream that ends or stays
+silent for 8 s while a request finds news; three streams that never delivered turn push off for
+that page). Streams are for a visible, live page on a fast link only; a stream touches
+`<run>/viewer` like a request does, so the collector keeps its live pace. A stream ends after
+ten minutes and the page opens the next.
+
+What a stream costs is wakes, not work: looking at the file takes microseconds, waking the
+process to do it took about 0.23 ms where it was measured (as much as answering a whole
+`since=` request). The collector cannot tell the server that it wrote, so the stream looks for
+the file. After a document it sleeps one tick (the file times' whole seconds, never longer than
+the real tick), then looks every 0.25 s until the next is there, every second once it is
+overdue. Measured: a tick reaches the page 0.13 s (median; 0.24 s p95) after it is written and
+costs 0.55 ms of processor time, against 0.21 ms for a page that asks every 2 s and sees a tick
+1 s old on average. The idle server sleeps until a connection comes (it used to wake every
+second: 0.23 ms/s for nothing). If the stream should ever cost less than asking, the collector
+has to tell the server when it has written (a FIFO or a socket in the run dir) instead of the
+server looking; that was left out here because it needs checking on real hardware (who may
+create what in the run dir).
+
+**`api-cgi`**. Its short way for `GET op=state` (no `api.lua`, no modules) existed before this
+pass but never ran: it looked for the setup state in the wrong section, so every request fell
+through to `api.lua`. It also read the key file's place from the settings file, where `api.lua`
+uses the collector's `<run>/config.json` (an old key left at a default path would have been
+accepted had the path been live). Both are fixed and `tests/unit/api_cgi_test.lua` compares the
+two paths answer for answer. It is used by the generic tarball under uhttpd only.
 
 ## Why `collector.lua` still exists
 
