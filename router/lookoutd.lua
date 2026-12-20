@@ -1420,12 +1420,25 @@ if not sys.replay then
     for _ in pairs(I.q and I.q.frozen or {}) do ins_frozen = ins_frozen + 1 end
     for _ in pairs(Days.DAY and Days.DAY.dev or {}) do day_devs = day_devs + 1 end
     for _ in pairs(US.ct and US.ct.using or {}) do ct_srcs = ct_srcs + 1 end
+    local function count(t) local n = 0; for _ in pairs(t or {}) do n = n + 1 end; return n end
+    local q, day_doms = I.q or {}, 0
+    for _, dd in pairs(Days.DAY and Days.DAY.dev or {}) do day_doms = day_doms + (dd.nd or 0) end
+    local g = q.geo
     writef(RUN .. "/memdump.json", json.stringify({
       ts = math.floor(now()),
       lua_before_kb = math.floor(before_kb),
       lua_kb = math.floor(after_kb),
       vm_rss_kb = tonumber(st:match("VmRSS:%s*(%d+)") or ""),
       vm_hwm_kb = tonumber(st:match("VmHWM:%s*(%d+)") or ""),
+      rss_anon_kb = tonumber(st:match("RssAnon:%s*(%d+)") or ""),
+      rss_file_kb = tonumber(st:match("RssFile:%s*(%d+)") or ""),
+      geo_cache = g and g.nc or nil,
+      geo_cache_old = g and count(g.cache_old) or nil,
+      geo_pages = g and g.npages or nil,
+      map_prefixes = count(q.pb),
+      map_probed = count(q.pr),
+      day_domains = day_doms,
+      dns_recent = count(DNS.dns and DNS.dns.recent),
       modules = mods,
       low_mem = sys.low_mem,
       ins_days_live = ins_live,
@@ -1479,7 +1492,12 @@ while true do
     ok, err = pcall(setupd().due, SPATHS, L.probes, sys.time()); if not ok then warn("scheduled: ", err) end
   end
   loops = loops + 1
-  if loops == 1 and not sys.replay then collectgarbage("setpause", sys.low_mem and 110 or 125) end
+  if loops == 1 and not sys.replay then
+    -- steady state: start a cycle at 1.25x (1.1x on small routers) of the live heap, and work
+    -- through it twice as fast as Lua's default so the garbage between cycles stays small
+    collectgarbage("setpause", sys.low_mem and 110 or 125)
+    collectgarbage("setstepmul", 400)
+  end
   -- clean stop (stop.sh touches this, or LOOKOUT_TICKS cycles are done): save history and
   -- queued rows, then exit
   if sys.exists(RUN .. "/stop") or (cfg.ticks and loops >= cfg.ticks) or need_restart() then

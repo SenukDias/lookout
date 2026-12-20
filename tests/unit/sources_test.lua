@@ -468,6 +468,9 @@ T.test("geo: seek + page cache answers like a full scan; home country from the W
   local x = secs[1][1500]
   local ip = string.format("%d.%d.%d.%d", math.floor(x[1] / 16777216), math.floor(x[1] / 65536) % 256, math.floor(x[1] / 256) % 256, x[1] % 256)
   T.eq((GEO.where(ip)), ccs[x[3] + 1])
+  local cc1, og1 = GEO.where(ip)
+  local cc2, og2 = GEO.where(ip)
+  T.eq(cc2, cc1, "a cached answer is the same"); T.eq(og2, og1)
   -- home: a CGNAT WAN address is skipped; config wins
   -- (the first range that starts on a public address: 0/8, private, CGNAT and multicast never are)
   local ISP = require "lookout.isp"

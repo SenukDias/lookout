@@ -295,8 +295,21 @@ function insx.erase(mac, day)
   local archived = require("lookout.ins_archive").erase(DATA, mac, day)
   return writef(insq.fd, data) and ram and archived
 end
+-- A finished day goes back to text if something wrote to it after midnight (the history tick
+-- closes yesterday's last minute after the Insights tick has started today).
+function insx.refreeze(t)
+  if sys.replay or not FROZEN then return end
+  local today = sys.date("%Y-%m-%d", t)
+  for k, d in pairs(INS.days) do
+    if k < today and type(d) == "table" then
+      if d.geo then d.geo.w = nil end
+      FROZEN[k] = json.stringify(d); INS.days[k] = nil
+    end
+  end
+end
 function insx.save(t, live_, force)
   if ONESHOT then return end
+  insx.refreeze(t)
   if Q.SYNC and t - (insq.cst or 0) >= 600 then insq.cst = t; pcall(insx.cloud, t) end
   local need_r = force or t - insq.saved_r >= (live_ and 60 or 600)
   local need_d = force or t - insq.saved_d >= store.every(1800)

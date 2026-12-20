@@ -3,6 +3,19 @@
 All notable changes to lookout. Versions follow `packaging/VERSION`; the packages are
 `<version>-r<release>`.
 
+## Unreleased
+
+### Fixed
+
+- The collector's memory no longer creeps up over the day on busy routers. The data map's
+  server list is capped and drops servers unused for 30 minutes even with the map closed (it
+  could reach several MB); the location cache takes about a quarter of the memory; a finished
+  Insights day reopened at midnight is packed again within a minute; "using now" lookups are
+  dropped after 10 minutes for wired and IPv6 devices too; and Lua frees memory sooner
+  (peak heap about 1.4 MB lower in a 7.5 MB model, for about 14% more collector time per MB).
+- `memdump.json` also counts the address cache, the map's server list and probe results,
+  "using now" devices, today's per-device domains, and splits RSS into anonymous and file pages.
+
 ## 2.1.0: its own web server, 67x lighter refreshes, live updates
 
 ### Changed
