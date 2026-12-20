@@ -31,7 +31,8 @@ T.test("insights: a finished day written to after midnight goes back to text on 
   T.sh("rm -rf " .. dir)
 end)
 
-T.test("geo: the map's server prefixes keep only the last 30 minutes", function()
+T.test("geo: the map's server prefixes keep the last 30 minutes, and a full list makes room", function()
+  package.loaded["lookout.analytics.geo"] = nil
   local GEO = require "lookout.analytics.geo"
   local I = require "lookout.analytics.insights"
   local saved = I.q
@@ -40,12 +41,24 @@ T.test("geo: the map's server prefixes keep only the last 30 minutes", function(
   local t = 100000
   for i = 1, 50 do I.q.pb["old" .. i] = { "192.0.2." .. i, 1, t - 2000 } end
   for i = 1, 20 do I.q.pb["new" .. i] = { "198.51.100." .. i, 1, t - 60 } end
-  I.q.npb = 70
+  I.q.pb["ahead"] = { "203.0.113.1", 1, t + 5000 }            -- stamped before the clock went back
+  I.q.npb = 71
   GEO.pbsweep(t)
   local n = 0; for k in pairs(I.q.pb) do n = n + 1; T.ok(k:sub(1, 3) == "new", k) end
   T.eq(n, 20); T.eq(I.q.npb, 20, "count matches")
-  T.ok(GEO.PB_CAP >= GEO.PB_LOW and GEO.PB_LOW > 0, "a cap for every router")
+  -- full: idle prefixes go first, then the quieter half
+  local cap = sys.low_mem == true and GEO.PB_LOW or GEO.PB_CAP
+  local m = {}
+  for i = 1, cap do m["p" .. i] = { "x", i, i <= 10 and t - 400 or t - 10 } end
+  I.q.npb = cap
+  GEO.pbtrim(m, t)
+  local left, busiest = 0, false
+  for k in pairs(m) do left = left + 1; if k == "p" .. cap then busiest = true end end
+  T.ok(left < cap, "room for new servers"); T.eq(I.q.npb, left, "count matches")
+  T.ok(left >= cap / 2 - 10, "about half kept"); T.ok(busiest, "the busiest prefix stays")
+  for i = 1, 10 do T.eq(m["p" .. i], nil, "idle ones went first") end
   I.q = saved
+  package.loaded["lookout.analytics.geo"] = nil
 end)
 
 T.test("dns: 'using now' lookups older than 10 minutes are dropped for every device", function()

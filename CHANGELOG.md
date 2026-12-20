@@ -12,7 +12,8 @@ All notable changes to lookout. Versions follow `packaging/VERSION`; the package
   could reach several MB); the location cache takes about a quarter of the memory; a finished
   Insights day reopened at midnight is packed again within a minute; "using now" lookups are
   dropped after 10 minutes for wired and IPv6 devices too; and Lua frees memory sooner
-  (peak heap about 1.4 MB lower in a 7.5 MB model, for about 14% more collector time per MB).
+  on routers over 128 MB (peak heap about 1.4 MB lower in a 7.5 MB model, for about 14% more
+  collector time per MB).
 - `memdump.json` also counts the address cache, the map's server list and probe results,
   "using now" devices, today's per-device domains, and splits RSS into anonymous and file pages.
 

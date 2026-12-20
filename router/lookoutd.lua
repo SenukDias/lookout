@@ -1493,10 +1493,11 @@ while true do
   end
   loops = loops + 1
   if loops == 1 and not sys.replay then
-    -- steady state: start a cycle at 1.25x (1.1x on small routers) of the live heap, and work
-    -- through it twice as fast as Lua's default so the garbage between cycles stays small
+    -- steady state: start a cycle at 1.25x (1.1x on small routers) of the live heap. Elsewhere,
+    -- work through it twice as fast as Lua's default so the garbage between cycles stays small;
+    -- small routers keep the default step until it is measured on their slower processors.
     collectgarbage("setpause", sys.low_mem and 110 or 125)
-    collectgarbage("setstepmul", 400)
+    if not sys.low_mem then collectgarbage("setstepmul", 400) end
   end
   -- clean stop (stop.sh touches this, or LOOKOUT_TICKS cycles are done): save history and
   -- queued rows, then exit

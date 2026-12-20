@@ -183,13 +183,14 @@ address cache (`geo_cache`, `geo_cache_old`, `geo_pages`) and the map's server p
 probe results (`map_prefixes`, `map_probed`). Compare two of them hours apart on a live router
 before blaming growth on any one table.
 
-What keeps the steady state flat: the map's prefix list drops entries older than 30 min on
-every scan and stops at 3000 (500 on `low_mem`), whether or not the map is open
-(`geo.pbsweep`); the address cache stores one number per address (`cc * 256 + og`); a finished
+What keeps the steady state flat: the map's prefix list drops entries older than 30 min every
+5 min of scans, whether or not the map is open (`geo.pbsweep`), and when it reaches 3000 (500 on
+`low_mem`) a scan makes room by dropping prefixes idle for 5 min, then the quieter half
+(`geo.pbtrim`), so servers that start now are still measured; the address cache stores one number per address (`cc * 256 + og`); a finished
 Insights day written to after midnight goes back to text on the next save (`insights.refreeze`);
 "using now" lookups older than 10 min are dropped for every device in `dnsstate.decay`; and
-after the first tick the collector runs with `setpause` 125 (110 on `low_mem`) and
-`setstepmul` 400.
+after the first tick the collector runs with `setpause` 125 and `setstepmul` 400 (`low_mem`:
+pause 110 and the default step, until the step is measured on a slow processor).
 
 ## Seams for the next phases
 
