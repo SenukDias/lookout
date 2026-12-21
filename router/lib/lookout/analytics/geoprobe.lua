@@ -179,7 +179,7 @@ function M.probe(t)
   if insq.job or t - (insq.jobat or 0) < 5 or not best then return end
   local e = insq.pr[best]
   if not e then
-    local ip = insq.pb[best][1]; local reg, og = G().where(ip); if not reg then insq.pb[best] = nil; return end
+    local ip = insq.pb[best][1]; local reg, og = G().where(ip); if not reg then insq.pb[best] = nil; insq.npb = insq.npb - 1; return end
     e = { ip = ip, reg = reg, og = og }; insq.pr[best] = e
   end
   local ip = e.ip; local v6 = ip:find(":", 1, true)
@@ -196,7 +196,6 @@ function M.probe(t)
   end
   insq.job, insq.jobat = { k = best, t = t }, t
   sys.exec("(" .. table.concat(cmd, "; ") .. ") > " .. RUN .. "/probe.tmp 2>/dev/null; mv " .. RUN .. "/probe.tmp " .. RUN .. "/probe.out &")
-  if insq.npb > 3000 then insq.pb, insq.npb = {}, 0 end
 end
 
 return M

@@ -220,6 +220,15 @@ local function dnsdecay() -- ~37 min half-life so "recent" means roughly the las
     if not any then dns.byip[ip] = nil end
   end
   for k, v in pairs(dns.apps) do v = v * 0.83; if v < 0.5 then dns.apps[k] = nil else dns.apps[k] = v end end
+  -- "using now" keeps lookups for 10 minutes (using.now_for), but only prunes the devices it is
+  -- asked about: wired devices and IPv6 clients would otherwise keep every app they ever used
+  local t = now()
+  for _, m in ipairs({ dns.recent, dns.recentfg }) do
+    for ip, r in pairs(m) do
+      for app, ts in pairs(r) do if t - ts > 600 then r[app] = nil end end
+      if next(r) == nil then m[ip] = nil end
+    end
+  end
 end
 function M.stats()
   local nold, nbyip, nbyip_k = 0, 0, 0

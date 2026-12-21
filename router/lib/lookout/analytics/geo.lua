@@ -215,8 +215,10 @@ local function lookup(g, ip)
     local hi, lo = h1 * 65536 + h2, h3 * 65536 + h4
     cc, og = M.gfind(3, hi, lo), M.gfind(4, hi, lo)
   else return nil end
-  return { g.cc[cc] or "--", g.org[og] or "" }
+  -- both are byte indexes (0-255): one number instead of a two-string table per address
+  return cc * 256 + og
 end
+-- the address cache holds cc * 256 + og per address (about a quarter of a { cc, org } table)
 function M.where(ip)
   local g = insq.geo; if not g then return nil end
   local c = g.cache[ip]
@@ -228,7 +230,8 @@ function M.where(ip)
     if g.nc >= cap then g.cache_old, g.cache, g.nc = g.cache, {}, 0 end
     g.cache[ip] = c; g.nc = g.nc + 1
   end
-  return c[1], c[2]
+  local og = c % 256
+  return g.cc[(c - og) / 256] or "--", g.org[og] or ""
 end
 
 -- the home country: config (home_cc), else the registry country of the WAN's public addresses
@@ -301,6 +304,34 @@ local function rnd(m)
   end
 end
 local function cmp_top(a, c) return a[2] > c[2] end
+-- server prefixes the map's probes may measure (insq.pb: prefix -> { ip, share, last seen }).
+-- The probe only looks at prefixes seen in the last 30 minutes and only runs while the map is
+-- open, so older ones are dropped here, on every scan, and the list never passes a fixed size.
+-- Rebuilt rather than emptied in place: a Lua table keeps its hash size after its keys go.
+M.PB_CAP, M.PB_LOW, M.PB_AGE, M.PB_SHORT = 3000, 500, 1800, 300
+local function fresh(pb, t, age) local s = pb[3] or 0; return s <= t and t - s <= age end   -- s > t: the clock went back
+function M.pbsweep(t)
+  local keep, n = {}, 0
+  for k, pb in pairs(insq.pb) do
+    if fresh(pb, t, M.PB_AGE) then keep[k] = pb; n = n + 1 end
+  end
+  insq.pb, insq.npb = keep, n
+end
+-- the list is full: make room in place (a scan holds it) for servers that start now. Prefixes
+-- unused for 5 minutes go first; if that is not enough, the half with the least traffic.
+function M.pbtrim(m, t)
+  local n, live = 0, {}
+  for k, pb in pairs(m) do
+    if fresh(pb, t, M.PB_SHORT) then n = n + 1; live[n] = pb[2] or 0 else m[k] = nil end
+  end
+  local cap = sys.low_mem == true and M.PB_LOW or M.PB_CAP
+  if n >= cap then
+    table.sort(live)
+    local cut = live[floor(n / 2)] or 0
+    for k, pb in pairs(m) do if n > cap / 2 and (pb[2] or 0) <= cut then m[k] = nil; n = n - 1 end end
+  end
+  insq.npb = n
+end
 function M.step(t)
   local b = insq.gb; insq.gb = nil
   if not insq.geo or not b or not ct.dl then return end
@@ -309,7 +340,10 @@ function M.step(t)
   local N = { c = {}, o = {}, ca = {}, dg = {}, sr = {}, t = floor(t) }
   local tp, tx, pfc = {}, {}, {}
   local where_fn, pfx_fn, place_fn = M.where, M.pfx, GP.place
+  local mono = sys.mono()
+  if not insq.pbsw or mono - insq.pbsw >= 300 then insq.pbsw = mono; M.pbsweep(t) end
   local isp_org, home, pb_map, dl_map = isporg(), insq.home, insq.pb, ct.dl
+  local pb_cap, trimmed = sys.low_mem == true and M.PB_LOW or M.PB_CAP, false
   local lans_key = LANS.key
   for mac, n in pairs(b) do
     local l = n >= 1000 and dl_map[lans_key(L, mac) or ""]
@@ -335,7 +369,11 @@ function M.step(t)
             local pf = pfc[ip]
             if not pf then pf = pfx_fn(ip); pfc[ip] = pf end
             local pb = pb_map[pf]
-            if pb then pb[2] = pb[2] + share; pb[3] = t else pb_map[pf] = { ip, share, t }; insq.npb = insq.npb + 1 end
+            if pb then pb[2] = pb[2] + share; pb[3] = t
+            else
+              if insq.npb >= pb_cap and not trimmed then trimmed = true; M.pbtrim(pb_map, t) end
+              if insq.npb < pb_cap then pb_map[pf] = { ip, share, t }; insq.npb = insq.npb + 1 end
+            end
             local src; cc, src = place_fn(pf, cc, og)
             local app = x[3]
             tp[pf] = (tp[pf] or 0) + share; if not tx[pf] or app then tx[pf] = x end

@@ -173,6 +173,25 @@ a file written before this boot becomes `<data>/blackbox-prev.json`, since a wat
 no dump and the first push replaces the file. That reboot's event gets the box's summary when the
 file is at most 10 min older than the reboot.
 
+### Memory census (`memdump`)
+
+`touch <run>/memdump` makes `lookoutd` run a full collection and write `<run>/memdump.json` on
+its next tick: Lua heap before and after (`lua_before_kb`, `lua_kb`), `VmRSS`/`VmHWM` and
+`RssAnon`/`RssFile`, loaded modules, Insights days held as tables and as text, the DNS maps
+(`dns`), "using now" devices (`dns_recent`), today's per-device domains (`day_domains`), the
+address cache (`geo_cache`, `geo_cache_old`, `geo_pages`) and the map's server prefixes and
+probe results (`map_prefixes`, `map_probed`). Compare two of them hours apart on a live router
+before blaming growth on any one table.
+
+What keeps the steady state flat: the map's prefix list drops entries older than 30 min every
+5 min of scans, whether or not the map is open (`geo.pbsweep`), and when it reaches 3000 (500 on
+`low_mem`) a scan makes room by dropping prefixes idle for 5 min, then the quieter half
+(`geo.pbtrim`), so servers that start now are still measured; the address cache stores one number per address (`cc * 256 + og`); a finished
+Insights day written to after midnight goes back to text on the next save (`insights.refreeze`);
+"using now" lookups older than 10 min are dropped for every device in `dnsstate.decay`; and
+after the first tick the collector runs with `setpause` 125 and `setstepmul` 400 (`low_mem`:
+pause 110 and the default step, until the step is measured on a slow processor).
+
 ## Seams for the next phases
 
 ### Phase 4: UI on v2
